@@ -167,6 +167,21 @@ class Rejoin(Split):
         self.assertIn("_amux_ledger_rejoined", self.run_tool("--apply").stderr)
         self.assertEqual(self.rows(), before)
 
+    def test_a_transaction_that_runs_long_is_undone_and_let_go(self):
+        spec = importlib.util.spec_from_file_location("rejoin", TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        before = self.rows()
+        many = f"INSERT INTO {T} (event_id, ts, kind) WITH n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 5000) SELECT 'x' || i, 1, 't' FROM n"
+        with self.assertRaises(tool.TooLong):
+            with tool.short(self.c, 0):
+                self.c.execute(many)
+        self.assertFalse(self.c.in_transaction)
+        self.assertEqual(self.rows(), before)
+        with tool.short(self.c, 60):
+            self.c.execute(many)
+        self.assertEqual(len(self.rows()), len(before) + 5000)
+
     def test_the_guards_are_closed_afterwards(self):
         self.run_tool("--apply")
         with self.assertRaises(sqlite3.DatabaseError):

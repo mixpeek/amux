@@ -27,9 +27,11 @@ The history copy is left alone. Without --apply it only reports.
 """
 
 import argparse
+import contextlib
 import hashlib
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 import uuid
@@ -54,13 +56,45 @@ def drain(c):
         time.sleep(1)
 
 
+class TooLong(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def short(c, cap_s):
+    """One write transaction. Rolled back, raising TooLong, when its statements pass cap_s: the server gives up on a
+    write after waiting 5 s. A single stalled disk read or the commit itself cannot be cut short."""
+    c.execute("BEGIN IMMEDIATE")
+    end = time.time() + cap_s
+    c.set_progress_handler(lambda: time.time() > end, 200)
+    try:
+        yield
+        c.set_progress_handler(None, 0)
+        c.execute("COMMIT")
+    except BaseException as e:
+        c.set_progress_handler(None, 0)
+        if c.in_transaction:
+            c.execute("ROLLBACK")
+        if isinstance(e, sqlite3.OperationalError) and "interrupted" in str(e):
+            raise TooLong from None
+        raise
+
+
+def warm(path):
+    """Read the file once so its pages are in memory. The ledger's index entries land all over the file, and on a
+    busy disk each cold page is a read that every write on the server waits for (90% of the lock time on 2026-12-25).
+    In a process of its own: closing the file in this one would drop SQLite's locks on it."""
+    subprocess.run(["cat", path], stdout=subprocess.DEVNULL, check=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Rejoin a ledger split across amux.db and amux-history.db")
     ap.add_argument("--home", default=os.environ.get("AMUX_HOME", os.path.expanduser("~/.amux")))
     ap.add_argument("--apply", action="store_true", help="change the database (default: report)")
     ap.add_argument("--batch", type=int, default=5000, help="most rows per transaction")
-    ap.add_argument("--hold-ms", type=float, default=60, help="aim for transactions this short; the server's writes wait for each one")
-    ap.add_argument("--pause", type=float, default=0.15, help="seconds between transactions, for the server's writes")
+    ap.add_argument("--hold-ms", type=float, default=150, help="aim for transactions this short; the server's writes wait for each one")
+    ap.add_argument("--max-hold-ms", type=float, default=1500, help="roll a transaction back and retry it smaller past this")
+    ap.add_argument("--pause", type=float, default=0.1, help="seconds between transactions, for the server's writes")
     a = ap.parse_args()
 
     db, hist = os.path.join(a.home, "amux.db"), os.path.join(a.home, "amux-history.db")
@@ -106,26 +140,46 @@ def main():
 
     # 1 and 2: newest first. OR IGNORE makes a second run carry on from the first.
     t0, top, copied = time.time(), hi, 0
-    said, drained, size, longest = t0, t0, min(a.batch, 200), 0.0
-    while top >= lo:
-        low = max(lo, top - size + 1)
-        rows = c.execute(f"SELECT {names} FROM history.{T} WHERE seq BETWEEN ? AND ?", (low, top)).fetchall()
-        c.execute("BEGIN IMMEDIATE")
-        held = time.time()
+    said, drained, size, longest, waiting, retried = t0, t0, min(a.batch, 200), 0.0, [], 0
+    warm(db)
+    warmed = time.time()
+    while waiting or top >= lo:
+        if not waiting:
+            low = max(lo, top - 19_999)
+            waiting = c.execute(f"SELECT {names} FROM history.{T} WHERE seq BETWEEN ? AND ? ORDER BY seq DESC", (low, top)).fetchall()
+            top = low - 1
+            continue
+        rows = waiting[:size]
         # The server chains an unsealed row to the last sealed one. Copy nothing
         # while a row in between waits, or it would be chained to the history.
-        if one(c, f"SELECT 1 FROM main.{T} WHERE hash IS NULL AND seq < ? LIMIT 1", (lo,)):
-            c.execute("ROLLBACK")
+        unsealed = False
+        try:
+            with short(c, a.max_hold_ms / 1000):
+                held = time.time()
+                if one(c, f"SELECT 1 FROM main.{T} WHERE hash IS NULL AND seq < ? LIMIT 1", (lo,)):
+                    unsealed = True
+                else:
+                    n = max(0, c.executemany(f"INSERT OR IGNORE INTO main.{T} ({names}) VALUES ({marks})", rows).rowcount)
+        except TooLong:
+            retried += 1
+            longest = max(longest, time.time() - held)
+            size = max(20, len(rows) // 4)
+            warm(db)
+            warmed = time.time()
+            continue
+        if unsealed:
             if copied or time.time() - t0 > 120:
                 fail("rows in between are still unsealed; GET /api/ledger/verify seals them, then run this again")
             time.sleep(0.2)
             continue
-        copied += max(0, c.executemany(f"INSERT OR IGNORE INTO main.{T} ({names}) VALUES ({marks})", rows).rowcount)
-        c.execute("COMMIT")
+        copied += n
         held = time.time() - held
         longest = max(longest, held)
         size = int(max(50, min(a.batch, size * min(2.0, a.hold_ms / 1000 / max(held, 0.001)))))
-        top = low - 1
+        del waiting[:len(rows)]
+        if held / len(rows) > 0.0003 and time.time() - warmed > 15:
+            warm(db)
+            warmed = time.time()
         if time.time() - drained > 5:
             drain(c)
             drained = time.time()
@@ -134,38 +188,47 @@ def main():
             print(f"  copied {copied} of about {hi - lo + 1} ({copied / (said - t0):.0f} rows/s, longest transaction {longest * 1000:.0f} ms)", flush=True)
         time.sleep(a.pause)
     drain(c)
-    print(f"copied {copied} rows in {time.time() - t0:.0f}s, longest transaction {longest * 1000:.0f} ms", flush=True)
+    print(f"copied {copied} rows in {time.time() - t0:.0f}s, longest transaction {longest * 1000:.0f} ms, "
+          f"{retried} cut short and retried", flush=True)
 
     # 3: the rows below the history's first seq can only be the ones in between.
     body = ",".join(k for k in cols if k not in ("seq", "prev_hash", "hash"))
-    c.execute("BEGIN IMMEDIATE")
-    fork = c.execute(f"SELECT seq, event_id, prev_hash, hash FROM main.{T} WHERE seq < ? ORDER BY seq", (lo,)).fetchall()
-    fork_n = len(fork)
-    if fork:
-        # Listed as they stand, so they must be one sealed chain.
-        broken = next((r[0] for p, r in zip([None] + fork, fork) if r[3] is None or (p and r[2] != p[3])), None)
-        if broken is not None:
-            c.execute("ROLLBACK")
-            fail(f"the rows in between are not one sealed chain (seq {broken}); nothing was moved")
-        rejoin = uuid.uuid4().hex
-        c.executemany("INSERT INTO main._amux_ledger_rejoined (rejoin_id, old_seq, event_id, prev_hash, hash) VALUES (?,?,?,?,?)",
-                      ((rejoin, *r) for r in fork))
-        # The same line as rejoined_line in api/ledger.rs.
-        digest = hashlib.sha256("".join("\x1e".join(map(str, r)) + "\n" for r in fork).encode()).hexdigest()
-        c.execute(f"CREATE TEMP TABLE fork AS SELECT {body}, seq AS old_seq FROM main.{T} WHERE seq < ?", (lo,))
-        c.execute("INSERT OR REPLACE INTO main._amux_ledger_prune_gate (id, upto_seq) VALUES (1, ?)", (fork[-1][0],))
-        gone = c.execute(f"DELETE FROM main.{T} WHERE seq < ?", (lo,)).rowcount
-        c.execute("DELETE FROM main._amux_ledger_prune_gate WHERE id=1")
-        back = c.execute(f"INSERT INTO main.{T} ({body}) SELECT {body} FROM temp.fork ORDER BY old_seq").rowcount
-        if not gone == back == fork_n:
-            c.execute("ROLLBACK")
-            fail(f"moved {back} rows and removed {gone}, expected {fork_n}; that step was rolled back")
-        c.execute(
-            f"INSERT INTO main.{T} (event_id, ts, kind, actor, action, resource, input_hash, output_hash, outcome) VALUES (?,?,?,?,?,?,?,?,?)",
-            (f"rejoin:{rejoin}", int(time.time() * 1000), "ledger.rejoined", "owner", "ledger.rejoin",
-             f"rows:{fork_n}", fork[-1][3], digest, "ok"))
-    c.execute("COMMIT")
-    print(f"moved {fork_n} rows to the end of the chain", flush=True)
+    for attempt in range(8):
+        warm(db)
+        held = time.time()
+        try:
+            with short(c, 3.0):
+                held = time.time()
+                fork = c.execute(f"SELECT seq, event_id, prev_hash, hash FROM main.{T} WHERE seq < ? ORDER BY seq", (lo,)).fetchall()
+                fork_n = len(fork)
+                if fork:
+                    # Listed as they stand, so they must be one sealed chain.
+                    broken = next((r[0] for p, r in zip([None] + fork, fork) if r[3] is None or (p and r[2] != p[3])), None)
+                    if broken is not None:
+                        fail(f"the rows in between are not one sealed chain (seq {broken}); nothing was moved")
+                    rejoin = uuid.uuid4().hex
+                    c.executemany("INSERT INTO main._amux_ledger_rejoined (rejoin_id, old_seq, event_id, prev_hash, hash) VALUES (?,?,?,?,?)",
+                                  ((rejoin, *r) for r in fork))
+                    # The same line as rejoined_line in api/ledger.rs.
+                    digest = hashlib.sha256("".join("\x1e".join(map(str, r)) + "\n" for r in fork).encode()).hexdigest()
+                    c.execute(f"CREATE TEMP TABLE fork AS SELECT {body}, seq AS old_seq FROM main.{T} WHERE seq < ?", (lo,))
+                    c.execute("INSERT OR REPLACE INTO main._amux_ledger_prune_gate (id, upto_seq) VALUES (1, ?)", (fork[-1][0],))
+                    gone = c.execute(f"DELETE FROM main.{T} WHERE seq < ?", (lo,)).rowcount
+                    c.execute("DELETE FROM main._amux_ledger_prune_gate WHERE id=1")
+                    back = c.execute(f"INSERT INTO main.{T} ({body}) SELECT {body} FROM temp.fork ORDER BY old_seq").rowcount
+                    if not gone == back == fork_n:
+                        fail(f"moved {back} rows and removed {gone}, expected {fork_n}; that step was rolled back")
+                    c.execute(
+                        f"INSERT INTO main.{T} (event_id, ts, kind, actor, action, resource, input_hash, output_hash, outcome) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (f"rejoin:{rejoin}", int(time.time() * 1000), "ledger.rejoined", "owner", "ledger.rejoin",
+                         f"rows:{fork_n}", fork[-1][3], digest, "ok"))
+            break
+        except TooLong:
+            time.sleep(2 * (attempt + 1))
+    else:
+        fail("the rows in between could not be moved within 3 s in 8 tries; the copy is kept, run this again when the disk is quieter")
+    held = time.time() - held
+    print(f"moved {fork_n} rows to the end of the chain, holding the lock {held * 1000:.0f} ms", flush=True)
 
     # 4: every history row, with its hash, is in the main file.
     missing = 0
