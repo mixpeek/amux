@@ -365,3 +365,52 @@ async fn a_file_opens_as_its_folders_site_and_nothing_outside_it() {
     let (st, _, body) = app_get_as(&format!("/app/{}/landing/core.html", "e".repeat(32)), None, "iframe").await;
     assert!(st == StatusCode::FORBIDDEN && body.contains("amux_app_reopen") && !body.contains("core page"), "{st} {body}");
 }
+
+/// Another app's page (every port of this host is the same site, and the app
+/// cookie is SameSite=Lax) must not make the owner's browser write to an app
+/// with the owner's name on it (Mythos 12-26 unit 10, finding 1).
+#[tokio::test]
+async fn a_page_of_another_origin_cannot_write_to_an_app_as_its_viewer() {
+    let _links = links_lock().await;
+    let port = echo_app().await;
+    write_links(port);
+    let (_, v) = open(A, true).await;
+    let path = v["url"].as_str().unwrap().trim_start_matches("https://apps.test:8443").to_string();
+    let (_, _, set, _) = app_get(&path, None).await;
+    let session = set.split(';').next().unwrap().to_string();
+
+    let send = |method: &'static str, extra: Vec<(&'static str, &'static str)>| {
+        let session = session.clone();
+        async move {
+            let mut b = Request::builder().method(method).uri(format!("/app/{A}/approve"))
+                .header(header::HOST, "apps.test:8443").header(header::COOKIE, session);
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let res = apps_router().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+            let st = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (st, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    for (label, extra) in [
+        ("same-site POST", vec![("sec-fetch-site", "same-site")]),
+        ("cross-site POST", vec![("sec-fetch-site", "cross-site")]),
+        ("foreign Origin", vec![("origin", "https://apps.test:9999")]),
+    ] {
+        let (st, body) = send("POST", extra).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{label} reached the app: {body}");
+        assert!(!body.contains("internal app"), "{label} reached the app: {body}");
+    }
+    let (st, body) = send("GET", vec![("sec-fetch-site", "same-site"), ("upgrade", "websocket"), ("connection", "upgrade")]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "a same-site WebSocket upgrade reached the app: {body}");
+    for (label, method, extra) in [
+        ("its own page's POST", "POST", vec![("sec-fetch-site", "same-origin"), ("origin", "https://apps.test:8443")]),
+        ("a same-site link (GET)", "GET", vec![("sec-fetch-site", "same-site")]),
+        ("a script with no browser headers", "POST", vec![]),
+    ] {
+        let (st, body) = send(method, extra).await;
+        assert_eq!(st, StatusCode::OK, "{label} was refused: {body}");
+        assert!(body.contains("<h1>internal app</h1>"), "{label}: {body}");
+    }
+}

@@ -148,6 +148,9 @@ fn row(d: &Domain, seen: &Value) -> Value {
 /// Ask the service for `host`, then keep it on the app. The name is checked
 /// again under the lock, and given back if it cannot be kept.
 async fn attach(home: &Path, id: &str, host: &str, person: &str) -> Result<Value, (StatusCode, String)> {
+    // A name a worker asked for at publish is stored as written; judge it again here.
+    let parsed = parse_host(home, host).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let host = parsed.as_str();
     let free = |links: &[Link]| -> Result<(), (StatusCode, String)> {
         let l = links.iter().find(|l| l.id == id).ok_or((StatusCode::NOT_FOUND, "no such link".to_string()))?;
         if l.kind == "internal" {

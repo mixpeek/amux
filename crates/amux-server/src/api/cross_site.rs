@@ -47,6 +47,14 @@ pub(crate) fn refusal(method: &Method, path: &str, authority: Option<&str>, head
     if [super::static_files::OWNER_COOKIE, super::org::MEMBER_COOKIE].iter().any(|c| times_sent(headers, c) > 1) {
         return Some("sign-in-cookie-twice");
     }
+    browser_refusal(method, authority, headers)
+}
+
+/// The same rule with no path exempt: why a browser's write or WebSocket
+/// upgrade was sent for a page of another origin, or None. The apps listener
+/// applies it to apps inside amux, whose session cookie names the person who
+/// opened them (apps_origin.rs).
+pub(crate) fn browser_refusal(method: &Method, authority: Option<&str>, headers: &HeaderMap) -> Option<&'static str> {
     let upgrade = headers
         .get(header::UPGRADE)
         .and_then(|v| v.to_str().ok())

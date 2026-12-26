@@ -338,6 +338,9 @@ async fn serve(method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Resp
         }
         return refuse(StatusCode::FORBIDDEN, "Open this app from the Apps tab", open_from_pages, "no_session", &id);
     };
+    if let Some(r) = foreign_write(&id, &method, &uri, &headers) {
+        return r;
+    }
     if is_file {
         if uri.path() == format!("/app/{id}") {
             return axum::response::Redirect::permanent(&format!("/app/{id}/")).into_response();
@@ -391,7 +394,9 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
         };
         tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "app_origin_session_started",
             "an app inside amux was opened from the Apps tab, on its own port");
-        let mut r = (StatusCode::SEE_OTHER, [(header::LOCATION, tail.clone())]).into_response();
+        // One leading slash: `//host/x` is another site to a browser.
+        let to = format!("/{}", tail.trim_start_matches(['/', '\\']));
+        let mut r = (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response();
         // Path=/: the whole origin is this app's. The name carries the id, and
         // only a value this server issued for that id counts.
         let cookie = format!("amux_app_{id}={session}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", SESSION_TTL.as_secs());
@@ -415,6 +420,9 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
         }
         return refuse(StatusCode::FORBIDDEN, "Open this app from the Apps tab", open_from_pages, "no_session", id);
     };
+    if let Some(r) = foreign_write(id, &method, &uri, &headers) {
+        return r;
+    }
     let Some(local) = app_relay::local_listener(link.port).await else {
         return refuse(StatusCode::BAD_GATEWAY, "This app is not running",
             &format!("<p>Nothing is listening on port {} on this machine. Ask the worker that runs it to start it again.</p>", link.port),
@@ -427,6 +435,21 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
     let r = app_relay::relay_app(local, link.port, "", &tail, method.clone(), &headers, body, viewer.as_deref()).await;
     let r = with_viewer(r, id, VIEWER_PATH, &method).await;
     frameable_by_dashboard(r, &headers, &uri, id)
+}
+
+/// A write or WebSocket upgrade a browser sent for a page of another origin.
+/// The app's session cookie is `SameSite=Lax`, and every port of this host is
+/// the same site, so another app's page (or a public app under the same domain)
+/// could otherwise make the owner's browser act in this app with the owner's
+/// name in `X-Amux-Viewer` (Mythos 12-26 unit 10, finding 1). A request with no
+/// browser headers (a worker, a script) is not a page acting for the owner and
+/// carries no session cookie of the owner's, so it is not judged here.
+fn foreign_write(id: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
+    let why = crate::api::cross_site::browser_refusal(method, uri.authority().map(|a| a.as_str()), headers)?;
+    tracing::warn!(id = %id, why, method = %method, measured = true, n_considered = 1, verdict = "app_origin_foreign_write_refused",
+        "an app inside amux refused a write a browser sent for a page of another origin");
+    Some(app_relay::page(StatusCode::FORBIDDEN, "This app refused that request",
+        "<p>A page from another site asked your browser to change something in this app. amux did not send it.</p>"))
 }
 
 pub(crate) fn fetch_dest(headers: &HeaderMap) -> &str {
