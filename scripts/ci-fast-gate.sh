@@ -3,6 +3,10 @@
 # Syntax of what changed, then the shell tests that name a changed script.
 # A test that outruns the budget is named and does not fail the gate:
 # checks.yml runs it in full.
+# A test that exits 77 with "CANNOT RUN: <what is missing>" as its last line lacks a tool this
+# machine has no copy of. It is named and left to checks.yml, which has the tools and where 77 is a
+# failure. It says nothing about the change. On 2026-12-26 a test that wanted node_modules turned
+# this gate red for every change to the CLI.
 set -uo pipefail
 before=${1:-}; sha=${2:-HEAD}
 budget=${AMUX_FAST_GATE_S:-60}
@@ -45,7 +49,7 @@ if [ "${AMUX_FAST_GATE_LIST:-}" = 1 ]; then
   echo "fast gate list: measured=$measured n_considered=$n scripts_changed=$(printf '%s' "$scripts" | grep -c .) wired_tests=$wired_n selected=$(printf '%s' "$tests" | grep -c .)" >&2
   printf '%s' "$tests"; exit 0
 fi
-ran=0 timed=0
+ran=0 timed=0 cannot=0
 out=$(mktemp -d)
 if [ -n "$tests" ]; then
   # One job per CPU, each given the whole budget.
@@ -65,10 +69,15 @@ if [ -n "$tests" ]; then
     case "$(cat "$rc")" in
       0) ;;
       124|142) timed=$((timed+1)); echo "over ${budget}s: $(basename "$log" .log) (checks.yml runs it)" ;;
+      77) why=$(tail -1 "$log")
+        case "$why" in
+          "CANNOT RUN: "*) cannot=$((cannot+1)); echo "cannot run here: $(basename "$log" .log): ${why#CANNOT RUN: } (checks.yml runs it)" ;;
+          *) fail=1; echo "FAILED $(basename "$log" .log)"; tail -15 "$log" ;;
+        esac ;;
       *) fail=1; echo "FAILED $(basename "$log" .log)"; tail -15 "$log" ;;
     esac
   done
 fi
 rm -rf -- "${out:?}"
-echo "fast gate: $n file(s) checked, $ran script test(s) selected, $timed over budget, failed=$fail (verdict=fast_gate_done)"
+echo "fast gate: $n file(s) checked, $ran script test(s) selected, $timed over budget, $cannot could not run here, failed=$fail (verdict=fast_gate_done)"
 exit "$fail"

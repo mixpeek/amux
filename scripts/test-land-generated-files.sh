@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NM="${AMUX_TEST_NODE_MODULES:-$ROOT/node_modules}"
 [ -d "$NM/espree" ] || NM="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/node_modules"
-[ -d "$NM/espree" ] || { echo "FAIL: no node_modules with espree; run npm ci"; exit 1; }
+[ -d "$NM/espree" ] || { echo "CANNOT RUN: no node_modules with espree; run npm ci"; exit 77; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/lgf.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf -- "${T:?}"' EXIT
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
