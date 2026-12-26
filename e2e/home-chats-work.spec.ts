@@ -876,6 +876,7 @@ test('a terminal says whether it needs you, is working or is done, and moves bet
   await is({ status: 'api_error' }, 'Needs you', /^Stopped on an error /);
   await is({ status: 'active', activity: 'background_shell', background_jobs: [{ label: 'build.sh', elapsed_s: 120, waiting: false }] }, 'Working', /^Waiting on build · /);
   await is({ status: 'idle', landing: 1, landing_step: { step: 'merging' } }, 'Working', /^Merging$/);
+  await is({ status: 'idle', background_jobs: [{ label: 'watch-live.sh', elapsed_s: 120, waiting: true }] }, 'Working', /^Waiting on watch-live · /);
   await is({ status: 'idle' }, 'Today', /^Done \d+:\d\d [AP]M$/);
   await is({ status: 'idle', work_idle_minutes: 10 }, 'Today', /^Done .* · closes \d+:\d\d [AP]M$/);
   await page.screenshot({ path: info.outputPath('work-done.png') });

@@ -2809,6 +2809,51 @@ fn background_jobs_from_ps(shells: &BTreeMap<String, Vec<String>>, ps_args: &str
     out
 }
 
+/// Each worker's jobs as last read, and when (unix seconds).
+///
+/// Measured 2026-12-26 at load 190 on 28 cores: `ps/jobs` missed its 5 s budget
+/// 15 times in four minutes. Each miss read as no jobs at all, and a job that
+/// was asleep between checks then counted as "only waiting", so seven Home
+/// terminals with live jobs read Done.
+static LAST_JOBS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, (f64, Vec<BackgroundJob>)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+/// Keep a complete reading: every worker it looked at, one with no job included.
+fn remember_jobs(pane_roots: &[(String, String)], jobs: &BTreeMap<String, Vec<BackgroundJob>>) {
+    let now = crate::config::now_f64();
+    if let Ok(mut last) = LAST_JOBS.lock() {
+        for (session, _) in pane_roots {
+            match jobs.get(session) {
+                Some(j) => { last.insert(session.clone(), (now, j.clone())); }
+                None => { last.remove(session); }
+            }
+        }
+    }
+}
+
+/// The jobs of the last reading whose process is still there, for a pass that
+/// could not read them. `shells` is this pass's own process list when it has one.
+fn remembered_jobs(shells: Option<&BTreeMap<String, Vec<String>>>) -> BTreeMap<String, Vec<BackgroundJob>> {
+    let last = LAST_JOBS.lock().map(|l| l.clone()).unwrap_or_default();
+    jobs_still_there(&last, crate::config::now_f64(), |session, pid| match shells {
+        Some(s) => s.get(session).is_some_and(|pids| pids.iter().any(|p| p == pid)),
+        None => pid.parse::<i32>().is_ok_and(|p| p > 1 && unsafe { libc::kill(p, 0) } == 0),
+    })
+}
+
+fn jobs_still_there(last: &BTreeMap<String, (f64, Vec<BackgroundJob>)>, now: f64, there: impl Fn(&str, &str) -> bool) -> BTreeMap<String, Vec<BackgroundJob>> {
+    last.iter().filter_map(|(session, (at, jobs))| {
+        let kept: Vec<BackgroundJob> = jobs.iter().filter(|j| there(session, &j.pid)).cloned()
+            .map(|mut j| { j.elapsed_s += (now - at).max(0.0) as i64; j }).collect();
+        (!kept.is_empty()).then(|| (session.clone(), kept))
+    }).collect()
+}
+
+/// Only a shell whose command was read can be said to only wait.
+fn known_to_only_wait(shells: Option<&Vec<String>>, jobs: Option<&Vec<BackgroundJob>>) -> bool {
+    shells.is_some_and(|pids| pids.iter().all(|p| jobs.is_some_and(|j| j.iter().any(|j| &j.pid == p && j.waiting))))
+}
+
 /// Claude lanes whose Bash-tool shells are all just WAITING: every process
 /// below the shell wrappers Claude starts is a shell, `sleep`, `tail` or a
 /// similar idle helper, so nothing is being worked on.
@@ -3351,7 +3396,13 @@ impl FleetSignals {
                         c.args(["-axo", "pid=,etime=,args="])
                             .stdout(std::process::Stdio::piped())
                             .stderr(std::process::Stdio::null());
-                        if let Some(args_out) = run_bounded(c, probe_budget(), "ps/jobs") {
+                        let args_out = run_bounded(c, probe_budget(), "ps/jobs").filter(|o| !o.is_empty());
+                        if args_out.is_none() {
+                            // The shells are there; what they run was not read.
+                            background_jobs = remembered_jobs(Some(&shells));
+                            claude_waiting_shells.retain(|s| known_to_only_wait(shells.get(s), background_jobs.get(s)));
+                        }
+                        if let Some(args_out) = args_out {
                             background_jobs = background_jobs_from_ps(&shells, &args_out);
                             if background_jobs.values().flatten().any(|j| j.waits_on.is_some()) {
                                 let mut all = std::process::Command::new("ps");
@@ -3368,16 +3419,24 @@ impl FleetSignals {
                             claude_waiting_shells.retain(|s| {
                                 background_jobs.get(s).is_none_or(|jobs| jobs.iter().all(|j| j.waiting))
                             });
+                            remember_jobs(&pane_roots, &background_jobs);
                         }
+                    } else if provider_children_measured {
+                        remember_jobs(&pane_roots, &background_jobs);
                     }
                 }
-                None => tracing::warn!(
-                    target: "amux::sessions",
-                    budget_s = probe_budget().as_secs_f64(),
-                    "child-process liveness probe (ps -eo ppid=) did not answer — no lane can be \
-                     proven live by its children this pass, so shell-foreground lanes will read \
-                     as shell-only (AMUX-3894)"
-                ),
+                None => {
+                    background_jobs = remembered_jobs(None);
+                    background_jobs.retain(|s, _| pane_roots.iter().any(|(root, _)| root == s));
+                    claude_waiting_shells = background_jobs.iter().filter(|(_, jobs)| jobs.iter().all(|j| j.waiting)).map(|(s, _)| s.clone()).collect();
+                    tracing::warn!(
+                        target: "amux::sessions",
+                        budget_s = probe_budget().as_secs_f64(),
+                        "child-process liveness probe (ps -eo ppid=) did not answer — no lane can be \
+                         proven live by its children this pass, so shell-foreground lanes will read \
+                         as shell-only (AMUX-3894)"
+                    )
+                }
             }
             let mut pgrep_skipped = 0usize;
             for (sess, pid) in shell_panes {
@@ -12835,6 +12894,20 @@ Checked, nothing of mine was at risk, no action needed from you.
         assert_eq!(shown.len(), 5, "{p}");
         assert_eq!((shown[0]["label"].as_str(), shown[1]["label"].as_str()), (Some("build"), Some("w39")), "the running job, then the oldest");
         assert_eq!((p["background_jobs_total"].as_u64(), p["background_jobs_running"].as_u64()), (Some(41), Some(1)));
+    }
+
+    #[test]
+    fn a_job_list_that_could_not_be_read_is_not_an_empty_one() {
+        let job = |pid: &str, waiting| BackgroundJob { pid: pid.into(), label: "build.sh".into(), elapsed_s: 60, waiting, waits_on: None };
+        let last: BTreeMap<String, (f64, Vec<BackgroundJob>)> = [("a".to_string(), (1000.0, vec![job("11", false), job("12", true)])),
+            ("b".to_string(), (1000.0, vec![job("21", false)]))].into();
+        let kept = super::jobs_still_there(&last, 1030.0, |_, pid| pid == "11");
+        assert_eq!(kept.len(), 1, "a worker whose jobs all ended has none: {kept:?}");
+        assert_eq!((kept["a"].len(), kept["a"][0].elapsed_s), (1, 90), "the live one, older by the time since");
+        let pids = vec!["11".to_string()];
+        assert!(super::known_to_only_wait(Some(&pids), Some(&vec![job("11", true)])));
+        assert!(!super::known_to_only_wait(Some(&pids), Some(&vec![job("11", false)])));
+        assert!(!super::known_to_only_wait(Some(&pids), None), "a shell nobody read is not known to wait");
     }
 
     #[test]

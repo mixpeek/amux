@@ -16803,6 +16803,9 @@ function _workRowState(s) {
   if (k === 'unknown') return row('Status not known', ended);
   // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
   if (land) return row(land.text, ended, { ...busy, step: land.n });
+  // A loop it left running (waiting for a land, a build) will wake it: not done either.
+  const watch = (s.background_jobs || [])[0];
+  if (watch) return row('Waiting on ' + _bgJobName(watch.label) + (watch.elapsed_s != null ? ' · ' + _bgJobAge(watch.elapsed_s) : ''), sent, { working: true, busy: true });
   if (s.work_title === 'Terminal' && !sent) return row('Ready', ended);
   // Where an idle limit is set, when it closes. A message reopens it.
   const left = Number(s.work_idle_minutes || 0) * 60000, closes = left && ended ? ended + left : 0;

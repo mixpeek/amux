@@ -56,7 +56,22 @@ pub(crate) fn asks(text: &str) -> Option<String> {
         })
     };
     let hit = question.cloned().or_else(needs)?;
-    Some(clip(&original_sentence(text, &hit), 200))
+    let ask = original_sentence(text, &hit);
+    Some(clip(&with_first_item(text, &ask), 200))
+}
+
+/// A heading ("Still waiting on you:") says that it asks, not what: add the
+/// first thing under it. Live 2026-12-26, two rows showed only the heading.
+fn with_first_item(text: &str, ask: &str) -> String {
+    let heading = ask.ends_with(':') || text.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with(['#', '*']) && !l.ends_with(['.', '?', '!']) && l.trim_matches(['#', '*', ' ']) == ask.trim_matches(['#', ' '])
+    });
+    let said = sentences(text);
+    match said.iter().rposition(|s| s == ask).and_then(|at| said.get(at + 1)) {
+        Some(item) if heading => format!("{}: {item}", ask.trim_matches(['#', ':', ' '])),
+        _ => ask.to_string(),
+    }
 }
 
 /// The answer on another CLI's screen: what is above its input box.
@@ -183,7 +198,11 @@ mod tests {
         assert_eq!(asks("The export is fixed.\n\nShould I land it, or wait for your test?").as_deref(), Some("Should I land it, or wait for your test?"));
         // file-type, 2026-12-25: asked mid-message, then a list and a closing line. Home read "Answered".
         let t = "I found two causes.\n\nTo go further I need two answers:\n1. Which workspace was it from? If so, it may be older.\n2. Did you use Migrate all?\n\n- Server: it is healthy.\n- Cleanup: I removed my copies.\n\nNothing of mine is still running, so there's nothing for you to monitor.";
-        assert_eq!(asks(t).as_deref(), Some("To go further I need two answers:"));
+        assert_eq!(asks(t).as_deref(), Some("To go further I need two answers: Which workspace was it from?"));
+        assert_eq!(asks("Fixed.\n\n**Still waiting on you:**\n1. **Resume the cut-off workers.** There were 7.").as_deref(),
+            Some("Still waiting on you: Resume the cut-off workers."));
+        assert_eq!(asks("Fixed.\n\n## What I need from you\n1. Delete my two test workers.\n2. Send a message.").as_deref(),
+            Some("What I need from you: Delete my two test workers."));
         assert!(asks("The build is ready. I can't deploy until you sign in to the console.").is_some());
         assert!(asks("Everything is staged.\n\nIt needs your approval before it goes out.").is_some());
     }
