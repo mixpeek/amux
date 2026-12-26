@@ -1638,6 +1638,7 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // row reads 1787960274.53855 against a `now` of 1787961628 — seconds, with a
     // fractional part, not milliseconds (AMUX-3858).
     ("release_priority", "set_at", false), // api/pipelines_priority.rs: config::now_f64()
+    ("release_priority_log", "at", false), // the same write
     ("regenerable_samples", "ts", false),
     ("reclaim_quarantine", "purged_at", false),
     ("reclaim_scans", "finished_at", false),
