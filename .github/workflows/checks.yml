@@ -871,6 +871,8 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-hook-version-marker.sh
+      - name: the status report reads a conversation from its end
+        run: python3 scripts/test-hook-report-tail.py
       - name: pre-commit refuses a migration number that is already taken
         run: |
           set -uo pipefail

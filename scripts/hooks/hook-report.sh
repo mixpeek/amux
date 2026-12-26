@@ -462,17 +462,35 @@ if tp and "subagent" not in out:
         # has always existed (sessions_legacy.rs:1292); nothing ever sent it, so
         # the dashboard fell back to CC_FLAGS, the model amux ASKED for at spawn.
         # social-media showed "opus" while running Fable 5 AND rate-limited on it.
-        for l in open(tp):
+        # FROM THE END (2026-12-26). Only the last model and the last usage are wanted,
+        # and this read every line from the first: up to 1.26 GB for one report, on every
+        # tool call of every worker, on a Mac at load 222. Lines are taken newest first in
+        # blocks, and the read stops when it has both, or after 64 MB.
+        def newest(path,block=262144,most=67108864):
+            with open(path,"rb") as f:
+                at=f.seek(0,2); low=max(0,at-most); rest=b""
+                while at>low:
+                    n=min(block,at-low); at-=n; f.seek(at)
+                    parts=(f.read(n)+rest).split(b"\n"); rest=parts[0]
+                    for x in reversed(parts[1:]): yield x
+                    block=min(block*2,8388608)
+                if at==0: yield rest
+        gotm=gotu=False
+        for l in newest(tp):
+            if gotm and gotu: break
+            if not l.strip(): continue
             nlines+=1
-            try: d=json.loads(l)
+            if b"\"model\"" not in l and b"\"usage\"" not in l: continue
+            try:
+                d=json.loads(l)
+                msg=d.get("message") or {}
+                mm=msg.get("model")
+                u=msg.get("usage") or d.get("usage")
             except Exception: continue
-            msg=d.get("message") or {}
-            mm=msg.get("model")
-            if mm: out["model"]=mm
-            u=msg.get("usage") or d.get("usage")
-            if isinstance(u,dict):
+            if mm and not gotm: out["model"]=mm; gotm=True
+            if isinstance(u,dict) and not gotu:
                 tot=(u.get("input_tokens",0)+u.get("cache_read_input_tokens",0)
-                     +u.get("cache_creation_input_tokens",0)+u.get("output_tokens",0))
+                     +u.get("cache_creation_input_tokens",0)+u.get("output_tokens",0)); gotu=True
         if tot: out["tokens"]=tot
     except Exception as e:
         err="transcript:"+type(e).__name__
