@@ -1204,8 +1204,11 @@ async fn cold_root_blocked(cold_root: &Path) -> Option<String> {
 
 /// What to tell the owner about a blocked read. A refused read is a macOS
 /// permission; a read that never returns is the drive itself.
+fn cold_read_hung(why: &str) -> bool {
+    why.contains("did not return") || why.contains("has not returned")
+}
 fn cold_blocked_note(cold_root: &Path, why: &str) -> String {
-    if why.contains("did not return") || why.contains("has not returned") {
+    if cold_read_hung(why) {
         format!("cannot read {}: {why}. The drive is not answering: every folder on it hangs whoever reads it. Unplug it and plug it back in, or restart it", cold_root.display())
     } else {
         format!("cannot read {}: {why}. In System Settings, Privacy & Security, give amux-server-rs Full Disk Access", cold_root.display())
@@ -2049,8 +2052,10 @@ async fn status() -> Response {
         json!({
             "path": cfg.cold_root,
             "available": available,
-            // The last tick's read of the drive; null before the first.
-            "not_answering": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()),
+            // The last tick's read of the drive, split by cause so the remedy is the right one:
+            // a hang needs a replug, a refusal needs Full Disk Access. Null when it read fine.
+            "not_answering": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()).filter(|w| cold_read_hung(w)),
+            "read_refused": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()).filter(|w| !cold_read_hung(w)),
             "free": free, "total": total,
             "same_disk_as_mac": available && dev.is_some() && dev == home_dev,
         })
@@ -2587,6 +2592,9 @@ mod tests {
         assert!(hung.contains("not answering") && !hung.contains("Full Disk Access"), "{hung}");
         assert!(super::cold_blocked_note(root, "an earlier read has not returned").contains("Unplug"));
         assert!(super::cold_blocked_note(root, "Operation not permitted (os error 1)").contains("Full Disk Access"));
+        // The status fields split the same way: a refusal is never reported as a drive that is not answering.
+        assert!(super::cold_read_hung("a read did not return within 10s"));
+        assert!(!super::cold_read_hung("Operation not permitted (os error 1)"));
     }
 
     #[test]
