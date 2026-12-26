@@ -241,3 +241,48 @@ async fn a_column_sweep_moves_cards_stored_under_an_older_spelling() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!((&v["considered"], &v["moved"]), (&json!(2), &json!(2)), "both spellings, and not the to-do: {v}");
 }
+
+/// Invite a member, accept the invite, return their cookie.
+async fn member(app: &axum::Router, who: &str, level: &str, name: &str) -> String {
+    let auth = format!("Bearer {OWNER}");
+    let (st, inv) = send(app, "POST", "/api/org/invites",
+        Some(json!({"email": format!("{who}@example.com"), "scope_level": level, "scope_name": name, "grant_host_access": true})),
+        &[("authorization", &auth), ("host", "test-host:8824"), ("x-forwarded-proto", "https")]).await;
+    assert!(st.is_success(), "{st} {inv}");
+    let req = Request::builder().method("POST").uri(format!("/invite/{}", inv["token"].as_str().unwrap()))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("email={who}%40example.com&name="))).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string()
+}
+
+/// A SIGNED-IN PERSON IS NOT A WORKER (owner on the sandbox, 2026-12-23: "Moved
+/// 0 of 0", three times, over eight cards). The server stamps their requests
+/// `x-amux-session: member:<email>`, and the sweep read that as a lane.
+#[tokio::test]
+async fn a_signed_in_person_sweeps_the_column_they_see() {
+    let (app, _dir) = app(Some(OWNER));
+    let auth = format!("Bearer {OWNER}");
+    let owner: &[(&str, &str)] = &[("authorization", &auth)];
+    let mate = member(&app, "mate", "global", "").await;
+    let only_other = member(&app, "narrow", "worker", "other-lane").await;
+    let ids = seed_backlog(&app, owner, 2).await;
+    let sweep = Some(json!({"from": "backlog", "to": "discarded"}));
+
+    // Someone let in to one worker only is refused a column move.
+    let (st, v) = send(&app, "POST", "/api/board/bulk-migrate", sweep.clone(), &[("cookie", &only_other)]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    let (_, card) = send(&app, "GET", &format!("/api/board/{}", ids[0]), None, owner).await;
+    assert_eq!(card["status"], "backlog", "out of their reach: {card}");
+
+    // A worker that also holds the person's cookie is still that worker.
+    let (_, v) = send(&app, "POST", "/api/board/bulk-migrate", sweep.clone(),
+        &[("cookie", &mate), ("x-amux-session", "third-lane")]).await;
+    assert_ne!(v["moved"], json!(2), "{v}");
+
+    let (st, v) = send(&app, "POST", "/api/board/bulk-migrate", sweep, &[("cookie", &mate)]).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!((&v["considered"], &v["moved"]), (&json!(2), &json!(2)), "{v}");
+    assert_eq!(v["actor"], "member:mate@example.com", "the sweep names the person: {v}");
+}
