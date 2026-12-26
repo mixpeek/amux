@@ -205,7 +205,7 @@ test('the box is the worker input itself: commands, history, saved messages, ful
   await expect(input).toHaveValue('a chat draft');
   await page.locator('#home-composer #peek-composer-more-btn').click();
   // The worker's menu, less what opens a worker's tabs.
-  await expect(page.locator('#peek-more-menu button:visible')).toHaveText([/Attach file/, /Message history/, /Saved messages/, /^\s*Dictate$/, /Clear input/]);
+  await expect(page.locator('#peek-more-menu button:visible')).toHaveText([/Attach file/, /Message history/, /Saved messages/, /Schedule send/, /^\s*Dictate$/, /Clear input/]);
   await page.locator('#home-composer #peek-composer-more-btn').click();
   await page.locator('#home-composer #peek-input-expand').click();
   await page.locator('#peek-input-fs-ta').fill('a longer draft');
