@@ -40,7 +40,10 @@ GATE_STATE="${AMUX_ACTIVATION_GATE_STATE:-$HOME/.amux/activation-gate.json}"
 # target_since is when the gate first named this target. It is carried over
 # while the target is unchanged, so the server can judge the builder by how
 # long a GREEN commit has waited for it, not by how long CI took (AF-1055).
+# The last red tip of main, for deploy_urgent.py: what turns it green is not held to batch.
+export AMUX_DEPLOY_RED_FILE="$GATE_STATE.red"
 gate_state() { # verdict tip tip_state target held
+  [ "$3" != red ] || [ -z "${AMUX_DEPLOY_RED_FILE:-}" ] || printf '%s\n' "$2" > "$AMUX_DEPLOY_RED_FILE" 2>/dev/null || true
   local t now since prev
   t=$(mktemp "$GATE_STATE.XXXXXX" 2>/dev/null) || return 0
   now=$(date +%s); since=$now
@@ -63,7 +66,7 @@ if [ -r "$ENV_FILE" ]; then
   read_keys=""
   while IFS='=' read -r k v; do
     case "$k" in
-      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_DEPLOY_FROM_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_PREBUILT_DIR|AMUX_AUTHORITY_FETCH|AMUX_AUTHORITY_FETCH_INTERVAL_S|AMUX_AUTHORITY_FETCH_TIMEOUT_S) ;;
+      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_DEPLOY_FROM_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_CRITICAL_COOLDOWN_S|AMUX_HOST_LOAD_CRITICAL|AMUX_DEPLOY_PREBUILT_DIR|AMUX_AUTHORITY_FETCH|AMUX_AUTHORITY_FETCH_INTERVAL_S|AMUX_AUTHORITY_FETCH_TIMEOUT_S) ;;
       *) continue ;;
     esac
     [ -z "${!k+x}" ] || continue
@@ -488,7 +491,8 @@ elif [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
       # synchronous, the prebuild below (which waits for a pending verdict) started
       # only once the gate had passed, so 73c7a9f32 gated for 101 s and then compiled.
       start_prebuild "$sha" "alongside the local gate" prebuild_launched_early
-      [ "$(local_gate "$sha")" = green ] && v=green
+      _lg=$(local_gate "$sha"); [ "$_lg" != green ] || v=green
+      [ "$_lg" != red ] || [ -z "${AMUX_DEPLOY_RED_FILE:-}" ] || printf '%s\n' "$sha" > "$AMUX_DEPLOY_RED_FILE" 2>/dev/null || true
     fi
     [ -n "$tip_state" ] || tip_state="$v"
     if [ "$v" = green ]; then target="$sha"; break; fi

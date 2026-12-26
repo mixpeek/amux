@@ -1408,6 +1408,7 @@ jobs:
           ./scripts/test-build-activation-rollback.sh
           ./scripts/test-deploy-from-prebuild.sh
           ./scripts/test-deploy-housekeeping.sh
+          python3 scripts/test-deploy-urgent.py
           # The rule tree VISION.md roots, and the slop ratchet (2026-10-30).
           ./scripts/test-rules-tree.sh
           ./scripts/test-slop-ratchet.sh

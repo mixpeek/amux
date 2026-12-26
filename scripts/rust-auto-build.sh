@@ -678,7 +678,24 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
   # independently, the builder was firing 50 times/day. This skips a tick
   # when a successful adoption happened recently, letting the next tick
   # build the accumulated changes in one pass.
+  #
+  # LONGER WHILE THE HOST IS CRITICAL (2026-12-26). Each restart that day read 25 GB or more
+  # from a saturated disk, and they came every 10 to 15 minutes. At AMUX_HOST_LOAD_CRITICAL
+  # (load per core, the host guard's own line) what lands waits up to
+  # AMUX_DEPLOY_CRITICAL_COOLDOWN_S after the last restart and ships as one. A revert, a commit
+  # that turns a red main green and a change set to First go at once (deploy_urgent.py).
+  # AMUX_RS_BUILD_COOLDOWN=0 turns both holds off.
   COOLDOWN_S="${AMUX_RS_BUILD_COOLDOWN:-120}"
+  _hold_why=quiet
+  if [ "$COOLDOWN_S" -gt 0 ] 2>/dev/null; then
+    _l1="${AMUX_TEST_LOAD1:-$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || true)}"
+    [ -n "$_l1" ] || _l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
+    _cores="${AMUX_TEST_CORES:-$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+    _crit="${AMUX_DEPLOY_CRITICAL_COOLDOWN_S:-1800}"
+    if [ "$_crit" -gt "$COOLDOWN_S" ] 2>/dev/null && awk -v l="$_l1" -v c="$_cores" -v t="${AMUX_HOST_LOAD_CRITICAL:-2.5}" 'BEGIN{exit !(c>0 && t>0 && l/c >= t)}'; then
+      COOLDOWN_S=$_crit; _hold_why="host critical, load $_l1 on $_cores cores"
+    fi
+  fi
   COOLDOWN_FILE="${STAMP}.adopted_at"
   if [ "$head" != "$last" ] && [ -f "$COOLDOWN_FILE" ] && [ "$COOLDOWN_S" -gt 0 ] 2>/dev/null; then
     adopted_at=$(cat "$COOLDOWN_FILE" 2>/dev/null || echo 0)
@@ -686,8 +703,13 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
     elapsed=$(( now_epoch - adopted_at ))
     if [ "$elapsed" -lt "$COOLDOWN_S" ]; then
       remaining=$(( COOLDOWN_S - elapsed ))
-      echo "== $(date '+%F %T') COOLDOWN $built_sha — last adoption ${elapsed}s ago, waiting ${remaining}s more (cooldown=${COOLDOWN_S}s)" >> "$LOG"
-      exit 0
+      # Could not be asked: not urgent, and the hold is bounded anyway.
+      _urgent=$(python3 "$REPO/scripts/deploy_urgent.py" "$REPO" "$last" "$built_sha" "${AMUX_DEPLOY_RED_FILE:-}" 2>> "$LOG" || true)
+      if [ -z "$_urgent" ]; then
+        echo "== $(date '+%F %T') COOLDOWN $built_sha — last adoption ${elapsed}s ago, waiting ${remaining}s more (cooldown=${COOLDOWN_S}s, $_hold_why) verdict=deploy_held_to_batch" >> "$LOG"
+        exit 0
+      fi
+      echo "== $(date '+%F %T') COOLDOWN SKIPPED $built_sha ${elapsed}s after the last adoption: $_urgent verdict=deploy_urgent" >> "$LOG"
     fi
   fi
   # A DEPLOY USED TO WAIT FOR AN IN-FLIGHT SHELL SCHEDULE (RCA self
