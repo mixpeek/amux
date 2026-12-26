@@ -149,7 +149,9 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
     else host.replaceChildren(next);
   }
   function inline(root = document) {
-    for (const el of root.querySelectorAll('[data-op]')) {
+    // Only what names an operation, "<kind>:<key>". A button that used data-op for a word of its own (off, reset) was
+    // emptied and hidden: nobody could change a person's access in Settings (2026-12-26).
+    for (const el of root.querySelectorAll('[data-op*=":"]')) {
       const op = ops.find(el.dataset.op);
       // In place, only what a person still needs: going, or failed.
       if (op && (opLive(op) || op.phase === 'failed')) { el.hidden = false; put(el, op, false); }

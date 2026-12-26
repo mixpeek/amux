@@ -35,6 +35,9 @@ test('a person is added with a password shown once, and turned off again', async
   const over = await list.evaluate((e: HTMLElement) => e.scrollWidth - e.clientWidth);
   expect(over).toBeLessThanOrEqual(1);
 
+  // Background work draws itself wherever data-op names an operation, and these buttons are not that.
+  await page.evaluate('_opsUi.render()');
+  await expect(list.locator('[data-person="dana@broker.example"][data-op]')).toHaveText(['Change access', 'New password', 'Turn off']);
   await list.locator('[data-person="dana@broker.example"][data-op="off"]').click();
   await page.getByRole('button', { name: 'Turn off', exact: true }).last().click();
   await expect.poll(() => asked.map(a => a[0])).toEqual(['/api/org/people/dana@broker.example/off']);
