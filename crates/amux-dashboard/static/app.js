@@ -3491,7 +3491,7 @@ async function _ownerDevicesLoad() {
       + '<label><input type="checkbox" id="owner-devices-select-all" onchange="_ownerDeviceToggleAll(this.checked)">Select all</label>'
       + '<span id="owner-devices-count" class="count"></span></div>'
       + list.map(s => '<div class="owner-device" data-id="' + esc(s.id) + '" data-current="' + !!s.current + '">'
-        + '<input type="checkbox" class="owner-device-cb" onchange="_ownerDeviceSelectionChanged()" aria-label="Select ' + esc(_ownerDeviceName(s)) + '">'
+        + '<label class="owner-device-pick"><input type="checkbox" class="owner-device-cb" onchange="_ownerDeviceSelectionChanged()" aria-label="Select ' + esc(_ownerDeviceName(s)) + '"></label>'
         + '<div>' + esc(_ownerDeviceName(s)) + (s.current ? ' <small class="owner-device-current">(this device)</small>' : '')
         + '<small>' + (s.shared ? 'Each moves to its own entry when it next opens amux. Signing this out ends all of them.'
           : 'Signed in with ' + esc(via[s.via] || s.via) + ' · used ' + esc(timeAgo(s.last_seen))) + '</small></div>'
@@ -16873,15 +16873,18 @@ async function _workTrack(name) {
 async function _peekJobsLoad() {
   const el = document.getElementById('peek-jobs'), w = peekSession;
   const rec = (sessions || []).find(s => s.name === w);
+  const add = document.getElementById('peek-new-job');
+  if (add) add.hidden = !w || !!(rec && rec.work);   // a job has no jobs of its own
   if (!el || !w || (rec && rec.work)) { if (el) el.hidden = true; return; }
   if (el.dataset.worker !== w) { el.dataset.worker = w; el.innerHTML = ''; }
   const r = await _homeJson('/api/work/' + encodeURIComponent(w) + '/jobs');
   if (peekSession !== w) return;
-  el.hidden = false;
   const jobs = r.ok ? r.v.jobs || [] : [];
-  el.innerHTML = '<div class="peek-jobs-head"><b>Jobs in their own session</b><button type="button" class="btn" onclick="_peekNewJob()" title="Start a clean session tracked under this worker. The worker is not messaged.">New job</button></div>'
+  // One control row above the list (owner, 2026-10-23): New job sits in it, and
+  // this section is only the jobs, or why they could not be read.
+  el.hidden = r.ok && !jobs.length;
+  el.innerHTML = '<div class="peek-jobs-head"><b>Jobs in their own session</b></div>'
     + (!r.ok ? '<div class="peek-jobs-none">Could not load jobs: ' + esc(r.v.error || 'please try again') + '</div>'
-      : !jobs.length ? '<div class="peek-jobs-none">None yet. A job starts clean and leaves this worker\'s conversation alone.</div>'
       : jobs.map(_peekJobHtml).join('') + (r.v.total > jobs.length ? '<div class="peek-jobs-none">Showing the newest ' + jobs.length + ' of ' + r.v.total + '</div>' : ''));
 }
 function _peekJobHtml(j) {
@@ -81066,7 +81069,7 @@ toggleSettings = function() {
 // Browser history entries store an ABSOLUTE index (base + position). When the
 // list is capped and its oldest place dropped, base moves instead of every
 // stored index going stale (land review F1, 2026-10-28).
-const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: false, inputAt: 0, notedAt: 0, replaceNext: false, cardSeen: '', settingsSeen: false };
+const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: null, inputAt: 0, notedAt: 0, replaceNext: false, cardSeen: '', settingsSeen: false };
 let _NAV_MAX = 50;   // let, so a test can lower the cap
 
 function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed || (typeof _settingsWindowMode === 'function' && _settingsWindowMode())); }
@@ -81412,6 +81415,12 @@ function _navBeacon(verdict, extra) {
         ver: (typeof APP_VER !== 'undefined' ? APP_VER : '?') }, extra || {})) }).catch(() => {});
   } catch (e) {}
 }
+// A recovery that worked says so: at most five of a kind a minute from a page, and
+// the next one carries how many were held back (_beaconGate).
+function _navRecovered(verdict, extra) {
+  const sent = _beaconGate({ kind: 'nav', verdict });
+  if (sent) _navBeacon(verdict, Object.assign({ suppressed: sent.suppressed || 0 }, extra || {}));
+}
 
 // Every ‹ button: the header's, and the worker's and the file's, whose
 // overlays cover the header (owner, 2026-10-29). One history drives them all.
@@ -81496,6 +81505,7 @@ function _navNote() {
     // A link opened as the page started settles here too, on an entry of its own
     // with no index: Back to it read as a new link and left the next card open.
     const st = history.state || {};
+    if (typeof st.amuxNav !== 'number' && !st.amuxPresent) _navRecovered('nav_link_entry_adopted', { place: cur.k, how: 'settled' });
     if (replaced || settle || typeof st.amuxNav !== 'number') { try { history.replaceState(st.amuxPresent ? history.state : Object.assign({}, st, { amuxNav: _nav.base + _nav.pos }), '', location.href); } catch (e) { console.warn('[nav] entry not updated in place', e); } }
     _nav.notedAt = Date.now();
     _navRender();
@@ -81512,7 +81522,10 @@ function _navNote() {
     if (first) history.replaceState(Object.assign({}, history.state, { amuxNav: 0 }), '', location.href);
     // A link already made this entry. Adding a second for the same place left the
     // first press of ‹ or Back on it doing nothing: the card stayed open.
-    else if (typeof st.amuxNav !== 'number' && !st.amuxPresent) history.replaceState(Object.assign({}, st, { amuxNav: _nav.base + _nav.pos }), '', location.href);
+    else if (typeof st.amuxNav !== 'number' && !st.amuxPresent) {
+      history.replaceState(Object.assign({}, st, { amuxNav: _nav.base + _nav.pos }), '', location.href);
+      _navRecovered('nav_link_entry_adopted', { place: cur.k, how: 'new' });
+    }
     else {
       // Who opened the file at this address goes with it (_fileHashSync). This
       // new entry dropped it a third of a second after every open, so a reload
@@ -81570,7 +81583,8 @@ function _navRestore(p) {
 function navBack() {
   // A dialog that just closed still has its entry to take off. Two Backs at once
   // left the worker under a card for the list (iPhone, card opened from the task queue).
-  if (_navModalLeaving()) { setTimeout(navBack, 40); return; }
+  if (_navModalLeaving()) { _navModal.heldAt = _navModal.heldAt || Date.now(); setTimeout(navBack, 40); return; }
+  if (_navModal.heldAt) { _navRecovered('nav_back_waited_for_dialog', { waited_ms: Date.now() - _navModal.heldAt }); _navModal.heldAt = 0; }
   // A place is recorded a third of a second after the click that opened it (_navSoon). A ‹ pressed
   // sooner stepped back from the place before it: Settings opened over Metrics and left at once
   // landed on Workers. Record what is on screen first.
@@ -81644,7 +81658,7 @@ window.addEventListener('popstate', e => {
 // the browser's Back, a phone's swipe and ⌘[ close it and go nowhere else;
 // closing it any other way takes that entry off again. Which element is a
 // dialog is the Escape handler's question (_topModal), asked the same way.
-const _navModal = { pushed: false, popping: 0, timer: 0, leftAt: 0 };   // popping: when its Back was sent
+const _navModal = { pushed: false, popping: 0, timer: 0, leftAt: 0, heldAt: 0 };   // popping: when its Back was sent
 // A dialog that closes and reloads the page (or a reload pressed as it closes):
 // the Back that takes its entry off, 60 ms later, cancelled that load.
 window.addEventListener('beforeunload', () => { _navModal.leftAt = Date.now(); });
@@ -81661,7 +81675,10 @@ function _navModalCheck() {
     try {
       // The entry under the dialog carries its index, so Back to it is told from
       // a link opened over the dialog, whose entry has none (_navModalPop).
-      if (typeof (history.state || {}).amuxNav !== 'number') history.replaceState(Object.assign({}, history.state, { amuxNav: _nav.base + _nav.pos }), '', location.href);
+      if (typeof (history.state || {}).amuxNav !== 'number') {
+        history.replaceState(Object.assign({}, history.state, { amuxNav: _nav.base + _nav.pos }), '', location.href);
+        _navRecovered('nav_link_entry_adopted', { place: 'dialog', how: 'under_dialog' });
+      }
       history.pushState(Object.assign({}, history.state, { amuxModal: 1, amuxNav: _nav.base + _nav.pos }), '', location.href);
       _navModal.pushed = true;
     } catch (e) { console.warn('[nav] dialog not given a history entry', e); }
@@ -81669,7 +81686,16 @@ function _navModalCheck() {
     const left = 3000 - (Date.now() - _navModal.leftAt);
     if (left > 0) { _navModal.timer = setTimeout(_navModalCheck, left); return; }   // still here after that: the load was refused
     _navModal.pushed = false;
-    if (history.state && history.state.amuxModal) { _navModal.popping = Date.now(); history.back(); }
+    if (history.state && history.state.amuxModal) {
+      const sent = _navModal.popping = Date.now();
+      history.back();
+      // A link opened in that moment can cancel the Back, so the wait for it ends.
+      setTimeout(() => {
+        if (_navModal.popping !== sent) return;
+        _navModal.popping = 0;
+        _navRecovered('nav_dialog_back_never_came', { after_ms: Date.now() - sent });
+      }, 1000);
+    }
   }
 }
 function _navModalSoon() { if (!_navModal.timer) _navModal.timer = setTimeout(_navModalCheck, 60); }
@@ -81692,9 +81718,15 @@ function _navModalPop(st) {
   // An entry with no index is new: a link opened with a dialog up (a CRM person's
   // link over an open sequence). It goes to the hashchange handler. Taken for
   // Back, it closed the dialog and the link opened nothing (62d5a9f97).
-  if (!st.amuxModal && typeof st.amuxNav !== 'number') { _navModal.pushed = false; _navModalSoon(); return false; }
-  // A link opened in that moment can cancel the Back, so the wait for it ends.
-  if (Date.now() - _navModal.popping > 1000) _navModal.popping = 0;
+  if (!st.amuxModal && typeof st.amuxNav !== 'number') {
+    if (_navModal.pushed || _navModal.popping) {
+      // Half a second on, is the page where the link pointed? address_kept 0 with
+      // back_pending 1 is Safari dropping a link opened just after a dialog closed.
+      const h = location.hash, pending = _navModal.popping ? 1 : 0, kind = h.slice(0, h.indexOf('=') + 1);
+      setTimeout(() => _navRecovered('nav_link_over_dialog', { back_pending: pending, link: kind, address_kept: location.hash.startsWith(kind) ? 1 : 0 }), 500);
+    }
+    _navModal.pushed = false; _navModalSoon(); return false;
+  }
   if (_navModal.popping) { _navModal.popping = 0; _navModalStay(); return true; }   // the entry a closed dialog left
   if (_navModal.pushed && !st.amuxModal) {
     _navModal.pushed = false;

@@ -14,7 +14,8 @@ test('the view is checked as YAML before it is applied, and a mistake names itse
   await page.evaluate(() => (window as any)._viewOpen());
   await page.getByRole('button', { name: 'Edit as YAML' }).click();
   const yaml = page.locator('#view-yaml'), plan = page.locator('#view-plan');
-  await expect(yaml).toHaveValue(/^# What people see[\s\S]*\nview:[\s\S]*\nresources:[\s\S]*\nfactories:/);
+  // What people see comes first; a part with nothing in it (no factories here) is left out.
+  await expect(yaml).toHaveValue(/^# What people see[^\n]*\nview:\n[\s\S]*\n\n# [^\n]*\n[a-z]+:\n/);
 
   await yaml.fill('version: 1\nview:\n  home: nowhere\n');
   await page.getByRole('button', { name: 'Check' }).click();
@@ -86,6 +87,8 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     expect(await page.evaluate(() => (window as any)._facMade([{ name: 'leads', dir: true, modified: 1000 }, { name: 'table.csv', modified: 1010 }, { name: 'summary.md', modified: 990 }, { name: 'state', dir: true, modified: 1020 }, { name: '.run', modified: 1030 }]).map((e: any) => e.name))).toEqual(['summary.md', 'table.csv', 'leads']);
     // A request that never answers ends in a message and a way to try again, never "Loading…" for good.
     await page.route('**/api/fs/list**', () => {});
+    // The folder's last answer is kept on the device and shown when amux does not answer; this is a page that never had one.
+    await page.evaluate(() => (window as any).eval('_readCache').clear());
     await page.evaluate(() => { const w = window as any; w.eval('_fac.loaded = false'); w.__t = window.AbortSignal.timeout; (window.AbortSignal as any).timeout = () => w.__t.call(window.AbortSignal, 300); w._facEnter(); });
     await expect(page.locator('#factories-view .ui-error')).toContainText('did not answer in time');
     await page.evaluate(() => { (window.AbortSignal as any).timeout = (window as any).__t; });

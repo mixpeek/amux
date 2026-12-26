@@ -1,7 +1,9 @@
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // Owner, 2026-12-24 (phone screenshot): in mixpeek-research's view, a tap on
 // `research/environments/2026-12-24-agents-compete-on-an-index.md` opened the
@@ -20,7 +22,7 @@ let REPO = '';
 let CWD = '';
 
 test.beforeAll(() => {
-  REPO = mkdtempSync('/private/tmp/amux-e2e-fileload-');
+  REPO = realpathSync(mkdtempSync(join(tmpdir(), 'amux-e2e-fileload-')));
   CWD = REPO + '/research';
   mkdirSync(CWD + '/environments', { recursive: true });
   writeFileSync(CWD + '/environments/landed.md', '# Landed note\n\nAgents compete on an index.\n');

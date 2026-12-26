@@ -1,10 +1,20 @@
 import { test, expect, Page } from './fixtures';
+import type { Request } from '@playwright/test';
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__amuxState?.interactions?.recent === 'function');
 }
+
+// The page writes on its own too (the tab-layout seed 80 ms after boot, a
+// poll's repair), so the newest receipt is often another write's, still
+// sending. A test names its own write and reads that receipt.
+// A replay of a seeded receipt: a receipt keeps no body, so a resend carries its
+// id, or no key. The page's own preference writes have a key and another id.
+const replays = (request: Request, ids: string[]) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/prefs'
+  && (ids.includes(request.headers()['x-amux-interaction-id'] || '') || !request.postDataJSON()?.key);
+const own = (name: string) => `int_own_${name}_${Math.random().toString(36).slice(2, 10)}`;
 
 async function openRecentActions(page: Page): Promise<void> {
   const panel = page.locator('#notif-panel');
@@ -31,9 +41,7 @@ async function seedReviewReceipts(page: Page, ids: string[], phase = 'applied'):
 
 test('review: completed command recovers effects after a failed read and reload without replay', async ({page},testInfo) => {
   const id='int_review_effect_retry';let probes=0;let mutations=0;
-  // Default tab-layout bootstrap is an unrelated preference write. Count all
-  // other prefs mutations so recovering a receipt cannot replay its command.
-  page.on('request',request=>{if(request.method()==='POST' && new URL(request.url()).pathname==='/api/prefs' && request.postDataJSON()?.key !== 'peek_tab_layout')mutations++;});
+  page.on('request',request=>{if(replays(request,[id]))mutations++;});
   await page.route(`**/api/interactions/${id}/effects`,route=>{
     probes++;
     return probes===1 ? route.fulfill({status:503,json:{error:'Unavailable'}})
@@ -126,6 +134,7 @@ test('mutation fetch creates an inspectable interaction receipt and linked effec
   let commandHeader = '';
   await page.route('**/api/prefs', async route => {
     if (route.request().method() !== 'POST') return route.continue();
+    if (route.request().postDataJSON()?.key !== 'receipt-smoke') return route.continue();
     const headers = route.request().headers();
     interactionHeader = headers['x-amux-interaction-id'] || '';
     commandHeader = headers['x-amux-command-kind'] || '';
@@ -135,17 +144,18 @@ test('mutation fetch creates an inspectable interaction receipt and linked effec
     });
   });
 
-  const id = await page.evaluate(async () => {
+  await page.evaluate(async () => {
     const response = await fetch('/api/prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key: 'receipt-smoke', value: '1' }),
     });
     await response.json();
-    return (window as any).__amuxState.interactions.recent(1)[0].id;
   });
 
-  expect(interactionHeader).toBe(id);
+  // The page makes the id: the one it sent names the receipt it kept.
+  const id = interactionHeader;
+  expect(id).not.toBe('');
   expect(commandHeader).toBe('environment.post');
   await expect.poll(async () => page.evaluate((receiptId) => {
     const receipt = (window as any).__amuxState.interactions.get(receiptId);
@@ -266,10 +276,10 @@ test('nonqueueable command reports server failure and sends a diagnostic', async
 test('409 and ignored fields retain the remedy instead of displaying success',async({page})=>{
   await boot(page);
   await page.route('**/api/prefs',route=>route.fulfill({status:409,json:{error:'Evidence required',fix:'Provide the command and result'}}));
-  const result=await page.evaluate(async()=>{
-    await fetch('/api/prefs',{method:'POST',body:'{}'});
-    return (window as any).__amuxInteractions.recent(1)[0];
-  });
+  const result=await page.evaluate(async id=>{
+    await fetch('/api/prefs',{method:'POST',headers:{'X-Amux-Interaction-Id':id},body:'{}'});
+    return (window as any).__amuxInteractions.get(id);
+  },own('refused'));
   expect(result.phase).toBe('refused');
   expect(result.acknowledgement.remedy).toBe('Provide the command and result');
   await openRecentActions(page);
@@ -278,11 +288,12 @@ test('409 and ignored fields retain the remedy instead of displaying success',as
 
 test('offline replay keeps the original receipt id and settles after acknowledgement',async({page})=>{
   await boot(page);
-  const id=await page.evaluate(async()=>{
+  const id=own('replay');
+  await page.evaluate(async id=>{
     (window as any).setOnline(false);
-    await fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"key":"replay-state","value":"1"}'});
-    return (window as any).__amuxInteractions.recent(1)[0].id;
-  });
+    await fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json','X-Amux-Interaction-Id':id},body:'{"key":"replay-state","value":"1"}'});
+  },id);
+  expect(await page.evaluate(id=>(window as any).__amuxInteractions.get(id)?.phase,id)).toBe('queued');
   await page.evaluate(async()=>{(window as any).setOnline(true);await (window as any).runSyncBanner(true);});
   await expect.poll(()=>page.evaluate(id=>(window as any).__amuxInteractions.get(id)?.phase,id)).toBe('applied');
   expect(await page.evaluate(id=>(window as any).__amuxInteractions.recent(200).filter((r:any)=>r.id===id).length,id)).toBe(1);
@@ -348,14 +359,14 @@ test('correlation headers preserve real authentication through repeated wrappers
 
 test('offline mutation receipt resolves to queued, not applied', async ({ page }) => {
   await boot(page);
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async id => {
     (window as any).setOnline(false);
     const response = await fetch('/api/prefs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Amux-Interaction-Id': id },
       body: JSON.stringify({ key: 'receipt-offline', value: '1' }),
     });
-    const receipt = (window as any).__amuxState.interactions.recent(1)[0];
+    const receipt = (window as any).__amuxState.interactions.get(id);
     return {
       responseStatus: response.status,
       outbox: response.headers.get('X-Amux-Outbox'),
@@ -364,7 +375,7 @@ test('offline mutation receipt resolves to queued, not applied', async ({ page }
       queued: receipt.acknowledgement.queued === true,
       severity: receipt.feedback.severity,
     };
-  });
+  }, own('offline'));
 
   expect(result).toEqual({
     responseStatus: 202,
@@ -382,10 +393,10 @@ test('bare success and ignored fields cannot masquerade as applied',async({page}
   await page.route('**/api/prefs',route=>route.fulfill({json:body}));
   for(const [ack,phase] of [[{},'unknown'],[{ignored_fields:['value']},'refused']] as const) {
     body=ack;
-    const receipt=await page.evaluate(async()=>{
-      await fetch('/api/prefs',{method:'POST',body:'{}'});
-      return (window as any).__amuxInteractions.recent(1)[0];
-    });
+    const receipt=await page.evaluate(async id=>{
+      await fetch('/api/prefs',{method:'POST',headers:{'X-Amux-Interaction-Id':id},body:'{}'});
+      return (window as any).__amuxInteractions.get(id);
+    },own('bare'));
     expect(receipt.phase).toBe(phase);
     expect(receipt.effects).toEqual([]);
   }
@@ -394,11 +405,11 @@ test('bare success and ignored fields cannot masquerade as applied',async({page}
 test('replay mismatch retains a refused receipt instead of reporting success',async({page})=>{
   await boot(page);
   await page.route('**/api/board/RECEIPT-1',route=>route.fulfill({json:{id:'OTHER-1',applied:true}}));
-  const id=await page.evaluate(async()=>{
+  const id=own('mismatch');
+  await page.evaluate(async id=>{
     (window as any).setOnline(false);
-    await fetch('/api/board/RECEIPT-1',{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"title":"Mismatch test"}'});
-    return (window as any).__amuxInteractions.recent(1)[0].id;
-  });
+    await fetch('/api/board/RECEIPT-1',{method:'PATCH',headers:{'Content-Type':'application/json','X-Amux-Interaction-Id':id},body:'{"title":"Mismatch test"}'});
+  },id);
   await page.evaluate(async()=>{(window as any).setOnline(true);await (window as any).runSyncBanner(true);});
   await expect.poll(()=>page.evaluate(id=>(window as any).__amuxInteractions.get(id)?.phase,id)).toBe('refused');
   const receipt=await page.evaluate(id=>(window as any).__amuxInteractions.get(id),id);
@@ -437,7 +448,7 @@ test('Notifications exposes scrollable receipts without adding a header control 
   const beacons: any[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (request.method() === 'POST' && path === '/api/prefs' && request.postDataJSON()?.key !== 'peek_tab_layout') writes++;
+    if (replays(request, ids)) writes++;
     if (path === '/api/client-debug' && request.method() === 'POST') beacons.push(request.postDataJSON());
   });
   await seedReviewReceipts(page, ids);

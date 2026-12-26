@@ -50,7 +50,10 @@ test('the owner releases a held email from the banner, recorded as the proven ow
     // poll) must not close it. Held here so it always lands after the click.
     let release: () => void = () => {}, held = 0;
     const gate = new Promise<void>(r => { release = r; });
-    await page.route('**/api/email/approvals', async r => { const res = await r.fetch(); held++; await gate; await r.fulfill({ response: res }); });
+    await page.route('**/api/email/approvals', async r => {
+      if (held++) return r.fallback();   // only the first: the page's own poll can ask again, and unroute() would find that one unanswered
+      const res = await r.fetch(); await gate; await r.fulfill({ response: res });
+    });
     await page.evaluate(() => { (window as any).__refresh = (window as any)._approvalsRefresh(); });
     await expect.poll(() => held).toBeGreaterThan(0);
     await card.locator('button.appr-schedule').click();

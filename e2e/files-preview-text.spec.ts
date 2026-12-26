@@ -247,7 +247,7 @@ test('phone: a text file never opens a drawer; the viewer formats it with no ‹
       await expect(page.locator('#file-body code.hljs')).toContainText('"name": "amux",\n  "n": 1');
       await expect(page.locator('#file-nav-next')).toBeHidden();
       await page.screenshot({ path: info.outputPath('phone-json.png') });
-      await page.locator('#file-overlay button[aria-label="Close"]').click();
+      await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     }
     await page.waitForTimeout(300);
     await expect(drawer(page)).toBeHidden();

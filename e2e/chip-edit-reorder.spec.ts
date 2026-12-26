@@ -85,7 +85,9 @@ test('edit mode: a press does not send, a drag reorders what is shown and the se
   await expect.poll(() => shown(page)).toEqual(['BB', 'CC', 'AA', 'DD']);
   expect(await saved(page)).toEqual(['bb', 'cc', 'aa', 'dd']);
   await expect.poll(() => srv.chips && JSON.parse(srv.chips).map((c: any) => c.id), { timeout: 5000 }).toEqual(['bb', 'cc', 'aa', 'dd']);
-  expect(await page.evaluate(() => localStorage.getItem('amux_chips_pending'))).toBeNull();
+  // The page clears its mark when the save's answer arrives, a moment after the server has it.
+  const settled = () => expect.poll(() => page.evaluate(() => localStorage.getItem('amux_chips_pending'))).toBeNull();
+  await settled();
 
   // Keyboard: ArrowLeft moves the focused button one place, and it stays focused.
   await page.locator('#peek-chips .chip[data-chip-idx]', { hasText: 'DD' }).focus();
@@ -93,6 +95,8 @@ test('edit mode: a press does not send, a drag reorders what is shown and the se
   await expect.poll(() => shown(page)).toEqual(['BB', 'CC', 'DD', 'AA']);
   expect(await page.evaluate(() => (document.activeElement as HTMLElement).innerText.replace(/[^A-Z]/g, ''))).toBe('DD');
   await expect.poll(() => srv.chips && JSON.parse(srv.chips).map((c: any) => c.id), { timeout: 5000 }).toEqual(['bb', 'cc', 'dd', 'aa']);
+
+  await settled();
 
   // A reload shows the saved order (the server's copy wins at boot).
   await page.evaluate(() => localStorage.setItem('amux_chips', '[]'));

@@ -30,10 +30,10 @@
   }
   function draw() {
     again = null; if (!el || !all) return;
-    if (!p) { el.replaceChildren(h('h1', {}, 'Analytics'), empty('See what people do on your site', 'Add one line to your website, or point a PostHog library at amux. The data stays on this machine.', btn('New project', newProject, { cls: 'primary', icon: 'plus' }))); return; }
+    if (!p) { el.replaceChildren(empty('See what people do on your site', 'Add one line to your website, or point a PostHog library at amux. The data stays on this machine.', btn('New project', newProject, { cls: 'primary', icon: 'plus' }))); return; }
     const pickP = select(p.id, [...all.projects.map(x => [x.id, x.name]), ['+', 'New project…']], { 'aria-label': 'Project', onchange: e => { if (e.target.value === '+') { e.target.value = p.id; newProject(); return; } p = all.projects.find(x => x.id === e.target.value); try { localStorage.setItem('amux_analytics_project', p.id); } catch (x) { console.warn('[analytics] project not remembered', x); } q = open = null; webFilters = []; rec = ''; nav(at); load(); } });
     const box = h('div', { class: 'ck-list' }), view = { '': web, insights, dashboards, activity, people, heatmaps, tests, flags, sql, setup }[at] || web;
-    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Analytics'), h('span', { class: 'craft-gap' }), h('div', {}, pickP)), tabs(SECTIONS, at, s => go(s), 'Analytics section'), box);
+    el.replaceChildren(h('div', { class: 'ck-row' }, h('span', { class: 'craft-gap' }), h('div', {}, pickP)), tabs(SECTIONS, at, s => go(s), 'Analytics section'), box);
     if (!p.last && !['setup', 'flags', 'tests'].includes(at)) { box.append(empty('No events yet', 'Put the snippet on your site and open a page. Events show up here within seconds.', btn('Set it up', () => go('setup'), { cls: 'primary' }))); return; }
     view(box);
   }

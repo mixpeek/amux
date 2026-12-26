@@ -138,7 +138,7 @@ test('phone: no drawer; the list keeps the screen and a tap opens the viewer', a
     await r.click();
     if (info.project.name === 'ios-safari') {
       await expect(page.locator('#file-overlay')).toHaveClass(/active/);
-      await page.locator('#file-overlay button[aria-label="Close"]').click();
+      await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     }
     await page.waitForTimeout(300);
     await expect(drawer(page)).toBeHidden();

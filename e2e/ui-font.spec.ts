@@ -37,11 +37,13 @@ test('the font picker loads each face, applies it to controls, and persists', as
   await select.selectOption('system');
   expect((await face(page, 'Inter')).body.replace(/"/g, '')).not.toMatch(/^Inter/);
   await select.selectOption('plex');
+  // Settings puts its address on the page a moment after it opens; the reload needs it there.
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#settings=device');
   await page.reload();
   await page.waitForFunction(() => typeof (window as any).saveUiFont === 'function');
   expect(await page.evaluate(() => document.documentElement.dataset.font)).toBe('plex');
-  await page.locator('#settings-btn').click();
-  await page.locator('#settings-menu [data-stab="device"]:visible').first().click();
+  // Settings is a place with an address, so the reload is back on this pane.
+  await expect(page.locator('#settings-font-select')).toBeVisible();
   await expect(page.locator('#settings-font-select')).toHaveValue('plex');
   await page.locator('#settings-font-select').selectOption('');
   expect(await page.evaluate(() => [document.documentElement.dataset.font ?? null, localStorage.getItem('amux_font')])).toEqual([null, null]);

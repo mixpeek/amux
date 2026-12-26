@@ -286,5 +286,12 @@ async fn a_chat_worker_gets_a_terminal_tab_on_its_own_conversation() {
     let (st, r) = call(&app, "POST", &format!("/api/sessions/{W}/stop"), None).await;
     assert!(st.is_success(), "{r}");
     wait_until("stop to close the pane", || panes_named(&format!("amux-{W}")) == 0).await;
+    // As after /exit: the watcher sees the closed pane at its next look.
+    for _ in 0..100 {
+        if chat(&app).await["terminal_open"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(chat(&app).await["terminal_open"], false);
 }

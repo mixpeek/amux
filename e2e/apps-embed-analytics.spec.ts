@@ -57,7 +57,7 @@ test('an app is embedded where it is allowed, and its visits are in the Analytic
 
     await box.getByRole('button', { name: 'Open analytics' }).click();
     const an = page.locator('#analytics-view');
-    await expect(an.locator('h1')).toHaveText('Analytics');
+    await expect(an).toBeVisible();
     await expect(an.locator('select[aria-label="Project"] option:checked')).toHaveText(new RegExp(name));
     await expect(an.locator('.ck-stat', { hasText: 'Visitors' }).locator('b')).not.toHaveText('0');
     await info.attach('analytics', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });

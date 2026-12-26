@@ -106,7 +106,7 @@ test('a RELATIVE file path in session output opens the file, not its folder', as
   expect(s.peekOpen, 'opening a file must not tear down the session view').toBe(true);
 });
 
-test('a DIRECTORY path still opens the file browser', async ({ page }) => {
+test('a DIRECTORY path opens the worker\'s Files tab at that folder', async ({ page }) => {
   // The negative control that matters: a change routing EVERY path to the file
   // viewer would pass the test above and break directory navigation, which is
   // what the previous design was built around.
@@ -121,5 +121,9 @@ test('a DIRECTORY path still opens the file browser', async ({ page }) => {
 
   const s = await overlayState(page);
   expect(s.fileOverlay, 'a directory must NOT open the file viewer').toBe(false);
-  expect(s.peekOpen, 'openExplore closes peek and switches to the files view').toBe(false);
+  // Its tab row stays (owner, 2026-12-24): the folder opens in the worker, and
+  // the global Files page is not entered.
+  expect(s.peekOpen, 'the worker stays open').toBe(true);
+  await expect(page.locator('#peek-tab-files')).toHaveClass(/(^|\s)active(\s|$)/);
+  expect(await page.evaluate(() => (0, eval)('_filesPath'))).toBe(DIR_PATH);
 });

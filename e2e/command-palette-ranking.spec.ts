@@ -115,7 +115,8 @@ test('an empty box shows recent places, then workers waiting, then actions', asy
   const rows = await rowsText(page);
   expect(rows.slice(0, 2)).toEqual(['Worker:zz-quiet', 'Card:Market research plan']);
   expect(rows.some(r => r.includes('gone-worker')), 'a worker that no longer exists is not offered').toBe(false);
-  expect(rows).toContain('Action:New worker');
+  expect(rows).toContain('Action:New worker (plan it)');
+  expect(rows).toContain('Action:New worker (full form)');
 });
 
 test('the highlighted row stays put when slower results arrive', async ({ page }) => {

@@ -7,7 +7,8 @@ import { test, expect } from './fixtures';
 async function open(page: any, section = '') {
   await page.goto('/');
   await page.evaluate((s: string) => { (window as any).switchView('analytics'); return (window as any)._analyticsEnter(s); }, section);
-  await expect(page.locator('#analytics-view .ck h1')).toHaveText('Analytics');
+  // The tab names the page; its own content is a first project to make, or the sections.
+  await expect(page.locator('#analytics-view .ck').getByRole('button', { name: /^(New project|Web)$/ })).toBeVisible();
 }
 
 test('a site sends events and the owner reads them, saves a funnel and flips a flag', async ({ page, browser }, info) => {

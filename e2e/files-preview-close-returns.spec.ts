@@ -48,7 +48,7 @@ test('closing an image opened from Files returns to its folder, with selection a
     await openFromRow(page, 'img-35.png');
     const before = await scrolls(page);
     expect(Math.max(...before), 'the list scrolled to reach img-35').toBeGreaterThan(0);
-    await page.locator('#file-overlay button[aria-label="Close"]').click();
+    await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
     expect(await view(page)).toBe('files');
     expect(await hash(page)).toBe('#path=' + dir);
@@ -76,7 +76,7 @@ test('closing an image opened from Files returns to its folder, with selection a
     await page.reload();
     await expect(page.locator('#file-overlay')).toHaveClass(/active/, { timeout: 15_000 });
     await expect(page.locator('#file-body img').first()).toBeVisible();
-    await page.locator('#file-overlay button[aria-label="Close"]').click();
+    await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
     expect(await view(page), 'closing went to the worker view').toBe('files');
     expect(await hash(page)).toBe('#path=' + dir);
@@ -86,7 +86,7 @@ test('closing an image opened from Files returns to its folder, with selection a
     await page.goto('about:blank');
     await page.goto('/#path=' + join(dir, 'img-01.png').split('/').map(encodeURIComponent).join('/'));
     await expect(page.locator('#file-overlay')).toHaveClass(/active/, { timeout: 15_000 });
-    await page.locator('#file-overlay button[aria-label="Close"]').click();
+    await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     await expect.poll(() => hash(page)).toBe('');
     expect(await view(page)).toBe('sessions');
   } finally {

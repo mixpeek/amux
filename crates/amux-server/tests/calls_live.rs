@@ -194,7 +194,16 @@ async fn a_workers_call_is_followed_questioned_and_controlled() {
     let c = amux.until(&id, "the result is read", |c| c["status"] == "completed").await;
     assert_eq!((c["outcome"].as_str(), c["duration_s"].as_i64()), (Some("Booked 8:30"), Some(42)));
     assert!(c["question"].is_null(), "an ended call asks nothing");
-    let md = std::fs::read_to_string(home.join(format!("calls/{id}.md"))).unwrap();
+    // The transcript is written after the status that says the call ended.
+    let file = home.join(format!("calls/{id}.md"));
+    let mut md = String::new();
+    for _ in 0..100 {
+        md = std::fs::read_to_string(&file).unwrap_or_default();
+        if !md.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(md.contains("**pressed** [2s]: 1") && md.contains("**asked** [9s]: Is 8:30 ok?"), "{md}");
     assert_eq!(amux.post(&path, None, json!({"action": "hangup"})).await.0, 409);
 }

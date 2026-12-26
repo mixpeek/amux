@@ -58,7 +58,7 @@ async function textBox(page: Page, needle: string) {
     let n: any;
     while ((n = w.nextNode())) {
       const i = n.data.indexOf(s);
-      if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + s.length); const c = r.getBoundingClientRect(); return { l: c.left, r: c.right, t: c.top, b: c.bottom, y: c.top + c.height / 2 }; }
+      if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + s.length); const c = [...r.getClientRects()].sort((x, y) => y.width - x.width)[0]; /* a name can wrap: its widest line */ return { l: c.left, r: c.right, t: c.top, b: c.bottom, y: c.top + c.height / 2 }; }
     }
     throw new Error('not on screen: ' + s);
   }, needle);
@@ -81,8 +81,10 @@ test('selecting terminal text shows the menu, and Cmd+C copies without opening a
   await boot(page);
   const pages = context.pages().length;
   const navs: string[] = [];
-  page.on('framenavigated', f => { if (f === page.mainFrame()) navs.push(f.url()); });
   const url = page.url();
+  // The worker's own history entry is noted 350 ms after it opens, at this same
+  // address. A load of this address would drop __opened, checked below.
+  page.on('framenavigated', f => { if (f === page.mainFrame() && f.url() !== url) navs.push(f.url()); });
   const a = await textBox(page, 'landed');
   const b = await textBox(page, '400e483c0');
   await page.mouse.move(a.l + 1, a.y);

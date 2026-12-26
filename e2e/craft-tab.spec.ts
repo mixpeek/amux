@@ -219,7 +219,9 @@ test('Scheduling and Analytics are tabs too, with an address, and leave Craft as
   for (const [id, name] of [['scheduling', 'Scheduling'], ['analytics', 'Analytics']]) {
     expect(await page.evaluate((x: string) => (window as any).eval(`ALL_TABS.some(t => t.id === '${x}')`), id)).toBe(true);
     await page.evaluate((x: string) => document.getElementById('tab-' + x)!.click(), id);
-    await expect(page.locator(`#${id}-view .ck h1`)).toHaveText(name, { timeout: 15000 });
+    // The tab itself names the page; its own content is drawn once a control of it shows.
+    await expect(page.locator(`#tab-${id} .tab-lbl`)).toHaveText(name);
+    await expect(page.locator(`#${id}-view .ck`).getByRole('button').first()).toBeVisible({ timeout: 15000 });
     await expect(page.locator('#tab-' + id)).toHaveClass(/active/);
     await expect(page.locator('#craft-view')).toBeHidden();
     // A section is in the address, and a reload stays on it. (Analytics has none before its first project.)

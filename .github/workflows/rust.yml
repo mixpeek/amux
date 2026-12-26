@@ -193,6 +193,17 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # No separate `cargo check`: clippy --all-targets compiles the same targets
       # and fails on the same errors. Running both cost 189s (c71df3ef9).
+      # The same shutdown test-build had (AF-1873): checking amux-server's library
+      # and its tests side by side needs more than this runner's 16 GB, and the
+      # `check` job of most pushes on 2026-12-25 and 26 ended in exit 143.
+      - name: Add swap for clippy
+        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
+        run: |
+          sudo fallocate -l 16G /swap-clippy
+          sudo chmod 600 /swap-clippy
+          sudo mkswap /swap-clippy >/dev/null
+          sudo swapon /swap-clippy
+          free -m
       - name: clippy (deny warnings)
         if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings

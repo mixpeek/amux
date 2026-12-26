@@ -19,7 +19,11 @@ declare function _recorderChunks(id: string): Promise<unknown[]>;
 declare function switchView(view: string): void;
 declare const _filesPath: string;
 
-test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.AMUX_E2E_AUDIO === '1' ? [] : ['--mute-audio'])] } });
+// Chromium switches: WebKit exits at launch on --autoplay-policy, which failed
+// the one test here that runs in every engine.
+test.use({ launchOptions: [async ({ browserName }, use) => {
+  await use(browserName === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.AMUX_E2E_AUDIO === '1' ? [] : ['--mute-audio'])] } : {});
+}, { scope: 'worker' }] });
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');

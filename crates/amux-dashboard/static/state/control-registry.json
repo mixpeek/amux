@@ -5868,6 +5868,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navModalCheck": {
+      "kind": "command._navModalCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navModalPop": {
       "kind": "command._navModalPop",
       "feedback_required": true,
@@ -5888,6 +5894,12 @@
     },
     "_navRailToggle": {
       "kind": "command._navRailToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navRecovered": {
+      "kind": "command._navRecovered",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

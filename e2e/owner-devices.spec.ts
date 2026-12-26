@@ -54,7 +54,9 @@ test('the device list names each device and signs out only the chosen one', asyn
   await expect(page.locator('#owner-devices-count')).toContainText('2 of 3 selected');
   expect(await selectAll.evaluate((el: HTMLInputElement) => el.indeterminate)).toBe(true);
 
-  // Uncheck all: bulk bar hides.
+  // Uncheck all: bulk bar hides. A half-selected box already reads unchecked, so
+  // it is filled first; uncheck() on it would press nothing.
+  await selectAll.check();
   await selectAll.uncheck();
   await expect(page.locator('#owner-devices-bulk')).not.toBeVisible();
 

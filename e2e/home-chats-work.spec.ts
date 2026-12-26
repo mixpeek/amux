@@ -444,7 +444,7 @@ test("a worker's Tasks tab lists its separate jobs, and New job starts one under
   await expect(jobs.first()).toContainText('wip: more (not on main)');
   await expect(jobs.last(), 'an unread repo never reads as no commits').toContainText('Finished · 1 message · commits not readable');
   await page.screenshot({ path: info.outputPath('worker-jobs.png') });
-  await page.locator('#peek-jobs .btn', { hasText: 'New job' }).click();
+  await page.locator('#peek-new-job').click();
   await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#work-for')).toHaveValue('zz-crm');
 });

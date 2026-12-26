@@ -27,9 +27,10 @@ async function boot(page: Page) {
 async function fills(page: Page, thread: string) {
   const vh = page.viewportSize()!.height;
   await expect.poll(() => page.locator(thread).evaluate(e => e.scrollHeight > e.clientHeight + 50), { message: 'the thread overflows' }).toBe(true);
-  const box = (await page.locator('#home-composer #peek-cmd-row').boundingBox())!;
-  expect(vh - (box.y + box.height), 'the composer sits at the bottom of the screen').toBeLessThanOrEqual(24);
-  expect(box.y + box.height, 'the composer is on screen').toBeLessThanOrEqual(vh + 1);
+  // Home measures itself again in the frame after something above it changes size.
+  const below = async () => { const box = (await page.locator('#home-composer #peek-cmd-row').boundingBox())!; return Math.round(vh - (box.y + box.height)); };
+  await expect.poll(below, { message: 'the composer is on screen' }).toBeGreaterThanOrEqual(-1);
+  expect(await below(), 'the composer sits at the bottom of the screen').toBeLessThanOrEqual(24);
   await page.waitForTimeout(300);
   const pageScroll = await page.evaluate(() => document.scrollingElement!.scrollTop);
   expect(pageScroll, 'the page itself does not scroll').toBe(0);
@@ -53,7 +54,8 @@ test('an open chat keeps its composer at the bottom and scrolls inside itself', 
   allowUnusedRoute(page, /\/api\/chats\/zz-t(\?.*)?$/);
   await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-t', title: 'A chat', updated: Date.now() / 1000 }]; w._chatxOpen('zz-t'); });
   // The thread's own rendering is the chat spec's; here only its height matters.
-  await page.locator('#chatx-body').evaluate(b => { b.innerHTML = Array.from({ length: 40 }, (_, i) => '<div class="chat-msg"><div class="chat-bubble">Message ' + (i + 1) + ' with enough words to take a line or two.</div></div>').join(''); });
+  // Unmounted first: the empty chat drew itself again over these messages.
+  await page.locator('#chatx-body').evaluate(b => { (window as any)._chatUnmount('chatx-body'); b.innerHTML = Array.from({ length: 40 }, (_, i) => '<div class="chat-msg"><div class="chat-bubble">Message ' + (i + 1) + ' with enough words to take a line or two.</div></div>').join(''); });
   await fills(page, '#chatx-body');
   await page.screenshot({ path: info.outputPath('home-chatx.png') });
 });

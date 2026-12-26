@@ -96,12 +96,16 @@ test('a transient worker-list overload heals without making the user click Retry
     }});
   });
   let attempts = 0;
-  await page.route(/\/api\/sessions(?:\?.*)?$/, route => {
+  let read!: () => void;
+  const seen = new Promise<void>(done => { read = done; });
+  await page.route(/\/api\/sessions(?:\?.*)?$/, async route => {
     attempts++;
     if (attempts === 1) {
       return route.fulfill({status:503, contentType:'application/json',
         body:'{"error":"temporarily unavailable"}'});
     }
+    // The retry is quick: answered at once, it healed before the notice was read.
+    await seen;
     return route.fulfill({status:200, contentType:'application/json', body:'[]'});
   });
   await page.goto('/#view=workers');
@@ -109,6 +113,7 @@ test('a transient worker-list overload heals without making the user click Retry
   await page.locator('#conn-status').first().click();
   const notice = page.locator('#conn-modal-read-notice');
   await expect(notice).toContainText('Worker updates are unavailable');
+  read();
   await expect.poll(() => attempts).toBe(2);
   await expect(notice).toBeEmpty();
   await expect(page.locator('#conn-status').first()).toHaveText(/Live|Polling/);
@@ -150,10 +155,12 @@ for (const initial of ['', 'obsolete-test-credential']) {
     // API admission; a cached bad/empty bearer MUST fail before recovery.
     const statuses: number[] = [];
     page.on('response', r => { if (new URL(r.url()).pathname === '/api/sessions') statuses.push(r.status()); });
-    await page.goto('/#view=workers');
+    // A tab of its own address: Workers is the page's plain address, so the page
+    // drops #view=workers on its own and there is no place left to keep.
+    await page.goto('/#view=board');
     // URL equality can become true before the replacement document loads.
     // Wait for that document before evaluating its roster (AMUX-4416).
-    await page.waitForURL(/\?_fresh=auth#view=workers/, {waitUntil:'load'});
+    await page.waitForURL(/\?_fresh=auth#view=board/, {waitUntil:'load'});
     await expect.poll(() => statuses.some(s => s === 401)).toBe(true);
     // Bootstrap recovery itself has a 12s deadline; a 5s assertion truncated it.
     await expect.poll(() => statuses.some(s => s === 200), {timeout:15000}).toBe(true);
@@ -186,6 +193,7 @@ for (const initial of ['', 'obsolete-test-credential']) {
       return probe.roster !== null;
     }, {timeout:15000, message:'recovered roster read (credential race)'}).toBe(true)
       .catch((error) => { throw new Error(`${error.message}\nlast probe: ${lastProbe}`); });
+    await page.evaluate(() => (window as any).switchView('sessions'));
     if (!names.length) await expect(page.locator('#cards')).toContainText('No workers yet');
     else for (const name of names) await expect(page.locator('#cards')).toContainText(name);
     await expect(page.locator('#conn-status').first()).toHaveText(/Live|Polling/);

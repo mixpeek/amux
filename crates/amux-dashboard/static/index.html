@@ -2853,6 +2853,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     #terminal-view .term-container .xterm-viewport::-webkit-scrollbar-thumb { background:var(--border); border-radius:var(--radius-md); }
     #terminal-view .term-placeholder { display:flex; flex-direction:column; align-items:center; justify-content:center;
       gap:var(--space-2); height:100%; color:var(--dim); font-size:var(--fs-xl); text-align:center; padding:var(--space-5); }
+    /* The terminal keeps its dark surface in the light theme, so its hint takes the terminal's own dim. */
+    body.light #terminal-view .term-placeholder { color:var(--term-dim); }
     #terminal-view .term-toolbar .btn { white-space:nowrap; flex-shrink:0; }
     @media (max-width:600px) {
       /* One row of controls above the terminal on a phone: it scrolls sideways. */
@@ -4247,6 +4249,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="peek-tasks-search-slot" class="tasks-search"></div>
       <span class="tasks-seg" id="peek-tasks-in" role="group" aria-label="Search in"><button type="button" data-in="all" aria-pressed="true" onclick="_tasksSetSearchIn('peek','all')" title="Task names, card ids and the messages each task received">Everything</button><button type="button" data-in="names" aria-pressed="false" onclick="_tasksSetSearchIn('peek','names')" title="Task names only">Names</button></span>
       <button type="button" class="btn" onclick="_tasksByWorker(peekSession)" title="This worker's tasks in the Tasks view, with its timeline">All tasks view</button>
+      <button type="button" class="btn" id="peek-new-job" onclick="_peekNewJob()" title="Start a clean session tracked under this worker. It leaves this worker's conversation alone.">New job</button>
       <span id="peek-tasks-count" class="tasks-count" role="status" aria-live="polite"></span>
       <details class="tasks-about row-note"><summary class="btn" aria-label="These are tasks, not board issues. What to know" title="These are tasks, not board issues. What to know"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></summary>
         <div class="row-note-body"><p><b>These are tasks, not board issues.</b></p>

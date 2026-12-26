@@ -1,7 +1,7 @@
 // The owner, 2026-10-20: "when i click pending it should show me the modal thing in
 // addition to the thing in the bottom", and "when i get a notification it
 // should click into it in the board".
-import {test, expect} from './fixtures';
+import {test, expect, allowUnusedRoute} from './fixtures';
 
 test.beforeEach(async ({page}) => {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
@@ -11,6 +11,11 @@ test.beforeEach(async ({page}) => {
 });
 
 test('a pending tap opens the status modal and the bottom checklist', async ({page}) => {
+  // Nothing reaches the server: the tap syncs, and a worker this server refuses to start
+  // left "Failed: Start pending-probe" floating over every other test's page.
+  const real = /\/api\/sessions(\/pending-probe[^?]*)?(\?.*)?$/;
+  await page.route(real, r => r.request().method() === 'GET' ? r.fallback() : r.fulfill({status: 503, json: {error: 'held by the test'}}));
+  allowUnusedRoute(page, real);   // the tap can be checked before the sync gets that far
   await page.evaluate("drafts.push({name: 'pending-probe', cmd: ''})");
   await page.evaluate(() => (window as any)._connPillClick());
   await expect(page.locator('#conn-hist-modal')).toBeVisible();
@@ -36,6 +41,9 @@ test('a notification about a card opens that card on the board', async ({page}) 
 
 // Owner, 2026-12-22, on a "Send to desktop" stuck for a day: "i should be able to clear this".
 test('a message awaiting confirmation can be cleared from the Connection dialog', async ({page}) => {
+  // Hold the automatic check: it asked the server about this message, was told it
+  // is unknown, and took the row away before Clear was pressed. As in pending-message-actions.
+  await page.evaluate('online = false; _syncFlight = new Promise(() => {}); runSyncBanner = async () => {}; setOnline = () => {}');
   await page.evaluate(`_mutateQueue(q => { q.length = 0; q.push({ id: 'stuck-1', url: '/api/sessions/desktop/send', method: 'POST', body: JSON.stringify({ text: 'hello', msg_id: 'stuck-1' }), timestamp: Date.now() - 115200000, attempts: 3, attempted_at: Date.now() - 1000, error: 'Awaiting confirmation \u2014 checking automatically' }); })`);
   await page.evaluate(() => (window as any).showConnHistory());
   const modal = page.locator('#conn-hist-modal'), clear = modal.getByRole('button', {name: 'Clear', exact: true});

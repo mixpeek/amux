@@ -194,7 +194,7 @@ test('a task line\'s @worker shows its status, and its card asks about the task 
 
   await card.locator('.mtc-send').click();
   await expect(card.locator('.mtc-note')).toContainText('Sent');
-  expect(sent).toEqual([{ text: 'Where are you on: launch the beta?' }]);
+  expect(sent).toEqual([{ text: 'Where are you on: launch the beta?', record_history: true }]);
   // The reply arrives in the card as markdown, read from the worker's latest message.
   await expect(card.locator('.mtc-reply strong')).toHaveText('Beta', { timeout: 15000 });
   await expect(card.locator('.mtc-reply-label')).toHaveText('Reply');

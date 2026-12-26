@@ -89,7 +89,13 @@ for (const outcome of ['refused', 'accepted', 'queued', 'unconfirmed'] as const)
         // clears only after persistence; the no-double-send property is already
         // pinned by `payloads.length` above. One attempt or two, the invariant
         // is that the send was recorded and the entry survived.
-        await expect.poll(async () => (await entries())[0]?.attempts).toBeGreaterThanOrEqual(1);
+        //
+        // A busy server's 503 costs no attempt since 333919faf: the entry says it
+        // will go on its own, and no outage turns it into one that gave up.
+        if (outcome === 'queued') {
+          await expect.poll(async () => (await entries())[0]?.error).toBe('Not sent yet, retrying automatically');
+          expect((await entries())[0].attempts || 0).toBe(0);
+        } else await expect.poll(async () => (await entries())[0]?.attempts).toBeGreaterThanOrEqual(1);
         expect((await entries())[0].state).toBe(outcome === 'refused' ? 'blocked' : 'pending');
         if (outcome === 'unconfirmed') expect((await entries())[0].delivery_uncertain).toBe(true);
       }
@@ -168,7 +174,8 @@ test('LC-COMPOSER: failed local persistence retains draft and sends nothing', as
   const storageFailures: any[] = [];
   await page.route('**/api/client-debug', route => {
     const body = route.request().postDataJSON();
-    if (body.kind === 'outbox-storage') storageFailures.push(body);
+    // A full storage first reports the caches it freed; the refusal is the one that keeps the draft.
+    if (body.kind === 'outbox-storage' && body.verdict === 'write_failed') storageFailures.push(body);
     return route.continue();
   });
   // Zero requests is the required outcome when durable local storage fails.

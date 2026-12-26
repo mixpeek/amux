@@ -160,6 +160,8 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
   await items.nth(1).locator('.task-row .task-link-card').click();
   await expect(page.locator('#tab-board')).toHaveClass(/active/);
   await expect(page.locator('body')).toContainText('Second task ' + nonce, { timeout: 10000 });
+  // The card opens on where it stands; what it is linked to is under Related.
+  await page.locator('#bd-tab-related').click();
   const back = page.locator('#bd-worker-tasks');
   await expect(back).toBeVisible({ timeout: 15000 });
   await expect(back).toContainText('Second task ' + nonce);

@@ -535,6 +535,8 @@ test('a dialog closes on Back and goes nowhere else; a dialog closed by its butt
 // and the link opened nothing. Seen as a person's link that kept the open
 // sequence, and as cards that stayed shut right after a dialog.
 test('a link opened over a dialog, or just as one closes, opens its place; a reload just as one closes loads', async ({ page, browserName }) => {
+  const said: any[] = [];
+  page.on('request', r => { if (r.url().endsWith('/api/client-debug') && r.method() === 'POST') said.push(r.postDataJSON()); });
   await boot(page);
   await settled(page);
   const view = () => page.evaluate(() => (window as any).eval('activeView'));
@@ -546,6 +548,14 @@ test('a link opened over a dialog, or just as one closes, opens its place; a rel
   await dialog();
   await page.evaluate(() => { location.hash = '#view=scheduler'; });
   await expect.poll(view, { message: 'a link over an open dialog' }).toBe('scheduler');
+  await expect.poll(() => said.find(b => b.verdict === 'nav_link_over_dialog'), { message: 'and says it did' })
+    .toMatchObject({ kind: 'nav', back_pending: 0, link: '#view=', address_kept: 1, measured: true });
+  await expect.poll(() => said.some(b => b.verdict === 'nav_link_entry_adopted')).toBe(true);
+  // One odd page cannot flood the log: five of a kind a minute.
+  const before = said.filter(b => b.verdict === 'nav_dialog_back_never_came').length;
+  await page.evaluate(() => { for (let i = 0; i < 40; i++) (window as any)._navRecovered('nav_dialog_back_never_came', { after_ms: 1 }); });
+  await page.waitForTimeout(300);
+  expect(said.filter(b => b.verdict === 'nav_dialog_back_never_came').length - before).toBeLessThanOrEqual(5);
   if (await page.locator('#modal-backdrop.open').count()) await page.locator('#modal-btns .btn', { hasText: 'Cancel' }).click();
   await settled(page);
 

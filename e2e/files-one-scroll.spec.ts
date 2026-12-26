@@ -134,7 +134,7 @@ test('phone: the page scrolls the list as before, with no drawer', async ({ page
     if (info.project.name === 'ios-safari') await expect(page.locator('#file-overlay')).toHaveClass(/active/);
     await page.waitForTimeout(300);
     await expect(page.locator('#fe-drawer')).toBeHidden();
-    if (info.project.name === 'ios-safari') await page.locator('#file-overlay button[aria-label="Close"]').click();
+    if (info.project.name === 'ios-safari') await page.locator('#file-overlay .file-overlay-header button[aria-label="Close"]').click();
     await page.screenshot({ path: info.outputPath('one-scroll-phone.png') });
   } finally {
     await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));

@@ -34,12 +34,15 @@ test('the voice picked in Settings is the one read aloud asks for, on reload too
     await expect.poll(() => page.evaluate(async () =>
       (await (await fetch('/api/prefs?key=tts_voice')).json()).value)).toBe('BBBBBBBBBBBBBBBBBBB2');
 
-    // A fresh page reads the pref, shows it, and read aloud sends it.
+    // A fresh page reads the pref, shows it, and read aloud sends it. Settings puts its
+    // address on the page a moment after it opens.
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe('#settings=integrations');
     await page.reload();
     await page.evaluate(() => (window as any)._ttsSpeak('hello there'));
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0].voice_id).toBe('BBBBBBBBBBBBBBBBBBB2');
-    await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+    // Settings is a place with an address, so the reload is back on this pane.
+    await expect(page.locator('#readaloud-voice')).toBeVisible();
     await expect(page.locator('#readaloud-voice')).toHaveValue('BBBBBBBBBBBBBBBBBBB2');
 
     // Server default sends no voice, so the server's own choice applies.
