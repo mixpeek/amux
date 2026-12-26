@@ -7,7 +7,7 @@
 // a status line that says "saved" over a write that never happened.
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { APIRequestContext, Page, TestInfo } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
@@ -879,21 +879,23 @@ test('Draw: rename and delete drawings and components; default folder; open the 
     // Delete a drawing that is not open.
     await page.evaluate(() => (window as any)._drawLibRender());
     // The open drawing's folder can read as its resolved path (/private/var on
-    // macOS), so rows are matched on the file name.
-    await rowMenu(page, '.draw-pop-file[data-path$="/Bee.excalidraw"]', 'Delete');
+    // macOS), so rows are matched on this run's folder and the file name. The name
+    // alone also matched the row a failed first attempt left in Recent.
+    const row = (kind: string, name: string) => `.${kind}[data-path$="/${basename(dir)}/${name}.excalidraw"]`;
+    await rowMenu(page, row('draw-pop-file', 'Bee'), 'Delete');
     await confirmDelete(page);
     await expect.poll(() => exists(bee)).toBe(false);
 
     // Delete the open drawing, with an edit still inside the autosave
     // debounce: the file stays deleted and a fresh drawing takes its place.
     await addEl(page, 'late-edit');
-    await rowMenu(page, '.draw-recent[data-path$="/Ay.excalidraw"]', 'Delete');
+    await rowMenu(page, row('draw-recent', 'Ay'), 'Delete');
     await confirmDelete(page);
     await expect.poll(() => exists(ay)).toBe(false);
     await expect.poll(() => page.evaluate(() => (window as unknown as Win)._draw.path)).toBe(join(dir, 'Untitled.excalidraw'));
     await page.waitForTimeout(2500);
     expect(await exists(ay), 'no autosave recreated the deleted file').toBe(false);
-    await expect(page.locator('.draw-recent[data-path$="/Ay.excalidraw"]')).toHaveCount(0);
+    await expect(page.locator(row('draw-recent', 'Ay'))).toHaveCount(0);
 
     // Default folder: pick a subfolder; New creates drawings there.
     const sub = join(dir, 'Diagrams');
