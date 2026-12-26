@@ -26,6 +26,7 @@ older one queues as before and the gate itself refuses.
 import os
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -56,13 +57,26 @@ def _weight(files, repo):
     import land_gate as g
     if not files or not os.access(g.PREBUILT_SERVER, os.X_OK):
         return "build"   # nothing to judge, or no built server for the e2e leg to borrow
-    pkgs = g.crate_pkgs(repo)
+    if not g.is_sparse(repo):
+        return _weight_in(g, files, repo)
+    # A sparse checkout may hold no crates/, and then no Rust test reads anything: on
+    # 2026-12-26 a lane's site change was weighed light and GitHub's machine, with the
+    # whole tree, picked Rust tests for it. The sources are read from the commit.
+    with tempfile.TemporaryDirectory(prefix="amux-weight-") as d:
+        # Only what the rules read: writing all of crates/ took 83 s on this Mac at load 80.
+        subprocess.run(["bash", "-o", "pipefail", "-c", 'git -C "$1" archive HEAD ":(glob)crates/**/*.rs" '
+                        '":(glob)crates/*/Cargo.toml" | tar -x -C "$2"', "_", repo, d], check=True, timeout=300)
+        return _weight_in(g, files, d)
+
+
+def _weight_in(g, files, tree):
+    pkgs = g.crate_pkgs(tree)
     if not pkgs and any(f.startswith("crates/") for f in files):
         return "build"   # no crate list to judge a crate's files by
     # With the tree, as the gate asks it: without one, a script that a Rust test
     # reads looked free, and its gate held the light slot 51 min in the build
     # line on 2026-12-24 with every light land behind it.
-    if g.rust_filter(files, pkgs, repo)[0]:
+    if g.rust_filter(files, pkgs, tree)[0]:
         return "build"
     if any(g.SERVER_INPUT.match(f) for f in files):
         return "build"
