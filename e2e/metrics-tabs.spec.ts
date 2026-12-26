@@ -123,6 +123,8 @@ test('drill in, see what changed, go Back, and remove what you ticked', async ({
   await expect(line(HOME + '/Dev/app/data')).toContainText('70 GB');
   await expect(line(HOME + '/Dev/app/notes.md')).toBeVisible();
   expect(calls).toContain('GET /folder' + HOME + '/Dev/app');
+  // A place is recorded once it settles (_navSoon), and the address says when.
+  await expect(page).toHaveURL(/at=.*Dev%2Fapp/);
   await page.goBack();
   await expect(line(HOME + '/Dev/old')).toBeVisible();
 
