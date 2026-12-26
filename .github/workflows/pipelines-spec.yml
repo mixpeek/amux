@@ -1,0 +1,97 @@
+name: pipelines-spec
+on:
+  push:
+    branches: ['land-ci/pipelines-spec-*']
+permissions: { contents: read, actions: read }
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    container: { image: "mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e", options: "--init --ipc=host" }
+    defaults: { run: { shell: bash } }
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: amux-server-bin
+          run-id: 51906107293
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/server-bin
+      - uses: actions/setup-node@v4
+        # 22.24.0 drops fresh `localhost` connections made by Playwright's API
+        # client ("socket hang up"); e2e/playwright.config.ts says how.
+        with: { node-version: '22.23.5' }
+      # AF-932. The `check` job installs tmux (above); this job never did.
+      # The dashboard's own session/fleet code shells out to `tmux
+      # list-sessions` and degrades gracefully (a WARN log, "fleet will read
+      # as not-running") when it is missing — but a golden scenario that
+      # asserts on real running-session state has nothing graceful to show
+      # instead, so the gap surfaced as `element(s) not found` /
+      # `toBeVisible()` failures rather than as this job's own missing step.
+      - name: Install compiler and private server runtime
+        # The browser image contains browser libraries, not Rust's C compiler
+        # or the private HTTPS/tmux fixture tools. Install this smaller set.
+        # AF-1123: run 41254145128 lost two shards to an unreachable
+        # azure.archive.ubuntu.com (exit 100) while security.ubuntu.com
+        # answered. Retry, then fall back to archive.ubuntu.com and say so.
+        run: |
+          # unzip: on Linux the file viewer lists a .zip with unzip or bsdtar
+          # (api/file_viewer/preview.rs), and this image has neither, so
+          # file-viewer-binary-previews failed on every run from 11-08 (AMUX-6795).
+          pkgs="python3 tmux openssl lsof procps rsync unzip"
+          apt_install() {
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update &&
+              apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends $pkgs
+          }
+          # 2026-11-11 from about 14:55Z: every *.ubuntu.com name stopped
+          # resolving (archive.ubuntu.com answered only its trafficmanager
+          # CNAME, security.ubuntu.com nothing), so all 16 shards exited 100
+          # here. Last resort: kernel.org's Ubuntu mirror, a different
+          # operator and DNS zone, for both the archive and security pockets.
+          if ! apt_install; then
+            echo "::warning title=apt mirror::azure.archive.ubuntu.com unreachable; retrying via archive.ubuntu.com"
+            sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+            if ! apt_install; then
+              echo "::warning title=apt mirror::ubuntu.com unreachable; retrying via mirrors.edge.kernel.org"
+              sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://mirrors.edge.kernel.org/ubuntu#g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+              apt_install
+            fi
+          fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+      - name: Install locked packages and verify preinstalled browsers
+        env:
+          AMUX_PLAYWRIGHT_IMAGE_VERSION: '1.62.1'
+        run: |
+          npm ci --ignore-scripts
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {createRequire} from 'node:module';
+          const require = createRequire(import.meta.url);
+          const version = require('@playwright/test/package.json').version;
+          if (version !== process.env.AMUX_PLAYWRIGHT_IMAGE_VERSION) {
+            throw new Error(`Playwright image/package mismatch: image=${process.env.AMUX_PLAYWRIGHT_IMAGE_VERSION} package=${version}`);
+          }
+          const {chromium, webkit} = require('playwright');
+          for (const browser of [chromium, webkit]) {
+            const executable = browser.executablePath();
+            if (!fs.existsSync(executable)) throw new Error(`Missing ${browser.name()}: ${executable}`);
+            const instance = await browser.launch({headless: true});
+            console.log(JSON.stringify({verdict: 'ci_browser_ready', measured: true, n_considered: 1, browser: browser.name(), version: instance.version(), package: version, executable}));
+            await instance.close();
+          }
+          JS
+      - name: Use the server built once for this run
+        run: |
+          chmod +x "$RUNNER_TEMP/server-bin/amux-server"
+          echo "AMUX_E2E_SERVER_BIN=$RUNNER_TEMP/server-bin/amux-server" >> "$GITHUB_ENV"
+          echo "AMUX_DASHBOARD_DIR=$GITHUB_WORKSPACE/crates/amux-dashboard/static" >> "$GITHUB_ENV"
+      - run: npx playwright test --config e2e/playwright.config.ts --workers=3 pipelines-tab
+        env:
+          AMUX_E2E_WORKING_TREE: '1'
+          AMUX_E2E_SPECS: e2e/pipelines-tab.spec.ts
+          AMUX_E2E_IOS_SPECS: e2e/pipelines-tab.spec.ts
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: spec-results, path: test-results }
