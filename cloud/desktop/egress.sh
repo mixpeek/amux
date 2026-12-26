@@ -116,6 +116,9 @@ def rules(chain, private, v4):
     # The door believes what Caddy says about where a request came from, so nothing a worker runs may talk to it.
     # Nor may anything else here that is not Caddy or root: an app may have a user of its own.
     out += [a + "-p tcp --dport 8890 -m owner --uid-owner %s -j ACCEPT" % who for who in filter(None, ("0", door, caddy))]
+    # Said before it is refused, with the caller's uid: journalctl -k | grep "AMUX DOOR". Only the packet that asks
+    # for a connection: the last one of a permitted connection has no owner any more and would be said as well.
+    out.append(a + '-p tcp --syn --dport 8890 -m limit --limit 30/min -j LOG --log-prefix "[AMUX DOOR] " --log-uid')
     out.append(a + "-p tcp --dport 8890 -j REJECT")
     out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
             a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
@@ -151,6 +154,7 @@ if [[ "$changed" == changed ]]; then ufw reload >/dev/null 2>&1 || die "ufw did 
 
 # ── What is loaded, not what was written ──
 iptables -C ufw-before-output ! -o lo -m owner --uid-owner "$WORKERS" -j REJECT 2>/dev/null || die "the workers' rule is not loaded"
+iptables -C ufw-before-output -p tcp --dport 8890 -j REJECT 2>/dev/null || die "the sign-in door's rule is not loaded"
 policy=$(iptables -S OUTPUT 2>/dev/null | head -1)
 [[ "$policy" == "-P OUTPUT DROP" ]] || die "the outbound default is '$policy'"
 say "verdict=egress_locked domains=$(grep -m1 '^acl allowed' "$CONF" | wc -w | awk '{print $1-4}') proxy=127.0.0.1:$PORT resolvers=${#NS[@]} workers=loopback_only default=drop"

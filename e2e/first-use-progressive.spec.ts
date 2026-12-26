@@ -67,7 +67,10 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
   await page.locator('#tab-everything').click();
   await expect(dialog.locator('.view-me')).toContainText(/owner|member/i);
   await expect(dialog.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  // That click starts outside Settings, so the click-outside rule sees it next: it is let through, and said.
+  const said = page.waitForRequest(r => r.url().endsWith('/api/client-debug') && (r.postData() || '').includes('settings_open_click_not_outside'));
   await dialog.getByRole('button', { name: 'Settings', exact: true }).click();
+  await said;
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('#settings-team-section')).toBeVisible();
   await page.evaluate(() => (window as any).closeSettings());

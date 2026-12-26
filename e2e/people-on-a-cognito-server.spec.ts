@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, allowUnusedRoute } from './fixtures';
 
 // Team settings on a server whose sign-in is its cloud's: api/org_people.rs and cloud/aws/server/people.py.
 const PW = 'aB3-aB3-aB3-aB3-aB3-';
@@ -55,6 +55,7 @@ test('a person is added with a password shown once, and turned off again', async
 
 test('any other server keeps its invitations', async ({ page }) => {
   await open(page, { available: false });
+  allowUnusedRoute(page, '**/api/usage/attribution**');   // the list asks for spend after this test has its answer
   await expect(page.locator('#settings-team-invite')).toBeVisible();
   await expect(page.locator('#settings-team-person')).toBeHidden();
 });

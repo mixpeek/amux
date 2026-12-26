@@ -9048,6 +9048,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_settingsKeptOpen": {
+      "kind": "command._settingsKeptOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_settingsTab": {
       "kind": "command._settingsTab",
       "feedback_required": true,

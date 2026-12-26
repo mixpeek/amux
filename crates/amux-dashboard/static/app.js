@@ -16126,9 +16126,8 @@ function _viewRender() {
 // The short view draws no header and no side nav, so this is where a person sees who they are, opens Settings and signs out.
 function _viewMeHtml() {
   const [who, role] = _wsWho();
-  return `<div class="view-foot view-me"><div class="ws-me-line"><b>${esc(who)}</b> <span class="ui-help">${esc(role)}</span></div><span class="fac-btns"><button class="btn" onclick="event.stopPropagation();_viewSettings()">Settings</button><button class="btn" onclick="_connectionSignOut()">Sign out</button></span></div>`;
+  return `<div class="view-foot view-me"><div class="ws-me-line"><b>${esc(who)}</b> <span class="ui-help">${esc(role)}</span></div><span class="fac-btns"><button class="btn" onclick="_viewSettings()">Settings</button><button class="btn" onclick="_connectionSignOut()">Sign out</button></span></div>`;
 }
-// Called with the click stopped: a click outside Settings closes it, and this one starts outside.
 function _viewSettings() {
   _moreClose();
   if (!document.getElementById('settings-menu').classList.contains('open')) toggleSettings();
@@ -78001,9 +78000,11 @@ function _transcriptionOpenSettings() {
   const sec = document.getElementById('settings-transcription-section');
   if (sec) sec.scrollIntoView({ block: 'start' });
 }
+let _settingsOpenedBy = null;   // the event that opened Settings, so the click-outside rule can know it
 function toggleSettings() {
   const menu = document.getElementById('settings-menu');
   const open = menu.classList.toggle('open');
+  _settingsOpenedBy = open ? window.event || null : null;
   if(!open) closeSettings();
   if (open) {
     _macSettingsTabSync();
@@ -78634,11 +78635,21 @@ function saveSettingsNewServer() {
 }
 
 // Close settings on outside click. A confirm dialog opened FROM Settings is
-// not outside: answering it used to close Settings under the user.
+// not outside: answering it used to close Settings under the user. Nor is the click that
+// opened Settings from somewhere else on the page: it arrives here next.
 document.addEventListener('click', function(e) {
   const wrap = document.querySelector('.settings-wrap');
-  if (wrap && !_settingsWindowMode() && !wrap.contains(e.target) && !e.target.closest?.('#modal-backdrop')) closeSettings();
+  if (!wrap || _settingsWindowMode() || wrap.contains(e.target) || e.target.closest?.('#modal-backdrop')) return;
+  if (e === _settingsOpenedBy) { _settingsKeptOpen(e.target); return; }
+  closeSettings();
 });
+let _settingsKeptSent = 0;
+function _settingsKeptOpen(from) {
+  if (++_settingsKeptSent > 5) return;
+  fetch(API + '/api/client-debug', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), keepalive: true,
+    body: JSON.stringify({ kind: 'settings-kept-open', verdict: 'settings_open_click_not_outside', from: String(from?.id || from?.closest?.('button,a')?.textContent || '').trim().slice(0, 60), measured: true, n_considered: 1 }) })
+    .catch(e => console.warn('[amux] settings beacon not sent', e));
+}
 
 // ── Default Model ────────────────────────────────────────────────────────────
 async function loadDefaultModel() {
@@ -79164,7 +79175,7 @@ function _personAdded(modal, d) {
        <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
     : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
   modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : 'Person added'}</h3>${body}
-    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done" onclick="event.stopPropagation();_personDone(this)">Done</button></div>`;
+    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
   modal.querySelector('#person-copy')?.addEventListener('click', async e => {
     const i = modal.querySelector('#person-once'); i.select();
     e.target.textContent = await navigator.clipboard.writeText(i.value).then(() => 'Copied', () => 'Select and copy');

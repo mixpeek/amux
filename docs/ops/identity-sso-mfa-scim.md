@@ -132,7 +132,7 @@ only, and cannot look up names. Its one way out is Squid on `127.0.0.1:3128`, ru
 `CONNECT` on 443, to a name in `AMUX_EGRESS_DOMAINS`, and only when that name is a public address. The
 name is checked before it is looked up. Every request and refusal is a line in
 `/var/log/squid/access.log`, and a worker that tries to go around it is logged by the kernel as
-`[AMUX EGRESS]`. `HTTPS_PROXY` and `NO_PROXY` are in `server.env`. Everyone else is denied by default too:
+`[AMUX EGRESS]`. Anyone but Caddy and root who tries the sign-in door (port 8890) is refused, and logged with their uid as `[AMUX DOOR]`. `HTTPS_PROXY` and `NO_PROXY` are in `server.env`. Everyone else is denied by default too:
 root and apt get 80 and 443 (Ubuntu's own mirrors are plain HTTP, signed), the door 443, and DNS goes to
 the network's resolver. `systemd-resolved` is off, because it looks names up for any process that asks.
 To change the list, edit `/etc/amux/egress` and run `edge-harden.sh`, or re-run setup.

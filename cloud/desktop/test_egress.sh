@@ -128,9 +128,12 @@ sleep 0.4; ok "a worker's packet left the machine, or its question did" '[[ ! -s
 got=$(as amux $T/connect.py 127.0.0.1 9999); ok "a worker cannot reach this machine's own services" '[[ "$got" == "open HELLO" ]]'
 got=$(as amux $T/connect.py 127.0.0.1 8890); ok "a worker reaches the sign-in door, which believes its caller" '[[ "$got" == refused* ]]'
 got=$(as nobody $T/connect.py 127.0.0.1 8890); ok "an app with a user of its own reaches the sign-in door" '[[ "$got" == refused* ]]'
+door_said() { iptables -vnxL ufw-before-output | awk '/AMUX DOOR/ {print $1}'; }
+n=$(door_said); got="${n:-no such rule}"; ok "a refused caller at the sign-in door is not in the log" '[[ "${n:-0}" -ge 2 ]]'
 got=$(as nobody $T/connect.py 127.0.0.1 9999); ok "and that user reaches nothing else on this machine" '[[ "$got" == open* ]]'
 got=$(python3 $T/connect.py 127.0.0.1 8890 2>&1); ok "root, who checks it is up, cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
 got=$(as caddy $T/connect.py 127.0.0.1 8890); ok "Caddy cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
+sleep 0.3; got=$(door_said); ok "the log names a caller that was let in" '[[ "$got" == "$n" ]]'
 
 # 3. Everyone else: only what they need.
 leaves() { : > $T/left; as "$@" >/dev/null; sleep 0.3; }
