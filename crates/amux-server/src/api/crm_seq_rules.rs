@@ -35,6 +35,7 @@
 //! crm_paused_until_back, crm_account_reply_applied, crm_enroll_refused_company,
 //! crm_enroll_refused_active_elsewhere, crm_template_field_missing.
 
+use crate::backend::adapter::lazy_re;
 use super::crm_accounts::{ev, now_secs, source_of};
 use super::{internal, AppState};
 use crate::db::WriteOutcome;
@@ -61,9 +62,9 @@ pub(crate) const OPEN_ENDED: &str = "9999-12-31";
 
 // ---- templates --------------------------------------------------------------------
 
-static IF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)\{#if ([\w.]+)(?:\s*==\s*"([^"]*)")?\}(.*?)(?:\{#else\}(.*?))?\{#endif\}"#).expect("static pattern"));
-static FALLBACK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([\w.]+)\|([^{}]*)\}").expect("static pattern"));
-static CUSTOM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{((?:person|company)\.\w+)\}").expect("static pattern"));
+lazy_re!(IF, r#"(?s)\{#if ([\w.]+)(?:\s*==\s*"([^"]*)")?\}(.*?)(?:\{#else\}(.*?))?\{#endif\}"#);
+lazy_re!(FALLBACK, r"\{([\w.]+)\|([^{}]*)\}");
+lazy_re!(CUSTOM, r"\{((?:person|company)\.\w+)\}");
 
 /// Fields a condition or a fallback can name, beside person.* and company.*.
 const FIELDS: &[&str] = &["first_name", "name", "company", "role", "signal", "deal", "next_step", "asset_url"];
@@ -367,11 +368,11 @@ pub(crate) fn on_account_reply(conn: &Connection, contact: &str, seqs: &[String]
     Ok(n)
 }
 
-static BACK: LazyLock<Regex> = LazyLock::new(|| {
+lazy_re!(BACK, &{
     let month = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?";
-    Regex::new(&format!(
+    format!(
         r"(?i)\b(?:until|till|back|return|returning|returns|through|thru)\b[^.!?\n]{{0,40}}?(?:\b(\d{{4}})-(\d{{2}})-(\d{{2}})\b|\b{month}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s+(\d{{4}}))?|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{month}(?:,?\s+(\d{{4}}))?)"
-    )).expect("static pattern")
+    )
 });
 
 /// The day an out-of-office reply says they are back: the latest date after

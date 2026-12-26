@@ -172,6 +172,7 @@ macro_rules! lazy_re {
             LazyLock::new(|| Regex::new($src).expect(concat!("static regex ", stringify!($name))));
     };
 }
+pub(crate) use lazy_re;
 
 // The canonical ANSI/OSC escape stripper (py 8223-8226), verbatim: CSI
 // sequences, OSC-8 hyperlinks, BEL- and ST-terminated OSC, charset

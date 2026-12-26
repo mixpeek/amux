@@ -44,6 +44,7 @@
 //! Runs in the crm-watch job after its capture, every AMUX_CRM_HUB_SECS (300; 0 stops it).
 //! Verdicts: crm_hub_read, crm_hub_failed, crm_hub_daily_limit, crm_company_enriched, crm_company_unreadable.
 
+use crate::backend::adapter::lazy_re;
 use super::crm_accounts::{ev, now_secs};
 use super::{internal, AppState};
 use crate::db::board_store::next_issue_id;
@@ -687,10 +688,10 @@ async fn page(url: &str) -> Result<String, String> {
     Err("too many redirects".into())
 }
 
-static META: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<meta\s[^>]*>").expect("static pattern"));
-static ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("static pattern"));
-static LINKEDIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)https?://(?:[a-z]+\.)?linkedin\.com/company/[\w%.-]+").expect("static pattern"));
-static LD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#).expect("static pattern"));
+lazy_re!(META, r"(?is)<meta\s[^>]*>");
+lazy_re!(ATTR, r#"(?is)([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#);
+lazy_re!(LINKEDIN, r"(?i)https?://(?:[a-z]+\.)?linkedin\.com/company/[\w%.-]+");
+lazy_re!(LD, r#"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#);
 
 /// What a home page says about its company.
 fn about(html: &str) -> Value {
