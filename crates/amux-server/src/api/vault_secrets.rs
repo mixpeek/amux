@@ -1304,7 +1304,9 @@ fn worker_refused(home: &Path, w: &str, code: StatusCode, verdict: &'static str,
 ///   `X-Amux-Worker-Token` for the lane it names (the amux CLI sends it).
 ///   A header alone is refused: that is how one lane could re-point another
 ///   lane's credentials, which is why every worker write was refused before.
-/// - **Its own worker scope only.** Group and global stay the owner's.
+/// - **Worker or group scope.** A worker can store a secret in its own
+///   worker scope (default) or in any group scope it belongs to. Global
+///   stays the owner's.
 /// - **Never shadows or replaces the owner.** A key the owner (or anyone else)
 ///   set at any scope that reaches this worker is refused, because a worker
 ///   scope wins over group and global and would silently replace it.
@@ -1324,16 +1326,33 @@ fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response
     if let Err(e) = valid_key(&key) {
         return err(StatusCode::BAD_REQUEST, json!({"error": e, "field": "key"}));
     }
+    let groups = worker_groups(home, w);
     let scope = match Scope::parse(body["scope"].as_str().unwrap_or("worker"), body["target"].as_str().unwrap_or(w)) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::BAD_REQUEST, json!({"error": e})),
     };
-    let own = Scope::Worker(w.to_string());
-    if scope != own {
+    let scope_allowed = match &scope {
+        Scope::Worker(target) => target == w,
+        Scope::Group(set) => set.split(',').all(|g| groups.contains(g)),
+        Scope::Global => false,
+    };
+    if !scope_allowed {
+        let how = match &scope {
+            Scope::Global => "global scope is the owner's; use worker or group scope".to_string(),
+            Scope::Group(set) => {
+                let foreign: Vec<&str> = set.split(',').filter(|g| !groups.contains(*g)).collect();
+                format!("you are not in group(s) {}; add via CC_TAGS or use your own worker scope",
+                    foreign.join(", "))
+            }
+            Scope::Worker(target) => format!("you can only write to your own scope ({w}), not {target}"),
+        };
         return worker_refused(home, w, StatusCode::FORBIDDEN, "vault_worker_scope_refused", &key, json!({
-            "error": "a worker stores secrets only in its own worker scope",
+            "error": format!("scope not allowed: {how}"),
             "asked": {"scope": scope.kind(), "target": scope.target()},
-            "how": "omit scope (it defaults to your own); a group or global secret is the owner's to add"}));
+            "allowed_scopes": {
+                "worker": w,
+                "groups": groups.iter().collect::<Vec<_>>(),
+            }}));
     }
     let value = match body_value(body) {
         Ok(v) => v,
@@ -1349,7 +1368,6 @@ fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response
     };
     let replace = body["replace"].as_bool() == Some(true);
     let by = format!("worker:{w}");
-    let groups = worker_groups(home, w);
     // Under ONE hold of the store lock: is the key already set for this
     // worker, and by whom, and the write itself. A create after releasing it
     // could land beside an owner item written in between and shadow it.
@@ -1360,18 +1378,34 @@ fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response
             Ok(i) => i,
             Err(e) => return store_unreadable(e),
         };
+        // For group-scope writes, check that no higher-precedence item already
+        // exists at worker scope for this key. A group item cannot shadow a
+        // worker item, so this prevents the confusing case where the worker's
+        // own scope already has the key and a group write would be invisible.
+        if matches!(&scope, Scope::Group(_)) {
+            if let Some(pos) = items.iter().position(|it| {
+                it["key"] == key.as_str()
+                    && matches!(item_scope(it), Some(Scope::Worker(ref t)) if t == w)
+            }) {
+                let s = item_scope(&items[pos]);
+                return worker_refused(home, w, StatusCode::CONFLICT, "vault_worker_group_shadowed", &key, json!({
+                    "error": format!("{key} already has a worker-scope value that takes precedence over group scope"),
+                    "scope": s.as_ref().map(Scope::kind), "target": s.as_ref().map(|s| s.target().to_string()),
+                    "how": "remove or rotate the worker-scope item first, or write to worker scope instead"}));
+            }
+        }
         let reaching = items.iter().position(|it| {
             it["key"] == key.as_str() && item_scope(it).is_some_and(|s| applies(&s, w, &groups))
         });
         match reaching {
-            None => match push_item(home, &mut items, &key, &own, &value, &by, &note, None, kind) {
+            None => match push_item(home, &mut items, &key, &scope, &value, &by, &note, None, kind) {
                 Ok(item) => Stored::Added(item),
                 Err((code, v)) => return err(code, v),
             },
-            Some(pos) if item_scope(&items[pos]).as_ref() == Some(&own) && items[pos]["by"] == by.as_str() => {
+            Some(pos) if item_scope(&items[pos]).as_ref() == Some(&scope) && items[pos]["by"] == by.as_str() => {
                 if !replace {
                     return worker_refused(home, w, StatusCode::CONFLICT, "vault_worker_key_exists", &key, json!({
-                        "error": format!("you already stored {key}"), "id": items[pos]["id"],
+                        "error": format!("you already stored {key} at this scope"), "id": items[pos]["id"],
                         "how": "send it again with replace (amux vault add --replace) to rotate it"}));
                 }
                 let master = match master_key(home, true) {
@@ -1379,7 +1413,7 @@ fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response
                     Ok(None) => { let (c, v) = key_unavailable("missing"); return err(c, v); }
                     Err(e) => { let (c, v) = key_unavailable(&e); return err(c, v); }
                 };
-                if let Err(e) = reseal(&mut items, pos, &master, &key, &own, &value) {
+                if let Err(e) = reseal(&mut items, pos, &master, &key, &scope, &value) {
                     return err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e}));
                 }
                 let version = item_version(&items[pos]) + 1;
@@ -1407,30 +1441,41 @@ fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response
             }
         }
     };
+    let scope_kind = scope.kind();
+    let scope_target = scope.target().to_string();
     let item = match stored {
         Stored::Added(item) => item,
         Stored::Rotated(view, version) => {
             audit(home, json!({"ts": now_f64(), "event": "secret_replaced", "item": view["id"], "key": key,
-                "scope": "worker", "target": w, "version": version, "by": by}));
-            tracing::info!(session = w, key = %key, version, measured = true, n_considered = 1,
-                verdict = "vault_worker_secret_rotated", "vault: a worker rotated its own secret (no value logged) (AF-1801)");
-            return Json(json!({"ok": true, "item": view,
-                "applies": "you receive the new value at your next start"})).into_response();
+                "scope": scope_kind, "target": scope_target, "version": version, "by": by}));
+            tracing::info!(session = w, key = %key, scope = scope_kind, version, measured = true,
+                n_considered = 1, verdict = "vault_worker_secret_rotated",
+                "vault: a worker rotated a secret (no value logged) (AF-1801)");
+            let applies = if scope_kind == "worker" {
+                "you receive the new value at your next start"
+            } else {
+                "workers in this group receive the new value at their next start"
+            };
+            return Json(json!({"ok": true, "item": view, "applies": applies})).into_response();
         }
     };
     audit(home, json!({"ts": now_f64(), "event": "secret_added", "item": item["id"], "key": key,
-        "scope": "worker", "target": w, "version": 1, "by": by, "kind": kind}));
-    tracing::info!(session = w, key = %key, kind, measured = true, n_considered = 1,
-        verdict = "vault_worker_secret_added", "vault: a worker stored its own secret (no value logged) (AF-1801)");
-    (StatusCode::CREATED, Json(json!({"ok": true, "item": public_view(&item),
-        "applies": "you receive it in your environment at your next start; nobody but the owner can read it back"})))
+        "scope": scope_kind, "target": scope_target, "version": 1, "by": by, "kind": kind}));
+    tracing::info!(session = w, key = %key, scope = scope_kind, kind, measured = true, n_considered = 1,
+        verdict = "vault_worker_secret_added", "vault: a worker stored a secret (no value logged) (AF-1801)");
+    let applies = if scope_kind == "worker" {
+        "you receive it in your environment at your next start; nobody but the owner can read it back"
+    } else {
+        "workers in this group receive it at their next start; nobody but the owner can read it back"
+    };
+    (StatusCode::CREATED, Json(json!({"ok": true, "item": public_view(&item), "applies": applies})))
         .into_response()
 }
 
 async fn create(State(state): State<super::AppState>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let home = amux_home();
     // AF-1801: a worker (not an admin worker, which manages everything) may
-    // store a secret in its own scope; see `worker_create` for the bounds.
+    // store a secret in its own scope or its group's; see `worker_create`.
     // A signed-in member's session is stamped member:<email>, which reads as a
     // worker name here; members keep owner_only's handling.
     let lane = super::session_verbs::admin_origin(&headers, "vault_secrets").is_none()

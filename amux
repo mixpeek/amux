@@ -8959,7 +8959,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux boundaries [--json]       The worker boundaries (boundaries.toml), their guard, 24h firings
   amux resources [--worker W]    Machine capacity and pressure, and what this worker uses
   amux wait resources [--below L] Wake this worker once when the machine leaves critical; end your turn
-  amux vault add KEY [--file F] [--replace]  Store a token you minted in your own vault scope (value on stdin; write-only)
+  amux vault add KEY [--file F] [--replace] [--scope worker|group] [--target NAME]  Store a secret in your own or group vault scope (value on stdin; write-only)
   amux vault ls                  Keys (never values) of the vault items that reach this worker
   amux directive W --stdin [--from S] [--url U]  Interrupt W with an instruction it must answer (S must be in W's AMUX_DIRECTIVE_SENDERS)
   amux directive ack DIR-<id> "<what stopped, what still runs, first action>"
@@ -9354,17 +9354,19 @@ PY
 # it, and never sends a value back. The worker receives it at its next start.
 cmd_vault() {
   local sub="${1:-help}"; shift || true
-  local usage="Usage: amux vault add <KEY> [--file PATH] [--note TEXT] [--replace] [--kind secret|api_key]   (value on stdin)
+  local usage="Usage: amux vault add <KEY> [--file PATH] [--note TEXT] [--replace] [--kind secret|api_key] [--scope worker|group] [--target NAME]   (value on stdin)
        amux vault ls"
   case "$sub" in
     add|set)
-      local key="" file="" note="" replace=0 kind=""
+      local key="" file="" note="" replace=0 kind="" scope="" target=""
       while [[ $# -gt 0 ]]; do
         case "$1" in
           --file) file="${2:-}"; shift ;;
           --note|--description) note="${2:-}"; shift ;;
           --replace) replace=1 ;;
           --kind) kind="${2:-}"; shift ;;
+          --scope) scope="${2:-}"; shift ;;
+          --target) target="${2:-}"; shift ;;
           --value|--value=*) die "amux vault add: a value is never taken as an argument (it would sit in argv and shell history); pipe it on stdin or pass --file" ;;
           -*) die "$usage" ;;
           *) [[ -z "$key" ]] || die "$usage"; key="$1" ;;
@@ -9382,7 +9384,7 @@ cmd_vault() {
         { if [[ -n "$file" ]]; then cat -- "$file"; else cat; fi; } \
         | python3 -c '
 import json, sys
-key, note, replace, kind = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+key, note, replace, kind, scope, target = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5], sys.argv[6]
 v = sys.stdin.read()
 if v.endswith("\n"):
     v = v[:-1]  # the newline echo or a file adds, not part of the value
@@ -9392,7 +9394,9 @@ b = {"key": key, "value": v}
 if note: b["note"] = note
 if replace: b["replace"] = True
 if kind: b["kind"] = kind
-sys.stdout.write(json.dumps(b))' "$key" "$note" "$replace" "$kind" \
+if scope: b["scope"] = scope
+if target: b["target"] = target
+sys.stdout.write(json.dumps(b))' "$key" "$note" "$replace" "$kind" "$scope" "$target" \
         | _curl -sk -m 30 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
             --data-binary @- "$AMUX_API/api/vault/secrets"
       ) || die "server unreachable"
