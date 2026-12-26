@@ -45,3 +45,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (out.length) process.exitCode = 1;
   console.log(`${out.length} of ${TARGETS.length} copies ${process.argv.includes('--fix') ? 'updated' : 'differ from the sheet'}${out.length ? ': ' + out.join(', ') : ''}`);
 }
+
+// scratch

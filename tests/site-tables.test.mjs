@@ -13,3 +13,5 @@ test('quoted cells, commas and markup survive', () => {
   assert.ok(markdown(rows).includes('| **x, y** | say "hi" | <b>\\| |'));
   for (const head of [['A', 'B'], ['A', 'B', 'C', 'D']]) assert.ok(markdown([head]).includes(`\n|${head.map(() => '---|').join('')}\n`));
 });
+
+// scratch
