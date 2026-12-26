@@ -2243,6 +2243,22 @@ def pool_order(waiting, settings=None):
     return sorted(waiting, key=place)
 
 
+# How long a runner may stay free while everybody waiting puts somebody else first. Gates of different
+# ages order the line differently (arrival only, before priorities), so two could each wait for the
+# other, and all behind them, until CI_QUEUE_MAX_S. Whoever is first claims within one 5 s poll.
+POOL_IDLE_S = 30
+
+
+def pool_idle(d, claimed, clock=time.time):
+    """Seconds a runner has been free with these claims out. Called with the line locked."""
+    path = os.path.join(d, ".idle")
+    was = _ci_read(path) or {}
+    if was.get("claimed") != claimed or not isinstance(was.get("at"), (int, float)):
+        was = {"claimed": claimed, "at": clock()}
+        _write_json(path, was)
+    return clock() - was["at"]
+
+
 def pool_claim(rid, runners=None):
     """Try to take a runner for waiting request `rid`. (claimed, place, why)."""
     d = os.path.join(pool_queue_dir(), "one")
@@ -2251,7 +2267,7 @@ def pool_claim(rid, runners=None):
     settings = pool_settings()
     with open(os.path.join(d, ".lock"), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        waiting, out = {}, 0
+        waiting, busy = {}, []
         for n in sorted(x for x in os.listdir(d) if not x.startswith(".")):
             r = _ci_read(os.path.join(d, n))
             if not r or not shell_pid_alive(r.get("pid")):
@@ -2262,13 +2278,17 @@ def pool_claim(rid, runners=None):
                 log("verdict=land_pool_claim_reclaimed id=%s claimed=%s why=gate_gone" % (n, bool((r or {}).get("claimed"))))
                 continue
             if r.get("claimed"):
-                out += 1
+                busy.append(n)
             else:
                 waiting[n] = r
-        order = pool_order(waiting, settings)
+        out, order = len(busy), pool_order(waiting, settings)
         place = order.index(rid) + 1 if rid in waiting else 0
-        if not place or place > limit - out:
+        # A runner nobody takes: seen again at every poll, and forgotten when a claim comes or goes.
+        idle = pool_idle(d, busy) if place and out < limit else 0
+        if not place or (place > limit - out and idle < POOL_IDLE_S):
             return False, place, "%d of %d runners in use" % (out, limit)
+        if place > limit - out:
+            log("verdict=land_pool_order_disagreed id=%s place=%d idle_s=%d first=%s: nobody ahead took a free runner" % (rid, place, idle, order[0]))
         r = _ci_read(os.path.join(d, rid))
         _write_json(os.path.join(d, rid), dict(r, claimed=time.time()))
         came = sorted(waiting).index(rid) + 1
