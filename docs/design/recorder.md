@@ -263,12 +263,13 @@ answered two 10 s windows of a 2:30 recording with nothing. Now:
   is asked. Silence is sent to nobody.
 - `transcript.checked` says how it came out: `sound_ms`, `found_ms`, and
   `unheard_ms` with each stretch. The Record tab shows 10 s or more of it.
-- `checked.tracks` says for each side how much sound it held, when the last of
-  it was and the loudest level. When the Mac's sound stops two minutes or more
+- `checked.tracks` says for each side how much sound it held, when it ended
+  (under 2 s of later sound, such as a chime, does not move that) and the loudest level. When the Mac's sound stops two minutes or more
   before the microphone's, the page says so: the other side is then in the
   microphone, labelled You.
 - An engine that answers with the vocabulary it was given is asked again without
-  it, and that answer is never a line.
+  it, and that answer is never a line. One name alone counts too: it is a line only
+  if it is heard without being suggested.
 - Where the app has no recognizer it sends 4 s pieces and the server looks every
   2 s. The finished words of such a track are made again from whole clips, six at
   a time on a cloud engine, and the live words stay on the page until then.
@@ -281,7 +282,10 @@ answered two 10 s windows of a 2:30 recording with nothing. Now:
 - The Mac's sound is opened again when macOS ends the stream (six tries), and when
   it goes dead without a word: 10 s of digital silence while an output device runs
   and the microphone hears a voice (`DeadSound`). Verdicts `recorder_sound_dead`
-  and `recorder_sound_back` say whether opening it again helped.
+  and `recorder_sound_back` say whether opening it again helped. The cause is not
+  known. The 27-minute call's track had no words after 3:20 but did hold one short
+  sound at 18:10, so its stream was still able to deliver; the call may have moved to
+  an output or a device this Mac does not capture. A real call has to settle it.
 
 #### Seeing that it works (2026-12-25)
 

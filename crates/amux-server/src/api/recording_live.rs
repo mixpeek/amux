@@ -284,24 +284,26 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
             if only_vocab(&text, vocab) {
                 tracing::info!(words = text.split_whitespace().count(), measured = true, n_considered = 1, verdict = "recording_vocab_read_back",
                     "recordings: an engine answered with the spellings it was given; asked again without them");
-                // No answer is no words: what it said first was never speech.
+                // No answer is no words: what it said first was never speech. One
+                // name alone ("mixpeek", filed over noise) stands only when it is
+                // heard without being suggested.
                 text = ask("").map(|h| h.text.trim().to_string()).unwrap_or_default();
-                if only_vocab(&text, vocab) { text.clear(); }
+                if only_vocab(&text, vocab) && text.split_whitespace().count() >= 4 { text.clear(); }
             }
             Ok(if text.is_empty() { vec![] } else { vec![Segment { from_ms: 0, to_ms: dur_ms, text }] })
         }
     }
 }
 
-/// The text is the vocabulary prompt read back: four words or more, and every
-/// one of them in the prompt. A sentence has words no list of names has.
+/// Every word of the text is in the vocabulary prompt, so it may be the prompt
+/// read back. A sentence has words no list of names has.
 fn only_vocab(text: &str, vocab: &str) -> bool {
     let words = |s: &str| -> Vec<String> {
         s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
     };
     let known: std::collections::HashSet<String> = words(vocab).into_iter().collect();
     let said = words(text);
-    said.len() >= 4 && said.iter().all(|w| known.contains(w))
+    !said.is_empty() && said.iter().all(|w| known.contains(w))
 }
 
 // ---- live transcription ----------------------------------------------------------
@@ -1549,7 +1551,7 @@ mod tests {
         let vocab = "Spell these terms EXACTLY as written: Mixpeek, Batch, MVS, Kubernetes, GS12, WisprFlow";
         assert!(only_vocab("Mixpeek. Batch. MVS. Kubernetes. GS12. WisprFlow.", vocab));
         assert!(!only_vocab("Mixpeek runs the batch on MVS for Kubernetes.", vocab), "a sentence about them");
-        assert!(!only_vocab("Mixpeek. MVS.", vocab), "two names can be an answer");
+        assert!(only_vocab("mixpeek", vocab), "one name alone is asked again too");
         assert!(!only_vocab("", vocab));
     }
 

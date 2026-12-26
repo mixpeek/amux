@@ -105,12 +105,26 @@ impl Sound {
         self.loud.iter().map(|&(a, b)| (b.min(to) - a.max(from)).max(0)).sum()
     }
 
-    /// What a track held, for `transcript.checked`: how much sound, when the last
-    /// of it was, and the loudest level. `loudest` 0 is digital silence: nothing
+    /// When the sound ended: a chime long after it does not count. The Mac's side
+    /// of a 27-minute call stopped near 3:20 and had one short noise at 18:10,
+    /// and the page would have given 18:10 as the time it went silent.
+    fn ended(&self) -> Option<i64> {
+        let mut after = 0;
+        for &(a, b) in self.loud.iter().rev() {
+            after += b - a;
+            if after >= OWED_MS {
+                return Some(b);
+            }
+        }
+        self.loud.last().map(|l| l.1)
+    }
+
+    /// What a track held, for `transcript.checked`: how much sound, when it
+    /// ended ([`Self::ended`]), and the loudest level. `loudest` 0 is digital silence: nothing
     /// was playing, or nothing reached the recorder.
     pub(crate) fn summary(&self) -> serde_json::Value {
         let loudest = self.levels.iter().copied().fold(0.0, f32::max);
-        serde_json::json!({"sound_ms": self.within(0, i64::MAX), "last_ms": self.loud.last().map(|l| l.1),
+        serde_json::json!({"sound_ms": self.within(0, i64::MAX), "last_ms": self.ended(),
             "loudest": (f64::from(loudest) * 10_000.0).round() / 10_000.0})
     }
 
@@ -200,6 +214,9 @@ mod tests {
         assert_eq!(s.within(0, 26_000), 20_000);
         assert_eq!(s.summary(), serde_json::json!({"sound_ms": 20_000, "last_ms": 23_000, "loudest": 0.012}));
         assert_eq!(sound(&[(5.0, 0.0)]).summary(), serde_json::json!({"sound_ms": 0, "last_ms": null, "loudest": 0.0}));
+        let chime = sound(&[(20.0, 0.1), (900.0, 0.0), (0.5, 0.1), (30.0, 0.0)]);
+        assert_eq!(chime.summary()["last_ms"], 20_000, "a short noise long after does not move the end");
+        assert_eq!(sound(&[(5.0, 0.0), (0.5, 0.1)]).summary()["last_ms"], 5_500, "and is the end when it is all there is");
     }
 
     #[test]
