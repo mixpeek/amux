@@ -284,8 +284,10 @@ final class WorkerMenu: NSObject {
 
     func openITerm(command: String) {
         let wrapper = "/tmp/amux-iterm-\(ProcessInfo.processInfo.processIdentifier)-\(Int(Date().timeIntervalSince1970)).sh"
+        Self.cleanOldWrappers()
         do {
-            try ("#!/bin/bash -l\n" + command + "\n").write(toFile: wrapper, atomically: true, encoding: .utf8)
+            let body = "#!/bin/bash -l\n" + command + "\nrm -f " + Self.shellQuote(wrapper) + "\n"
+            try body.write(toFile: wrapper, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper)
         } catch {
             dlog("verdict=terminal_iterm_failed reason=wrapper_write error=\(error)")
@@ -308,9 +310,22 @@ final class WorkerMenu: NSObject {
             proc.standardError = FileHandle.nullDevice
             try? proc.run()
             proc.waitUntilExit()
-            try? FileManager.default.removeItem(atPath: wrapper)
             if proc.terminationStatus != 0 {
                 dlog("verdict=terminal_iterm_failed exit=\(proc.terminationStatus)")
+            }
+        }
+    }
+
+    private static func cleanOldWrappers() {
+        let fm = FileManager.default
+        let prefix = "amux-iterm-"
+        let cutoff = Date().addingTimeInterval(-300)
+        guard let files = try? fm.contentsOfDirectory(atPath: "/tmp") else { return }
+        for f in files where f.hasPrefix(prefix) && f.hasSuffix(".sh") {
+            let path = "/tmp/" + f
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let mod = attrs[.modificationDate] as? Date, mod < cutoff {
+                try? fm.removeItem(atPath: path)
             }
         }
     }
