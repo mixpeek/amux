@@ -1,0 +1,29 @@
+name: slot-trial
+on:
+  push:
+    branches: ["land-ci/hosted-slot*"]
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [audit, suites]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: run
+        env:
+          PART: ${{ matrix.part }}
+        run: bash scripts/slot-trial.sh "$PART"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.part == 'audit'
+        with:
+          name: audit
+          path: ${{ runner.temp }}/audit.json
+          retention-days: 1
