@@ -1059,6 +1059,14 @@ def pool_decides_the_ci_line(tmp):
         check("pool: outside the CI line the pool is not used", lg.pool_reason(repo, tiers, ["a"]), "")
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
 
+        # The number of runners can change while lands wait.
+        rf = os.path.join(lg.pool_queue_dir(), "runners")
+        for text, want in ((None, lg.POOL_RUNNERS), ("6\n", 6), ("0", lg.POOL_RUNNERS), ("many", lg.POOL_RUNNERS), ("999", lg.POOL_RUNNERS)):
+            if text is not None:
+                open(rf, "w").write(text)
+            check("pool: the runner count file says %r" % text, lg.pool_runners(), want)
+        os.remove(rf)
+
         # One check per land: a free runner takes the oldest waiting land, and nobody waits on another's red.
         od = os.path.join(lg.pool_queue_dir(), "one")
         os.makedirs(od, exist_ok=True)
