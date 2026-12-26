@@ -564,6 +564,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boardSteersSet": {
+      "kind": "command._boardSteersSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boardStrayStatusBeacon": {
       "kind": "command._boardStrayStatusBeacon",
       "feedback_required": true,
@@ -4448,6 +4454,12 @@
     },
     "_homeFind": {
       "kind": "command._homeFind",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeFindClear": {
+      "kind": "command._homeFindClear",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -485,9 +485,16 @@ test('a file and a worker named in an answer open on a click', async ({ page }, 
 
 test('search narrows the list; no ideas, goals, small print or tab numbers', async ({ page }) => {
   await boot(page);
+  const clear = page.locator('#home-find-clear');
+  await expect(clear, 'no x while the box is empty').toBeHidden();
   await page.locator('#home-find').fill('draft');
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Draft the note']);
-  await page.locator('#home-find').fill('');
+  // Owner, 2026-12-26: "add an x so i can clear".
+  await expect(clear).toBeVisible();
+  await clear.click();
+  await expect(page.locator('#home-find')).toHaveValue('');
+  await expect(clear).toBeHidden();
+  expect(await page.locator('#home-list .home-row-title').count(), 'clearing brings the whole list back').toBeGreaterThan(1);
   // Owner, 2026-12-22: "get rid of all the goals and ideas", "get rid of these".
   await expect(page.locator('#home-view')).not.toContainText(/ideas|goals|without your OK/i);
   await page.evaluate(() => { const w = window as any; w.eval('_cv').list = { totals: { mentions: 1822, unread: 9 }, channels: [], people: [] }; });

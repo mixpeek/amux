@@ -2258,6 +2258,36 @@ function _writeUserStorage(key, value) {
       return;
     } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
   }
+  // STILL FULL: MEASURE, THEN DROP WHAT CAN BE REBUILT, LARGEST FIRST (owner,
+  // 2026-12-26, phone: "Device storage full, change is not safely queued").
+  // The phone's localStorage held 5.35 MB with an empty outbox, so none of the
+  // four named caches above was what filled it, and the send was refused. Any
+  // other *_cache, prefetch or html copy is rebuilt from the server, and the
+  // command history is the server's too. The fleet list goes last. What the
+  // person typed (drafts, the outbox, its settled ids) is never a candidate.
+  const sizes = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k != null) sizes.push([k, 2 * (k.length + (localStorage.getItem(k) || '').length)]);
+  }
+  sizes.sort((a, b) => b[1] - a[1]);
+  const top = sizes.slice(0, 5).map(([k, b]) => k.slice(0, 60) + '=' + b);
+  const keep = k => k === key || /draft|offline_queue|outbox|attachment_cancel|auth|token/i.test(k);
+  const rebuildable = k => !keep(k) && k !== 'amux_sessions_cache'
+    && (/_cache$|cache_|prefetch|_html$/i.test(k) || k === 'amux_cmd_history');
+  const order = [...sizes.filter(([k]) => rebuildable(k)), ...sizes.filter(([k]) => k === 'amux_sessions_cache')];
+  for (const [k] of order) {
+    localStorage.removeItem(k);
+    removed++;
+    try {
+      localStorage.setItem(key, value);
+      _outboxDiagnostic('cache_reclaimed', {storage_bytes_before:before, write_bytes:value.length * 2,
+        caches_removed:removed, swept:true, largest_keys:top, n_considered:sizes.length});
+      return;
+    } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
+  }
+  _outboxDiagnostic('storage_full_unreclaimable', {storage_bytes_before:before, write_bytes:value.length * 2,
+    caches_removed:removed, largest_keys:top, n_considered:sizes.length});
   // Re-throw the browser's real failure after exhausting disposable data.
   localStorage.setItem(key, value);
 }
@@ -16036,6 +16066,13 @@ function _homeFind(q) {
   _home.q = q.trim().toLowerCase();
   if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
 }
+function _homeFindClear() {
+  const f = document.getElementById('home-find');
+  if (!f) return;
+  f.value = '';
+  _homeFind('');
+  f.focus();
+}
 function _homeNew() {
   if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeBack(); }
   _homeInput()?.focus();
@@ -19357,6 +19394,44 @@ function _boardOneSwitchHTML(name, s, cls) {
     + ' onclick="event.stopPropagation();_boardOneSet(\'' + escJs(name) + '\',' + (!b.on) + ')"'
     + ' aria-label="Board for ' + esc(name) + '">' + esc(b.label) + '</button>';
 }
+function _boardSteersSwitchHTML(name, s) {
+  const on = _pbcPending.board_steers !== undefined ? _pbcPending.board_steers : s.board_steers === true;
+  return '<span class="pbc-label">Starts cards</span>'
+    + '<button type="button" class="btn board-steers-switch" role="switch" aria-checked="' + String(on) + '"'
+    + ' onclick="event.stopPropagation();_boardSteersSet(\'' + escJs(name) + '\',' + (!on) + ')"'
+    + ' title="Let the board start this worker\u2019s To Do cards, nudge and remind it (AMUX_BOARD_STEERS at this worker)"'
+    + ' aria-label="Board starts cards for ' + esc(name) + '">' + (on ? 'On' : 'Off') + '</button>';
+}
+async function _boardSteersSet(name, on) {
+  if (!name) return;
+  _pbcPending.board_steers = !!on;
+  if (peekSession === name) _peekBoardPolicySync();
+  let ok = false;
+  try {
+    const r = await apiCall(API + '/api/scope', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ level: 'worker', name: name, capability: 'env', value: { AMUX_BOARD_STEERS: on ? '1' : '0' } })
+    });
+    let d = {};
+    // A reply with no JSON body (a proxy page) is read as no error text, not as success.
+    try { d = r ? await r.json() : {}; } catch (e) { d = { parse_error: String(e && e.message || e) }; }
+    ok = !!(r && r.ok && !d.error && !d.parse_error);
+    if (ok) {
+      const s = (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === name);
+      if (s) s.board_steers = !!on;
+      showToast(on ? 'The board starts ' + name + '\u2019s cards' : 'The board records only for ' + name);
+    } else {
+      showToast((d && d.error) || 'Could not save Starts cards', 'error');
+    }
+  } catch (e) {
+    showToast('Could not save Starts cards: ' + e.message, 'error');
+  } finally {
+    delete _pbcPending.board_steers;
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
+      body: JSON.stringify({ kind: 'board-steers-switch', verdict: ok ? 'board_steers_set' : 'board_steers_save_failed', session: name, requested: !!on, measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
+    if (peekSession === name) _peekBoardPolicySync();
+  }
+}
 async function _boardOneSet(name, on) {
   if (!name) return;
   const inherit = on === null;
@@ -21852,11 +21927,20 @@ function _peekBoardPolicySync() {
   // read on and the worker still stops when its turn ends: summon-project sat
   // idle on 42 cards on 2026-12-20 with nothing on screen saying why.
   const recordsOnly = !iso && s.board_used === true && s.board_steers === false && s.auto_pickup === true;
-  const why = recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
+  const why = recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Turn on Starts cards to let the board start them.'
     : '';
+  // STARTS CARDS (owner, 2026-12-26: "should be able to set this in the board
+  // ux"). The warning above used to say "Set AMUX_BOARD_STEERS=1 in its scope",
+  // a trip to the Scope tab and an env var name. The switch writes that same
+  // key at this worker's scope (PUT /api/scope), and reads board_steers, the
+  // value the board itself resolves, so the switch and the board cannot disagree.
+  // It sits in the info popover under the warning it answers, so the phone
+  // toolbar stays one row.
+  const steerHtml = (!iso && s.board_used === true) ? '<p class="pbc-steers">' + _boardSteersSwitchHTML(peekSession, s) + '</p>' : '';
   const swHtml = _boardOneSwitchHTML(peekSession, s);
   const sumHtml = why ? _icon('triangle-alert', 'ic-warn') : _icon('info');
   const bodyHtml = (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
+    + steerHtml
     + '<p class="pbc-help">' + esc(iso ? _BOARD_ISOLATED_NOTE : _BOARD_ONE_NOTE) + '</p>';
   // Rebuild only when something changed: the panel was replaced on every board
   // refresh, several times a second, so a click could land on a box that was
@@ -35351,6 +35435,15 @@ function _wkNameRegex(names) {
   }
   return _wkNameRe;
 }
+// One worker name as the link the linkifier makes: status dot, hover card, and
+// a click that opens the worker. Also used where a view lists workers by name
+// (Metrics > Resources), so every worker name on the page opens the same way.
+function _workerNameLinkHTML(name, at) {
+  return '<a class="md-worker-link wk-name-link" href="#peek=' + encodeURIComponent(name) + '" data-worker="' + esc(name)
+    + '" title="Open ' + esc(name) + '" draggable="false" onclick="return _wkNameLinkClick(event,this)">'
+    + '<span class="md-worker-dot" data-status="' + esc(typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(name) : 'none') + '" aria-hidden="true"></span>'
+    + (at || '') + esc(name) + '</a>';
+}
 function _linkifyWorkerNames(html, extra) {
   try {
     if (!html) return html;
@@ -35391,10 +35484,7 @@ function _linkifyWorkerNames(html, extra) {
       parts[i] = p.replace(re, (all, at, name) => {
         if (!at && !/[-_\d]/.test(name)) return all;
         made++;
-        return '<a class="md-worker-link wk-name-link" href="#peek=' + encodeURIComponent(name) + '" data-worker="' + esc(name)
-          + '" title="Open ' + esc(name) + '" draggable="false" onclick="return _wkNameLinkClick(event,this)">'
-          + '<span class="md-worker-dot" data-status="' + esc(typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(name) : 'none') + '" aria-hidden="true"></span>'
-          + at + esc(name) + '</a>';
+        return _workerNameLinkHTML(name, at);
       });
     }
     return made ? parts.join('') : html;
@@ -81553,7 +81643,7 @@ function _resourcesRender() {
   if (ended.length) {
     h += `<details class="metrics-more"${document.querySelector('#res-ended[open]') ? ' open' : ''} id="res-ended"><summary>${ended.length} more ran in the past ${span(_resourcesHours)}</summary>
       <div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th>Worker</th><th class="num">Peak memory</th><th class="num">Peak cores</th></tr></thead><tbody>${
-      ended.map(s => `<tr><td>${esc(s.session)}</td><td class="num">${gb(s.peak_rss_kb || 0)}</td><td class="num">${cores(s.peak_cpu_pct || 0)}</td></tr>`).join('')}</tbody></table></div></details>`;
+      ended.map(s => `<tr><td class="res-worker"><button class="btn btn-text res-open" onclick="openPeek('${escJs(s.session)}')" title="Open ${esc(s.session)}">${esc(s.session)}</button></td><td class="num">${gb(s.peak_rss_kb || 0)}</td><td class="num">${cores(s.peak_cpu_pct || 0)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
   el.innerHTML = h;
 }

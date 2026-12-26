@@ -135,6 +135,33 @@ test('full device storage refuses a new queue entry without false acceptance', a
   assert.match(ctx._writeError, /not safely queued/);
 });
 
+test('full device storage with an empty outbox frees a rebuildable cache and queues the change (2026-12-26 phone)', async () => {
+  const {ctx, stored} = fixture();
+  // The phone: 5.35 MB used, outbox empty, none of the four named caches present.
+  const LIMIT = 4000;
+  const used = () => [...stored].reduce((n, [k, v]) => n + 2 * (k.length + String(v).length), 0);
+  stored.set('amux_drafts', JSON.stringify({w: 'what I typed'}));
+  stored.set('amux_peek_prefetch_cache', 'x'.repeat(1500));
+  stored.set('amux_sessions_cache', 'y'.repeat(200));
+  const diags = [];
+  ctx._outboxDiagnostic = (verdict, f) => diags.push({verdict, ...f});
+  const real = ctx.localStorage.setItem;
+  ctx.localStorage.setItem = (k, v) => {
+    const prev = stored.get(k);
+    stored.set(k, v);
+    if (used() > LIMIT) { if (prev === undefined) stored.delete(k); else stored.set(k, prev); throw new DOMException('ENOSPC', 'QuotaExceededError'); }
+  };
+  assert.equal(await ctx._queueOp('/api/board/TASK-1', patch), true, 'the change is queued, not refused');
+  assert.equal(ctx.offlineQueue.length, 1);
+  assert.equal(stored.has('amux_peek_prefetch_cache'), false, 'the rebuildable cache went');
+  assert.equal(stored.get('amux_drafts'), JSON.stringify({w: 'what I typed'}), 'a draft is never a candidate');
+  assert.equal(stored.has('amux_sessions_cache'), true, 'the fleet list goes last, and was not needed');
+  const d = diags.find(x => x.verdict === 'cache_reclaimed');
+  assert.ok(d && d.swept, 'the sweep is logged');
+  assert.match(d.largest_keys[0], /^amux_peek_prefetch_cache=/, 'and names the largest key');
+  ctx.localStorage.setItem = real;
+});
+
 test('full queue preserves all older writes and refuses the new one', async () => {
   const {ctx, stored} = fixture();
   ctx.offlineQueue = Array.from({length:200}, (_,id) => ({id}));

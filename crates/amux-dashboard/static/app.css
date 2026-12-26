@@ -11104,6 +11104,8 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .pbc-one { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) var(--space-3); justify-content:space-between; }
 .pbc-one .pbc-text { display:flex; flex-direction:column; gap:var(--space-0-5); min-width:0; flex:1 1 16rem; }
 .board-one-switch { min-height:44px; min-width:72px; flex:0 0 auto; margin-left:auto; }
+.board-steers-switch { min-height:44px; min-width:72px; flex:0 0 auto; }
+.pbc-steers { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); margin:var(--space-2) 0; }
 /* MDAI chat: a composer docked under the node, and the conversation in the Chat tab. */
 .mdai-chatbar { display: flex; gap: var(--space-2); align-items: flex-end; flex-shrink: 0; padding: var(--space-2) var(--space-4) max(var(--space-2-5), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
 .mdai-chatbar[hidden] { display: none; }
@@ -12911,6 +12913,14 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-find-row { display: flex; gap: var(--space-1-5); flex: none; }
 .home-find { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 0 var(--space-2-5); font: inherit; font-size: var(--fs-md); color: var(--text); background: var(--bg-inset); border: 1px solid transparent; border-radius: var(--radius-lg); }
 .home-find:focus { outline: none; border-color: var(--accent); }
+/* The clear x (owner, 2026-12-26: "add an x so i can clear"): the shared
+   .search-clear, shown while the box holds text. The native search cancel is
+   hidden so WebKit never draws a second x. */
+.home-find-wrap { flex: 1; min-width: 0; }
+.home-find-wrap .home-find { width: 100%; padding-right: 40px; }
+.home-find::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.home-find-wrap .search-clear { right: 2px; width: 36px; height: 36px; background: transparent; }
+.home-find-wrap:has(.home-find:not(:placeholder-shown)) .search-clear { display: flex; }
 /* A column's show/hide toggle: the side nav's and Home's list's, one look. */
 .btn.side-toggle { flex: none; width: 32px; height: 32px; min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-lg); }
 .btn.side-toggle:hover { background: var(--bg-inset); color: var(--text); }
@@ -12924,7 +12934,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-side-top .home-mode { flex: 1; min-width: 0; }
 @media (min-width: 761px) {
   .home-view.slim .home-side { width: 48px; padding: var(--space-2-5) var(--space-2) 0; }
-  .home-view.slim .home-mode, .home-view.slim .home-find, .home-view.slim .home-side-list, .home-view.slim .home-grip { display: none; }
+  .home-view.slim .home-mode, .home-view.slim .home-find, .home-view.slim .home-find-wrap, .home-view.slim .home-side-list, .home-view.slim .home-grip { display: none; }
 }
 .home-side-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--border) transparent; margin-right: calc(-1 * var(--space-1-5)); padding-right: var(--space-1-5); }
 .home-side-list::-webkit-scrollbar { width: 6px; }

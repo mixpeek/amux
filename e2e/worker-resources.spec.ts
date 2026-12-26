@@ -117,6 +117,9 @@ test('Metrics > Resources shows and sets each worker\'s priority', async ({ page
   await expect(page.locator('[data-priority-unreached="' + NAME + '"]')).toContainText(UNREACHED);
   await expect(page.locator('[data-priority-unreached]')).toHaveCount(1);   // not for a normal worker, nor a reached one
 
+  // Owner, 2026-12-26: "i wanna b able to click and open these workers". The name opens it.
+  await expect(row.locator('.res-worker .res-open')).toHaveText(NAME);
+
   // On a phone the choice is in view without scrolling sideways, and big enough to tap.
   const button = row.locator('.res-priority button');
   const box = (await button.boundingBox())!;

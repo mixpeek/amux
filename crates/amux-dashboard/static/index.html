@@ -909,7 +909,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     </div>
     <div class="home-find-row">
+      <div class="search-wrap home-find-wrap">
       <input type="search" id="home-find" class="home-find" placeholder="Search" aria-label="Search this list" autocomplete="off" oninput="_homeFind(this.value)">
+      <button type="button" class="search-clear" id="home-find-clear" aria-label="Clear search" title="Clear search" onclick="_homeFindClear()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
       <button type="button" id="home-new" class="home-new" aria-label="New" title="New" onclick="_homeNew()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
       <span id="home-engine-phone" class="chatx-engine"></span>
     </div>
