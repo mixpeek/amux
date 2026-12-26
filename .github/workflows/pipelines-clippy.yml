@@ -1,0 +1,18 @@
+name: pipelines-clippy
+on:
+  push:
+    branches: ['land-ci/pipelines-clippy-*']
+permissions: { contents: read }
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '2' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swap
+        run: |
+          sudo fallocate -l 16G /swap-clippy && sudo chmod 600 /swap-clippy
+          sudo mkswap /swap-clippy >/dev/null && sudo swapon /swap-clippy && free -m
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
