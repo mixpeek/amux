@@ -94,8 +94,21 @@ itself for that, which needs the owner's approval as before.
 
 ## Risks
 
-- A path stops working when the file is renamed. The viewer must say the file moved. If this proves
-  common, add stable ids then.
-- The list of every worker's walks the Craft folders after the workers' own, on the same time budget,
-  so on a slow disk they can be missing until the next request. The reply says so (`complete: false`).
-  out of the first view.
+- A path stops working when the file is renamed. The viewer says the file moved. The permanent id
+  fixes it (below).
+
+## How this fits the platform plan
+
+Checked against `VISION.md` and `docs/design/platform-plan.md` on 2026-12-26. The viewer, the kinds
+table and "describe one thing by its address" are shared parts, each built once and used by every
+screen and app (A24). Three parts are temporary, and the plan's step that replaces each one also
+deletes it (A23):
+
+| Here now | Why it does not last | Replaced by | Step |
+|---|---|---|---|
+| An address holds a path (`file:/full/path`) | A name is an alias and never the key (A18) | The permanent id. Today's addresses stay as names for it, so apps that use them keep working | 1, 8 |
+| `artifacts.json` says what an app may show | It is an access rule of its own, and `authorize` is meant to be the only one (A14). The app's worker writes it, and nobody else approves it. It is one more family for the table in "Retiring an old check" | A grant of `read` to the app, asked with the person looking at it | 2 |
+| `GET /api/artifacts` finds files by scanning folders | A scan costs more as workers are added and names no author (A21) | A registry written when an artifact changes | 3, 7 |
+
+Until step 2, an app shows what its list names to anyone who can open the app inside amux. Do not
+build a new feature on `artifacts.json`.

@@ -31,11 +31,17 @@ that list misses.
     the deepest one holding it, so a worker at `/home/amux` does not claim
     `/home/amux/customers/x/...` when worker `x` lives there. The walk skips dot-directories,
     `node_modules target venv __pycache__ dist-ssr site-packages`, nested git repositories
-    (another checkout is code, not this worker's documents) and symlinks, stops at depth 6, and
-    shares one budget per request (3 s, 200,000 entries). A walk cut short replies
-    `complete: false` with `incomplete_because`, and the page asks again.
+    (another checkout is code, not this worker's documents) and symlinks, and stops at depth 6
+    and 200,000 entries. A walk cut short replies `complete: false` with `incomplete_because`,
+    and the page asks again.
   - Each row: path, name, ext, kind (deck/pdf/page/doc/sheet/image/video), size, modified,
-    workers, source, sources, exists. Newest first, existing files only, at most 2,000.
+    workers, source, sources, exists. Newest first, existing files only, at most 2,000. Past
+    that, each worker, Craft and the built-in apps get an even share of the 2,000.
+- **Every worker's list is kept.** The last one is answered at once, from
+  `~/.amux/artifacts-list.json` after a restart, and a full scan runs behind it, one at a time.
+  `refreshing` says one is running and `scanned_at` when the list was made. A scan rests five times
+  as long as it took. Only a server with no kept list makes the page wait. A registry replaces the
+  scan (`artifact-embeds.md`, "How this fits the platform plan").
 - **Access.** The per-worker route sits under `/api/sessions/{name}/`, so a scoped member gets
   it exactly when they can see that worker. `/api/artifacts` is not admitted for scoped
   members (the member guard refuses unlisted paths), so it is the owner's and global members'
@@ -76,6 +82,5 @@ that list misses.
 4. **Nested repositories are skipped.** A worker whose documents live inside a nested git
    checkout below its folder will not see them unless that checkout is its own folder or it
    wrote them with Edit/Write. Keep, or make it a setting?
-5. **Budget.** 3 s / 200,000 entries covers this box's fleet; at 100 workers the all-workers
-   walk will often reply `complete: false` and lean on retries. An incremental per-folder index
-   (like `~/.amux/worker-files/`) is the next step if that shows up.
+5. **Budget.** Settled 2026-12-26: it did show up, so every worker's list is kept and scanned behind
+   the page (above).
