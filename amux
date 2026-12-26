@@ -13328,7 +13328,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.84"
+LAND_BEHAVIOR_VERSION="2026-12-26.85"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -17108,8 +17108,10 @@ cmd_land() {
       { [ "$remote/$branch" = origin/main ] && [ "$batch" = 1 ] && [ -f "$_lg_fold" ]; } || _lg_fold=""
       if [ "$_lg_w" = refused ]; then _lg_rc=5
       else
-        local _lg_prio="$_lg_dir/scripts/worker_priority.py"; [ -f "$_lg_prio" ] || _lg_prio=""
-        AMUX_LAND_GATE_PRIO_PY="$_lg_prio" AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?; fi
+        # The change's own priority, else its worker's (docs/design/pipelines.md, Priority).
+        local _lg_prio="$_lg_dir/scripts/release_priority.py"
+        [ -f "$_lg_prio" ] || _lg_prio="$_lg_dir/scripts/worker_priority.py"; [ -f "$_lg_prio" ] || _lg_prio=""
+        AMUX_RELEASE_RANGE="$remote/$branch..${land_sha:-HEAD}" AMUX_LAND_GATE_PRIO_PY="$_lg_prio" AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?; fi
       AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5
@@ -18053,6 +18055,7 @@ p.communicate(msg.encode())
   # "$lock.q"; only the oldest live ticket may take the lock. A ticket whose pid
   # is gone is removed by whoever sees it. A holder that takes a waiter into its
   # batch writes the outcome to "$lock.r/<ticket>".
+  local _place_arr="" _place_held=""
   local q="$lock.q" rdir="$lock.r" tname waited=0 announced=0 head pos t res batchable="$batch" anon_refused=0 _vchk="" _newv="" _cur_head="" _last_hkey="" _last_pos="" _last_report=0
   mkdir -p "$q" "$rdir"
   # This land's record (_land_pending_note): handed over by --recover or a
@@ -18618,6 +18621,54 @@ p.communicate(msg.encode())
       fi
       rm -f -- "${q:?}/.tohead-$$"
     fi
+    # RELEASE PRIORITY (owner, 2026-12-25). The server leaves "$q/.place-<pid>": first, high,
+    # normal or low, then who set it and why. The waiter renames its own ticket, as above, so a
+    # land already in line moves with no restart. Low sorts six hours later than it came, so what
+    # arrives in that time goes first and nothing after it does. Order only: every guard still runs.
+    # A ticket in a running holder's batch keeps its name until that batch ends: the push hook
+    # reads consent from the ticket by name, and the holder reports to it and removes it by name.
+    if [ -e "${q:?}/.place-$$" ] && _land_inbatch_other "$q" "$tname"; then
+      [ "${_place_held:-}" = "$tname" ] || _land_log "release priority waits: ticket ${tname} is in a batch that is landing now (verdict=land_queue_priority_in_batch)"
+      _place_held="$tname"
+    elif [ -e "${q:?}/.place-$$" ]; then
+      local _pw _pn _pk _pu _ps=""
+      _pw="$(sed -n 1p "${q:?}/.place-$$" 2>/dev/null)"; _pk="$(sed -n 3p "${q:?}/.place-$$" 2>/dev/null)"
+      # Anyone here can write this marker, so going AHEAD needs the server's own word for it.
+      case "$_pw" in first|high)
+        _pu="${AMUX_URL:-$(amux url 2>/dev/null || true)}"
+        _ps="$(curl -sk --connect-timeout 5 --max-time 8 "$_pu/api/pipelines/priority?keys=$_pk" 2>/dev/null || true)"
+        case "$_ps" in
+          *'"state":"'"$_pw"'"'*) ;;
+          *'"set":'*) _land_log "WARN a marker asked for $_pw priority on ${_pk:-no key} and the server has no such setting; left where it is (verdict=land_queue_priority_mismatch)"; _pw="" ;;
+          *) _land_log "the server could not confirm $_pw priority on ${_pk:-no key}; left where it is (verdict=land_queue_priority_unconfirmed)"; _pw="" ;;
+        esac ;;
+      esac
+      if [ -z "${_place_arr:-}" ]; then
+        case "$tname" in
+          000000000000-*) _place_arr="$(date +%s)" ;;
+          0000*) _place_arr=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${tname:4:8} * 10 )) ;;
+          000*) _place_arr=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${tname:3:9} )) ;;
+          *) _place_arr=$(( 10#${tname%%-*} )) ;;
+        esac
+        # A low ticket is named six hours late; a waiter that replaced itself reads that name.
+        [ "$_place_arr" -le "$(date +%s)" ] || _place_arr=$(( _place_arr - 21600 ))
+      fi
+      case "$_pw" in
+        first) _pn="0000$(printf '%08d' $(( _place_arr % 1000000000 / 10 )))-$$" ;;
+        high) _pn="000$(printf '%09d' $(( _place_arr % 1000000000 )))-$$" ;;
+        low) _pn="$(printf '%012d' $(( _place_arr + 21600 )))-$$" ;;
+        normal) _pn="$(printf '%012d' "$_place_arr")-$$" ;;
+        *) _pn="$tname" ;;
+      esac
+      if [ "$_pn" != "$tname" ] && mv -- "${q:?}/${tname:?}" "${q:?}/${_pn:?}" 2>/dev/null; then
+        _land_log "release priority $_pw set by $(sed -n 2p "${q:?}/.place-$$" 2>/dev/null): ticket ${tname} is now ${_pn} (verdict=land_queue_priority state=$_pw)"
+        tname="$_pn"; _demoted_self=1
+        # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
+        trap "_land_pending_exit \$?; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
+        head="$(_land_queue_head "$q")"
+      fi
+      rm -f -- "${q:?}/.place-$$"
+    fi
     if [ "${_demoted_self:-0}" != 1 ] && [ "${tname:0:3}" != "000" ] && [ $(( _now - 10#${tname%%-*} )) -gt "$_age_s" ]; then
       local aged
       aged="000$(printf '%09d' $(( 10#${tname%%-*} % 1000000000 )))-$$"
@@ -18717,7 +18768,7 @@ p.communicate(msg.encode())
     while [ "$_slept" -lt "$_ps" ]; do
       _nap=$(( _ps - _slept )); [ "$_nap" -le 10 ] || _nap=10
       sleep "$_nap"; _slept=$(( _slept + _nap ))
-      if [ -e "${q:?}/.batch-$$" ] || [ -e "${q:?}/.demote-$$" ] || [ -e "${q:?}/.tohead-$$" ] || [ ! -e "${q:?}/${tname:?}" ]; then break; fi
+      if [ -e "${q:?}/.batch-$$" ] || [ -e "${q:?}/.demote-$$" ] || [ -e "${q:?}/.tohead-$$" ] || [ -e "${q:?}/.place-$$" ] || [ ! -e "${q:?}/${tname:?}" ]; then break; fi
     done
     waited=$((waited + _slept))
   done

@@ -860,6 +860,8 @@ async fn async_main() {
     drop(runtime_jobs::worker_resources::spawn(state.clone()));
     drop(runtime_jobs::goal_keeper::spawn(state.clone()));
     drop(runtime_jobs::task_titles::spawn(state.clone()));
+    // A change's priority reaches lands that join a queue after it was set.
+    drop(api::pipelines_priority::spawn(state.clone()));
     // Record tab transcripts (AMUX-4624): the folder is the work list, so a
     // restart or a late model install resolves on the next tick.
     drop(runtime_jobs::recordings_transcribe::spawn(state.clone()));
