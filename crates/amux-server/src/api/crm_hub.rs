@@ -145,7 +145,9 @@ fn ours(conn: &Connection) -> rusqlite::Result<Ours> {
 
 impl Ours {
     fn has(&self, a: &str) -> bool {
-        self.addresses.contains(a) || self.domains.contains(&domain_of(a))
+        // test.acme.io is acme.io's: a test account there is nobody new.
+        let d = domain_of(a);
+        self.addresses.contains(a) || self.domains.iter().any(|o| d.strip_suffix(o.as_str()).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
     }
 }
 
@@ -1016,9 +1018,10 @@ mod tests {
         assert_eq!(person(&c, "bo@mail.acme.io").unwrap().3, "acme.io");
         assert_eq!(see(seen("support@globex.com", "Globex", "mail")), None);
         assert_eq!(count(&c, "crm_accounts"), 2);
-        for no in ["me@us.io", "colleague@us.io", "no-reply@acme.io", "x", "a@b", "a b@acme.io", "a@b@acme.io"] {
+        for no in ["me@us.io", "colleague@us.io", "e2e@test.us.io", "no-reply@acme.io", "x", "a@b", "a b@acme.io", "a@b@acme.io"] {
             assert_eq!(see(seen(no, "N", "mail")), None, "{no}");
         }
+        assert!(!us().has("jo@campus.io"), "a domain that only ends like ours is not ours");
         // Free mail is a person with no company.
         see(seen("kim@gmail.com", "Kim", "bookings"));
         assert_eq!(person(&c, "kim@gmail.com").unwrap().3, "");
