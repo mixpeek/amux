@@ -147,7 +147,6 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/pipelines_data.rs history` | reads the landed history again behind a reader |
 | `api/pipelines_data.rs refresh_history` | works out patch ids for new commits, for later answers |
 | `api/pipelines_priority.rs put` | moves lands in line now instead of at the next 10 s sweep; the setting itself is saved and answered first |
-| `api/pipelines_priority.rs spawn` | every 10 s, tells lands already in line the priority set on their change; not in the system job registry yet |
 | `api/pipelines_search.rs get` | reads the search index again behind a reader; until the first one is built the answer says so |
 | `api/request_log.rs middleware` | writes the request log |
 | `api/request_log.rs spawn_with` | writes the request log |
