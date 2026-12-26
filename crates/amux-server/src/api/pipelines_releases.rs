@@ -207,7 +207,7 @@ pub(crate) async fn detail(row: &Value, repo: Option<&Repo>, mut tries: Vec<&Rec
     tries.sort_by_key(|r| r.at);
     let attempts: Vec<Value> = tries.iter().map(|r| json!({
         "at": r.at, "secs": r.secs, "pass": r.pass, "blocked_by": r.blocked_by, "pool_s": r.pool_secs, "review_s": r.review_secs, "run_url": r.run_url,
-        "failing": r.failing, "version": r.id, "head": r.head, "receipt": format!("~/.amux/land-gate/receipts/{}.json", r.id),
+        "review_usd": r.review_usd, "failing": r.failing, "usage": r.usage.iter().map(|(leg, u)| json!({"leg": leg, "usage": u})).collect::<Vec<_>>(), "version": r.id, "head": r.head, "receipt": format!("~/.amux/land-gate/receipts/{}.json", r.id),
     })).collect();
     let sha = row["sha"].as_str().filter(|s| s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let commit = match (repo, sha) {
