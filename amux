@@ -11572,7 +11572,13 @@ _land_precheck_admit() {
   # A priority ticket is wait--<ts>-<pid>: the second '-' sorts below the '0'
   # of both other forms, so it is first in line; priorities keep arrival order.
   [ "$_prio" = 1 ] && _pfx="wait--"
-  _LAND_PC_WAIT="$d/${_pfx}$(printf '%012d' "$(date +%s)")-$$"
+  # WORKER PRIORITY (owner, 2026-12-25), the same bounded head start as the line for main.
+  # On 2026-12-26 a High worker's lands stood here in arrival order, one for 66 minutes, so
+  # its place in the line for main never mattered.
+  local _wn=normal _wh=0
+  [ "$_prio" = 1 ] || read -r _wn _wh <<< "$(_land_worker_head "$me")" || true
+  [ "$_wh" = 0 ] || _land_pc_say "$log" "$me" "$phase precheck: $_wn priority, so it queues as if it came $(( ${_wh#-} / 60 )) min $([ "$_wh" -gt 0 ] && echo earlier || echo later) (verdict=land_precheck_worker_priority priority=$_wn head_start_s=$_wh)"
+  _LAND_PC_WAIT="$d/${_pfx}$(printf '%012d' $(( $(date +%s) - _wh )))-$$"
   ln -sfn "$mine" "$_LAND_PC_WAIT" 2>/dev/null || _LAND_PC_WAIT=""
   while :; do
     free=0; place=1; live_w=0
@@ -11615,6 +11621,15 @@ _land_precheck_admit() {
     [ "$said" = "$place/$live_w" ] || _land_pc_say "$log" "$me" "$phase precheck waits at place $place of $live_w in line: $free of $n precheck slot(s) free, held by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done)$([ -n "$said" ] || printf '; amux land --status lists the line') (verdict=land_precheck_slot_wait)"
     said="$place/$live_w"; sleep "$poll"
   done
+}
+# <worker> -> its priority and its head start in seconds, "normal 0" when unknown.
+_land_worker_head() {
+  local name="" head="" _rest py="${CC_HOME:-$HOME/.amux}/bin/worker_priority.py"
+  if [ "${AMUX_LAND_WORKER_PRIORITY:-1}" != 0 ] && [ -f "$py" ]; then
+    read -r name head _rest <<< "$(python3 "$py" "$1" 2>/dev/null || true)" || true
+  fi
+  case "${head#-}" in ''|*[!0-9]*) name=normal head=0 ;; esac
+  printf '%s %s\n' "$name" "$head"
 }
 _land_pc_wait_drop() {
   [ -n "${_LAND_PC_WAIT:-}" ] || return 0
@@ -13414,7 +13429,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.85"
+LAND_BEHAVIOR_VERSION="2026-12-26.86"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -18341,11 +18356,8 @@ p.communicate(msg.encode())
   # ~/.amux/bin so a land in any repository reads it). It stays in the ordinary
   # range, so an approved --priority gate fix still goes first, and aging below
   # counts from the real arrival. AMUX_LAND_WORKER_PRIORITY=0 keeps plain order.
-  local _prio_head=0 _prio_name=normal _prio_who="" _prio_py="${CC_HOME:-$HOME/.amux}/bin/worker_priority.py"
-  if [ "${AMUX_LAND_WORKER_PRIORITY:-1}" != 0 ] && [ -f "$_prio_py" ]; then
-    read -r _prio_name _prio_head _prio_who <<< "$(python3 "$_prio_py" "$me" 2>/dev/null || true)" || true
-    case "${_prio_head#-}" in ''|*[!0-9]*) _prio_name=normal _prio_head=0 ;; esac
-  fi
+  local _prio_head=0 _prio_name=normal
+  read -r _prio_name _prio_head <<< "$(_land_worker_head "$me")" || true
   if [ "$priority" = 1 ]; then
     _prio_head=0
     tname="000$(printf '%09d' $(( $(date +%s) % 1000000000 )))-$$"

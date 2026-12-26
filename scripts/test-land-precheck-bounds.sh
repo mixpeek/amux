@@ -254,6 +254,21 @@ wait "$w7a" "$w7b" 2>/dev/null
 ok "the ordinary waiter runs after it" '[ -s "$TMP/g7plain" ]'
 rm -f "$D"/slot-* "$D"/wait-*
 
+echo "priority. a High worker's first precheck passes the ones already waiting, and Low lets later ones by"
+mkdir -p "$HOME/.amux/bin" "$HOME/.amux/sessions"; cp "$ROOT/scripts/worker_priority.py" "$HOME/.amux/bin/"
+for p in high low; do echo "AMUX_WORKER_PRIORITY=$p" > "$HOME/.amux/sessions/w-$p.env"; done
+( export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0; unset CC_HOME AMUX_HOME AMUX_SESSION AMUX_WORKER
+  rm -f "$D"/wait-* "$D"/slot-*; : > "$TMP/order"; sleep 60 & h=$!
+  ln -s "$h@$(_land_pstart $h)" "$D/slot-1"; kids=""
+  for w in w-low w-normal w-high w-off; do
+    n0=$(ls "$D" | grep -c '^wait-'); k=1; [ "$w" != w-off ] || { k=0; cp "$HOME/.amux/sessions/w-high.env" "$HOME/.amux/sessions/w-off.env"; }
+    AMUX_LAND_WORKER_PRIORITY=$k bash -c 'source "$1"; set +e; _land_precheck_admit "$2" "$3" enqueue; echo "$2" >> "$4"; _land_precheck_release' _ "$ROOT/amux" "$w" "$log" "$TMP/order" & kids="$kids $!"
+    for _ in $(seq 1 40); do [ "$(ls "$D" | grep -c '^wait-')" -gt "$n0" ] && break; sleep 0.5; done; sleep 1
+  done
+  kill "$h"; wait $kids 2>/dev/null )
+ok "order is High, then arrival, then Low; the switch keeps plain arrival" '[ "$(tr "\n" " " < "$TMP/order")" = "w-high w-normal w-off w-low " ]'
+ok "and the head start is logged" 'grep -q "w-high .*verdict=land_precheck_worker_priority priority=high head_start_s=21600" "$log"'
+
 echo "8. a waiting land says so in its own output and --status lists the line (mixpeek-cicd, 12-24)"
 export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
 rm -f "$D"/slot-* "$D"/wait-*; : > "$log"
