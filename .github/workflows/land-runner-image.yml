@@ -1,40 +1,49 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1', RUSTC_BOOTSTRAP: '1', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  passes:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 200
+    permissions: { contents: read }
+    strategy: { fail-fast: false, matrix: { kind: [deploy, libtest] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true; sudo fallocate -l 12G /swap2; sudo chmod 600 /swap2; sudo mkswap /swap2 >/dev/null; sudo swapon /swap2
+          git config user.name ci; git config user.email ci@amux.test
+          K=${{ matrix.kind }}; export CARGO_TARGET_DIR=$HOME/t
+          if [ $K = deploy ]; then A="rustc -p amux-server --lib --profile deploy"; else A="rustc -p amux-server --lib --profile test"; fi
+          C() { local t=$(date +%s); cargo $A -- -Ztime-passes -Ztime-passes-format=json > o.log 2>&1; local rc=$?; echo "RESULT $K $1 rc=$rc secs=$(( $(date +%s) - t ))"; [ $rc = 0 ] || { grep -E "^error" -A6 o.log | head -20; exit 1; }
+            python3 - "$1" <<'PY'
+          import json,sys,re
+          r=[]
+          for l in open("o.log",errors="replace"):
+              m=re.search(r"time: (\{.*\})",l)
+              if m:
+                  try: d=json.loads(m.group(1)); r.append((d["time"],d["pass"],d.get("rss_end",0)))
+                  except Exception: pass
+          r.sort(reverse=True); print("PASSES",sys.argv[1]," ".join("%s=%.1f"%(p,t) for t,p,_ in r[:26])); print("RSS_MB",max([x[2] for x in r] or [0])//2**20)
+          PY
+          }
+          E() { python3 - $1 $2 <<'PY'
+          import re,sys
+          p="crates/amux-server/src/"+sys.argv[1]; s=open(p).read(); m=list(re.finditer(r"(?m)^(?:pub(?:\([^)]*\))? )?(?:async )?fn \w+[^\n]*\{$",s)); m=m[int(sys.argv[2])%len(m)]
+          open(p,"w").write(s[:m.end()]+" std::hint::black_box(%s_u64);"%sys.argv[2]+s[m.end():])
+          PY
+          }
+          C cold; C again
+          E api/session_verbs.rs 31; C session_verbs_1; E api/session_verbs.rs 77; C session_verbs_2
+          E api/recordings.rs 9; C recordings
+          E runtime_jobs/board_drive.rs 12; C board_drive
+          E api/request_log.rs 14; C request_log
+          # a new line above everything moves every later span in the file
+          python3 - <<'PY'
+          p="crates/amux-server/src/api/session_verbs.rs"; s=open(p).read(); i=s.index("\nuse "); open(p,"w").write(s[:i]+"\n// one more line"+s[i:])
+          PY
+          C session_verbs_line_added
+          cargo rustc -p amux-server --lib $( [ $K = deploy ] && echo --profile deploy || echo --profile test) -- -Zself-profile=$HOME/prof -Zself-profile-events=default > /dev/null 2>&1 || true
+          ls -la $HOME/prof | tail -3
