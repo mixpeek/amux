@@ -216,7 +216,7 @@ pub(crate) async fn clean_tick() {
         }
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    for l in text.lines().filter(|l| ["verdict=removed ", "verdict=remove_failed ", "verdict=interrupted_", "verdict=volume_unreadable", "verdict=read_stuck"].iter().any(|v| l.contains(v))) {
+    for l in text.lines().filter(|l| ["verdict=removed ", "verdict=remove_failed ", "verdict=interrupted_", "verdict=volume_unresponsive", "verdict=read_stuck"].iter().any(|v| l.contains(v))) {
         tracing::info!(line = l, measured = true, n_considered = 1, verdict = "worktree_clean_item", "worktree clean-up");
     }
     let last = text.lines().last().unwrap_or("").to_string();

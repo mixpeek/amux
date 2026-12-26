@@ -369,30 +369,40 @@ check "a second run at the same time does nothing" 1 "$(grep -c 'verdict=already
 kill $P4; wait $P4 2>/dev/null || true
 
 echo "[22] a drive whose files cannot be opened (2026-12-26: stat answered, open() blocked)"
-# A named pipe with no writer blocks in open(), as that drive did. AMUX_REAPER_TEST_MOUNTS says a
+# A named pipe with no writer blocks in open(), as that drive did. AMUX_WT_REAPER_EXTRA_MOUNTS says a
 # folder is another volume.
 st() { python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
 print(eval(sys.argv[2],{"d":d,"sum":sum,"len":len}))' "$T/state.json" "$1"; }
 mkdir -p "$T/cold"; COLD=$(cd "$T/cold" && pwd -P)   # a mount point is never behind a link
-export AMUX_REAPER_PROBE_TIMEOUT_S=2 AMUX_REAPER_TEST_MOUNTS="$COLD"
+export AMUX_REAPER_PROBE_TIMEOUT_S=2 AMUX_WT_REAPER_EXTRA_MOUNTS="$COLD"
 new tier1; new tier2; new near
 for n in tier1 tier2; do mv "$W/$n" "$T/cold/$n"; ln -s "$T/cold/$n" "$W/$n"; mv "$T/cold/$n/.git" "$T/$n.git"; mkfifo "$T/cold/$n/.git"; done
 began=$(date +%s); run --apply; took=$(( $(date +%s) - began ))
-check "kept, with a plain reason" keep_unreadable_volume "$(v tier1)"
-check "and the volume named" 1 "$(v tier1 reason | grep -c "$COLD: opening a file there did not finish")"
-check "the second one too" keep_unreadable_volume "$(v tier2)"
-check "the volume is asked once a run" 1 "$(grep -c 'verdict=volume_unreadable' "$T/log.txt")"
+check "kept, with a plain reason" keep_unmeasured "$(v tier1)"
+check "and the volume named" 1 "$(v tier1 reason | grep -c "its volume $COLD cannot be read now: opening a file there did not finish")"
+check "the second one too" "$COLD" "$(v tier2 volume)"
+check "the volume is asked once a run" 1 "$(grep -c 'verdict=volume_unresponsive' "$T/log.txt")"
 check "the run is not held up (${took}s)" yes "$([ "$took" -lt 60 ] && echo yes || echo "$took")"
 check "a checkout on this Mac is still judged and removed" removed "$(v near)"
 check "the report names the volume and how many it holds" "$COLD 2" "$(st '" ".join(str(x) for v in d["volumes_unreadable"] for x in (v["volume"], v["worktrees"]))')"
-check "the summary says it" 1 "$(grep -c "volumes_unreadable=$COLD:2 " "$T/log.txt")"
-check "the list says it" 1 "$(python3 "$REAPER" list --state "$T/state.json" | grep -c "$COLD cannot be read now")"
+check "the summary says it" 1 "$(grep -c "dead_volumes=$COLD:2 " "$T/log.txt")"
+check "the list says it" 1 "$(python3 "$REAPER" list --state "$T/state.json" | grep -c "^$COLD cannot be read now (")"
 check "never counted as removable" 0 "$(st 'sum(r["verdict"] in ("would_remove","remove_deferred") and "/tier" in p for p,r in d["entries"].items())')"
 for n in tier1 tier2; do rm -f "$T/cold/$n/.git"; cp "$T/$n.git" "$T/cold/$n/.git"; done
 run
-check "readable again: judged as usual" no "$([ "$(v tier1)" = keep_unreadable_volume ] && echo yes || echo no)"
+check "readable again: judged as usual" absent "$(v tier1 volume)"
 check "and the report is clear" 0 "$(st 'len(d["volumes_unreadable"])')"
+# A healthy volume that holds a link into the dead one is not blamed for it.
+mkdir -p "$T/live"; LIVE=$(cd "$T/live" && pwd -P); new here; new through
+mv "$W/here" "$LIVE/here"; ln -s "$LIVE/here" "$W/here"
+mv "$W/through" "$COLD/through"; ln -s "$COLD/through" "$LIVE/through"; ln -s "$LIVE/through" "$W/through"
+mv "$COLD/through/.git" "$T/through.git"; mkfifo "$COLD/through/.git"
+AMUX_WT_REAPER_EXTRA_MOUNTS="$COLD:$LIVE" run --only-under "$T/nowhere"
+check "through two links, the volume at the end is named" "$COLD" "$(v through volume)"
+check "the one in the middle still answers for its own" absent "$(v here volume)"
+check "and only one is reported" "$COLD" "$(st '" ".join(x["volume"] for x in d["volumes_unreadable"])')"
+rm -f "$COLD/through/.git"; cp "$T/through.git" "$COLD/through/.git"
 
 echo "[23] one checkout on this Mac that blocks"
 new hangs; new afterit; mv "$W/hangs/.git" "$T/hangs.git"; mkfifo "$W/hangs/.git"
@@ -423,7 +433,7 @@ python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --cwds-json "$T
   --lands-json "$T/lands.json" --state "$T/state.json" 2>/dev/null | true
 for _ in $(seq 60); do [ "$(st 'd["last_run"]')" != "$before" ] && break; sleep 1; done
 check "a closed pipe does not end the run before its report" yes "$([ "$(st 'd["last_run"]')" != "$before" ] && echo yes || echo no)"
-unset AMUX_REAPER_PROBE_TIMEOUT_S AMUX_REAPER_TEST_MOUNTS
+unset AMUX_REAPER_PROBE_TIMEOUT_S AMUX_WT_REAPER_EXTRA_MOUNTS
 
 echo "[26] the limit as the server meets it: the run leads its own process group"
 # The server starts a run with process_group(0) and reads its output through a pipe. An rm that never
@@ -477,14 +487,14 @@ check "and removes nothing" yes "$([ -d "$W/lead4" ] && echo yes || echo no)"
 kill $P6; wait $P6 2>/dev/null || true
 
 echo
-echo "[22] a worktree on a volume that does not answer"
+echo "[28] a worktree on a volume that does not answer"
 # The cold tier moves an old worktree to another volume and leaves a symlink.
 # Its .git is a FIFO here, so any open() of it blocks for ever, as reads did on
 # the hung USB drive on 2026-12-26.
 new cold; mkdir -p "$T/bulk"; B=$(cd "$T/bulk" && pwd -P)   # a mount point is a real path
 mv "$W/cold" "$B/cold"; ln -s "$B/cold" "$W/cold"
 rm "$T/bulk/cold/.git"; mkfifo "$T/bulk/cold/.git"
-( export AMUX_WT_REAPER_EXTRA_MOUNTS="$B" AMUX_WT_REAPER_PROBE="sh -c 'sleep 30' probe"; run ) & P=$!
+( export AMUX_WT_REAPER_EXTRA_MOUNTS="$B"; run ) & P=$!   # the probe opens that .git itself
 for _ in $(seq 120); do kill -0 $P 2>/dev/null || break; sleep 1; done
 hung=no; if kill -0 $P 2>/dev/null; then hung=yes; pkill -f "$REAPER" 2>/dev/null; kill $P 2>/dev/null; fi; wait $P 2>/dev/null || true
 check "the run finishes (no thread waits on the dead volume)" no "$hung"
