@@ -20104,9 +20104,10 @@ function _workerTurnsText(t) {
   return !t.slowed ? 'Full speed' : t.slowed_now ? 'Slowed now' : t.only_while_high_works ? 'Slowed while a starred worker works' : 'Slowed';
 }
 function _workerTurnsNote(t) {
+  if (t && t.isolated) return 'Isolated, so amux does not slow its turns. Its commands still give way.';
   if (!t || !t.slowed) return 'Starred workers are never slowed.';
   const every = t.every_s >= 60 ? Math.round(t.every_s / 60) + ' min' : t.every_s + ' s';
-  return 'Waits ' + t.step_s + ' s after each step. Automatic messages and other workers\u2019 messages arrive together, every ' + every + '. Yours always go straight through.';
+  return (t.step_s ? 'Waits ' + t.step_s + ' s after each step. ' : '') + 'Automatic messages and other workers\u2019 messages arrive together, every ' + every + '. Yours always go straight through.';
 }
 function _workerResourcesHTML(name) {
   const d = _workerResources[name];

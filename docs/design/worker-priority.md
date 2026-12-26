@@ -75,10 +75,10 @@ wait after each step only spreads the same work over more time.
   limit, a compaction. The list of what can wait is `HELD_GUARDS`.
 - For 10 minutes after the owner writes to a worker, its steps are not slowed.
 - The step wait is a Claude hook (`scripts/hooks/turn-pace.sh`). Codex and Gemini workers get
-  the message half only. An isolated worker's steps are not slowed.
+  the message half only. An isolated worker is slowed in neither way (A9).
 - `AMUX_TURN_PACE=0` turns it off, `AMUX_TURN_PACE_STEP_S` and `AMUX_TURN_PACE_EVERY_S` change the
   numbers, each for a worker, a group or everyone.
-- Log: `turn_pace_changed`, `turn_pace_released`, `land_line_priority`.
+- Log: `turn_pace_never_waited` (WARN, a worker marked slowed whose hook does not wait), `turn_pace_changed`, `turn_pace_released`, `land_line_priority`.
 - It does not reserve usage: the account's limit is still shared by every worker on it.
 
 ## When it does not reach a worker
