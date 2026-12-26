@@ -12951,7 +12951,12 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-dot.needs { background: var(--yellow); }
 .home-dot.working { background: var(--green); animation: home-pulse 1.4s ease-in-out infinite; }
 @keyframes home-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .home-dot.working { animation: none; } }
+/* Work on its way to main: three steps, filled as each is passed. */
+.home-steps { display: inline-flex; gap: var(--space-0-5); vertical-align: 2px; margin-right: var(--space-1-5); }
+.home-steps i { width: 9px; height: 5px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--dim) 35%, transparent); }
+.home-steps i.done, .home-steps i.now { background: var(--green); }
+.home-steps i.now { animation: home-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .home-dot.working, .home-steps i.now { animation: none; } }
 .home-greet { font-size: var(--fs-4xl); font-weight: 600; margin: 0; line-height: 1.2; }
 /* On the list the greeting and the ask box scroll away with the sections. */
 .home-top { display: flex; flex-wrap: wrap; row-gap: var(--space-1); align-items: center; justify-content: flex-end; flex: none; padding: var(--space-2) var(--space-3) 0; }

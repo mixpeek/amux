@@ -503,6 +503,42 @@ pub(crate) fn landing_count(home: &std::path::Path, name: &str) -> usize {
         .count()
 }
 
+/// Where this terminal's land is on its way to main, for the row's progress
+/// mark (owner, 2026-12-25: "a status indicator instead of landing"): the
+/// furthest along of its live lands. `checking` until it has a ticket, then
+/// `in_line` with its place, then `merging` once it holds the lease or rides in
+/// the holder's batch. Read from what `amux land` keeps: a record in
+/// ~/.amux/land-pending (line 3 the queue dir, 4 the ticket, 8 the lane).
+/// Call it only for a terminal `landing_count` found landing.
+pub(crate) fn landing_step(home: &std::path::Path, name: &str) -> Value {
+    let alive = |ticket: &str| ticket.rsplit('-').next().and_then(|p| p.parse::<i32>().ok())
+        .is_some_and(crate::runtime_jobs::shell_detached::pid_alive);
+    let mut best: Option<usize> = None; // the place in line; 0 is merging
+    for e in std::fs::read_dir(home.join("land-pending")).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().contains(".tmp.") { continue }
+        let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+        let l: Vec<&str> = text.lines().map(str::trim).collect();
+        if l.get(7) != Some(&name) || !alive(l[3]) { continue }
+        let (queue, ticket) = (std::path::Path::new(l[2]), l[3]);
+        let held = std::fs::read_to_string(queue.with_extension("").join("tname")).is_ok_and(|t| t.trim() == ticket);
+        let batched = |t: &str| std::fs::read_to_string(queue.join(format!(".inbatch-{t}"))).ok()
+            .and_then(|m| m.lines().nth(1).and_then(|p| p.trim().parse::<i32>().ok()))
+            .is_some_and(crate::runtime_jobs::shell_detached::pid_alive);
+        let place = if held || batched(ticket) { 0 } else {
+            // Ticket names sort in arrival order.
+            1 + std::fs::read_dir(queue).into_iter().flatten().flatten()
+                .map(|t| t.file_name().to_string_lossy().into_owned())
+                .filter(|t| !t.starts_with('.') && t.as_str() < ticket && alive(t) && !batched(t)).count()
+        };
+        best = Some(best.map_or(place, |b| b.min(place)));
+    }
+    match best {
+        None => json!({"step": "checking"}),
+        Some(0) => json!({"step": "merging"}),
+        Some(place) => json!({"step": "in_line", "place": place}),
+    }
+}
+
 /// The row's status with its lands counted: a terminal that has nothing left
 /// to do but whose work is still being landed reads `landing`, never
 /// `finished` or `ready`, so `finished` means nothing of it is on its way.
@@ -532,6 +568,7 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
     let landing = landing_count(&crate::config::amux_home(), name);
     let status = with_landing(status, landing);
     json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep, "landing": landing,
+        "landing_step": (landing > 0).then(|| landing_step(&crate::config::amux_home(), name)),
         "started_by": env.get("CC_SPAWNED_BY"),
         "created_by": super::attribution::made_by(sv::load_meta(name).get("created_by").unwrap_or(&Value::Null),
             env.get("CC_CREATOR").unwrap_or(""), env.get("CC_SPAWNED_BY").unwrap_or("")), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
@@ -750,6 +787,35 @@ mod tests {
         assert_eq!(with_landing("finished", 0), "finished", "finished once nothing is on its way");
         std::fs::remove_file(d.join(me.to_string())).unwrap();
         assert_eq!(landing_count(home.path(), "fix-it-ab12"), 0, "the land ended: nothing landing");
+    }
+
+    #[test]
+    fn a_land_says_which_step_it_is_on_and_its_place_in_line() {
+        let home = tempfile::tempdir().unwrap();
+        let (h, me) = (home.path(), std::process::id());
+        let (lock, q) = (h.join("locks/land-ab12"), h.join("locks/land-ab12.q"));
+        for d in [&lock, &q, &h.join("land-pending")] { std::fs::create_dir_all(d).unwrap(); }
+        assert_eq!(landing_step(h, "fix-it"), json!({"step": "checking"}), "no ticket yet: its checks are running");
+        let mine = format!("001798000003-{me}");
+        let ahead = format!("001798000001-{me}");
+        std::fs::write(h.join("land-pending/ab12-001798000003-fix-it"),
+            format!("/tree\n\n{}\n{mine}\norigin\nmain\n1798000003\nfix-it\nsha\n", q.display())).unwrap();
+        std::fs::write(q.join(&mine), "fix-it\n").unwrap();
+        std::fs::write(q.join(&ahead), "other\n").unwrap();
+        std::fs::write(q.join("001798000002-2147483000"), "gone\n").unwrap(); // its process is gone
+        std::fs::write(q.join(format!("001798000004-{me}")), "later\n").unwrap();
+        assert_eq!(landing_step(h, "fix-it"), json!({"step": "in_line", "place": 2}), "one live ticket is ahead");
+        assert_eq!(landing_step(h, "other"), json!({"step": "checking"}), "another lane's record is not its own");
+        std::fs::write(q.join(format!(".inbatch-{ahead}")), format!("holder\n{me}\n")).unwrap();
+        assert_eq!(landing_step(h, "fix-it"), json!({"step": "in_line", "place": 1}), "one being merged is no longer ahead in line");
+        std::fs::write(q.join(format!(".inbatch-{mine}")), "holder\n2147483000\n").unwrap();
+        assert_eq!(landing_step(h, "fix-it")["step"], "in_line", "a batch whose holder died carries nothing");
+        std::fs::write(q.join(format!(".inbatch-{mine}")), format!("holder\n{me}\n")).unwrap();
+        assert_eq!(landing_step(h, "fix-it"), json!({"step": "merging"}), "carried in the holder's batch");
+        std::fs::remove_file(q.join(format!(".inbatch-{mine}"))).unwrap();
+        std::fs::remove_file(q.join(&mine)).unwrap();
+        std::fs::write(lock.join("tname"), format!("{mine}\n")).unwrap();
+        assert_eq!(landing_step(h, "fix-it"), json!({"step": "merging"}), "it holds the lease");
     }
 
     #[test]

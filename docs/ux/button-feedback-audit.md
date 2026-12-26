@@ -186,7 +186,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Send to a worker | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Share with workers (read only) | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Back to chats | `_chatxBack` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | x.by && x.by.human).filter(Boolean)).size &gt; 1; i | `_chatxOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | 1 ? In line to merge, … ahead : Next to merge) : | `_chatxOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | To worker | `_chatxPush` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | No chat open | `_chatxRename` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + (_chipEditing ? ( | `_chipPress` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |

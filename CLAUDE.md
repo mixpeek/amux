@@ -69,7 +69,7 @@ This file says how to work here. Each folder's `CLAUDE.md` says what is true of 
 - **Set and forget: commit, `amux land --detach`, end your turn.** Do not wait for load and do
   not build or test locally just to land: the gate does that, and on a critical host its Rust
   and e2e server tests run on CI. You are woken once, only if the land is refused. A Home Work
-  item reads Landing until the land ends. Design: `docs/design/set-and-forget-landing.md`.
+  item shows its step (checks, line, merge) until the land ends. Design: `docs/design/set-and-forget-landing.md`.
 - **Before pushing,** `scripts/push-consent.sh` names whose commits you would carry and who
   cannot be asked; ask the others. Run gates on a detached worktree: the shared checkout holds
   other lanes' uncommitted files. Why, with the incidents: `docs/ops/pushing.md`.

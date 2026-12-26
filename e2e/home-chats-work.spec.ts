@@ -578,6 +578,37 @@ test('a message to a terminal that shut down says it is waking up, here and in t
   await expect(page.locator('#home-list [data-work="zz-done"].home-row')).toContainText('Starting');
 });
 
+test('work on its way to main shows its step, not the word Landing', async ({ page }, info) => {
+  await boot(page, 'work');
+  const row = page.locator('#home-list [data-work="zz-done"].home-row');
+  const land = (landing_step: unknown, landing = 1) => page.evaluate(v => {
+    const w = window as any; Object.assign(w.eval('sessions').find((s: any) => s.name === 'zz-done'), v); w._homeRenderWork();
+  }, { landing, landing_step });
+  const height = (await row.boundingBox())!.height;
+  for (const [step, words, done] of [
+    [{ step: 'checking' }, 'Running checks', 0],
+    [{ step: 'in_line', place: 4 }, 'In line to merge, 3 ahead', 1],
+    [{ step: 'in_line', place: 1 }, 'Next to merge', 1],
+    [{ step: 'merging' }, 'Merging', 2],
+  ] as const) {
+    await land(step);
+    await expect(row.locator('.home-row-snip')).toHaveText(words);
+    await expect(row.locator('.home-steps i')).toHaveCount(3);
+    await expect(row.locator('.home-steps i.done')).toHaveCount(done);
+    await expect(row.locator('.home-steps i.now')).toHaveCount(1);
+    await expect(row.locator('.home-steps')).toHaveAttribute('aria-label', 'Step ' + (done + 1) + ' of 3: checks, line, merge');
+    expect((await row.boundingBox())!.height, 'the mark adds no height').toBe(height);
+    await page.screenshot({ path: info.outputPath('land-' + done + '.png') });
+  }
+  await land({ step: 'merging' }, 2);
+  await expect(row).toContainText('Merging · 2 changes');
+  await land(null);
+  await expect(row, 'a server that names no step').toContainText('Running checks');
+  await land(null, 0);
+  await expect(row).toContainText('Completed');
+  await expect(row.locator('.home-steps')).toHaveCount(0);
+});
+
 test('a terminal marked shut down but still running reads as running', async ({ page }) => {
   await boot(page, 'work');
   await page.evaluate(() => { const w = window as any, l = w.eval('sessions'); Object.assign(l.find((s: any) => s.name === 'zz-done'), { running: true, archived: true, status: 'active' }); w._homeRenderWork(); });

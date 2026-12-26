@@ -7750,8 +7750,13 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
             row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
             if row["work"] == json!(true) {
-                // Its detached lands in flight: Home reads "Landing", not "Finished".
-                row["landing"] = json!(crate::api::work::landing_count(&crate::config::amux_home(), &name));
+                // Its detached lands in flight, and the step they are on: Home shows
+                // the progress mark, not "Finished".
+                let landing = crate::api::work::landing_count(&crate::config::amux_home(), &name);
+                row["landing"] = json!(landing);
+                if landing > 0 {
+                    row["landing_step"] = crate::api::work::landing_step(&crate::config::amux_home(), &name);
+                }
             }
             if row["work"] == json!(true) && row["running"] != json!(true) {
                 // Why its last start failed; empty once one works.

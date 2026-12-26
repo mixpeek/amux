@@ -108,8 +108,13 @@ terminal has retired. With none, an archived terminal reads `finished` as
 before. A refused land wakes the terminal (the wrapper's `amux send`, which
 `send_post` delivers to an archived Work terminal). So the owner reads
 `finished` only when nothing of the terminal's is still on its way to main.
+The row also carries `landing_step`, where the land is on its way: `checking`
+(no ticket yet), `in_line` with its `place`, or `merging` (it holds the lease
+or rides in the holder's batch), read from `~/.amux/land-pending` and the queue
+dir. Home shows it as a three-step mark with words in place of "Landing"
+(owner, 2026-12-25).
 Signals: `landing` on each Work row and on the session row (the dashboard's
-Home list reads "Landing"), and `n_landing` beside `n_considered` in
+Home list reads its step), and `n_landing` beside `n_considered` in
 `GET /api/work`, present when zero.
 
 ### D. Not done here

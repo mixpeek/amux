@@ -16068,6 +16068,19 @@ function _homeDay(ms) {
   return !ms ? '' : d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+// Work on its way to main: checks, the line, the merge (server: api/work.rs
+// landing_step). `n` is the step it is on; the words say it for the reader.
+const _LAND_STEPS = ['checking', 'in_line', 'merging'];
+function _landStep(s) {
+  const st = s.landing_step || {}, n = Math.max(0, _LAND_STEPS.indexOf(st.step)), p = Number(st.place || 0);
+  const text = n === 2 ? 'Merging' : n === 1 ? (p > 1 ? 'In line to merge, ' + (p - 1) + ' ahead' : 'Next to merge') : 'Running checks';
+  return { n, text: text + (s.landing > 1 ? ' · ' + s.landing + ' changes' : '') };
+}
+function _landStepHtml(n) {
+  const label = 'Step ' + (n + 1) + ' of 3: checks, line, merge';
+  return '<span class="home-steps" role="img" aria-label="' + label + '" title="' + label + '">'
+    + _LAND_STEPS.map((_, i) => '<i' + (i < n ? ' class="done"' : i === n ? ' class="now"' : '') + '></i>').join('') + '</span>';
+}
 function _homeGroupedHtml(items, allKey, redraw) {
   // A name on every row only when more than one person starts things here; the
   // row's menu always says who.
@@ -16090,7 +16103,7 @@ function _homeGroupedHtml(items, allKey, redraw) {
       + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + (x.pinned ? '<span class="pin-icon">' + _icon('pin') + '</span> ' : '') + esc(x.title) + '</span>'
       + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
-      + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
+      + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : x.step != null ? _landStepHtml(x.step) : '')
       + (several && _madeByText(x.by) ? '<span class="home-row-by">' + esc(x.by.human_name || x.by.text) + '</span> · ' : '') + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
   return '<div class="home-lines">' + rows + '</div>' + (items.length > 30 ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
@@ -16189,9 +16202,9 @@ function _homeRenderWork() {
     // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
     // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
     const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
-    const landing = !needs && !working && s.landing > 0;
+    const landing = !needs && !working && s.landing > 0 ? _landStep(s) : null;
     const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
-    return { at, needs, working, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
+    return { at, needs, working, pinned: !!s.pinned, step: landing ? landing.n : null, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? landing.text : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
