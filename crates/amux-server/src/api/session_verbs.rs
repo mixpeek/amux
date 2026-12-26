@@ -9083,7 +9083,7 @@ const CLIENT_META_MAX_BYTES: usize = 2048;
 /// history row takes it. An empty send from the dashboard or the iPhone app
 /// submits the composer's suggestion, which Claude Code wrote, and the row
 /// recorded the EMPTY text the client sent: no row at all, since an empty row
-/// is skipped. On 2026-12-26 a budget grant reached tubescience-decomp-app
+/// is skipped. On 2026-12-26 a budget grant reached a customer lane
 /// that way and no lane could tell who wrote it (mixpeek-security). The row now
 /// carries the delivered words and says they were the suggestion.
 fn accepted_suggestions() -> &'static std::sync::Mutex<std::collections::HashMap<String, (f64, String)>> {
