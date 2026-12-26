@@ -15,6 +15,7 @@ class Copies(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t)
         M.HOME, M.PAGES = self.t, self.t + "/.amux/pages"
         os.makedirs(M.PAGES)
+        M.LISTED, M.WAITING = self.t + "/app-databases", self.t + "/waiting"
 
     def app(self, name, rows=1):
         os.makedirs(f"{M.PAGES}/{name}", exist_ok=True)
@@ -36,6 +37,29 @@ class Copies(unittest.TestCase):
         c = json.loads(M.config("r", "b", "i-1"))
         self.assertEqual([d["path"][len(self.t):] for d in c["dbs"]], ["/.amux/amux.db", "/.amux/pages/board/page.db", "/.amux/pages/desk/page.db"])
         self.assertEqual([d["replicas"][0]["path"] for d in c["dbs"]], ["db/i-1", "db/i-1.apps/board", "db/i-1.apps/desk"])
+
+    def test_an_app_that_keeps_its_own_data_is_copied_when_root_names_it(self):
+        os.makedirs(self.t + "/shop")
+        for n in ("shop.db", "secret"):
+            open(f"{self.t}/shop/{n}", "w").close()
+        os.symlink(self.t + "/shop/secret", self.t + "/shop/link.db")
+        with open(M.LISTED, "w") as f:
+            f.write(f"# apps\nshop {self.t}/shop/shop.db\nlinked {self.t}/shop/link.db\ngone {self.t}/shop/none.db\n../x {self.t}/shop/shop.db\nup {self.t}/shop/../shop/shop.db\nrel shop.db\n\n")
+        self.app("board")
+        d = json.loads(M.config("r", "b", "i-1"))["dbs"]
+        self.assertEqual([(x["path"][len(self.t):], x["replicas"][0]["path"]) for x in d[1:]], [("/.amux/pages/board/page.db", "db/i-1.apps/board"), ("/shop/shop.db", "db/i-1.data/shop")])
+
+    def test_its_data_waits_for_root_alone(self):
+        os.makedirs(M.WAITING)
+        os.symlink(self.t + "/elsewhere", M.WAITING + "/shop.db.new")
+        with open(self.t + "/got", "w") as f:
+            f.write("rows")
+        with self.assertRaises(OSError):
+            M.put_aside("shop", self.t + "/got")
+        os.remove(M.WAITING + "/shop.db.new")
+        self.assertIsNone(M.put_aside("shop", self.t + "/got"))
+        self.assertEqual((open(M.WAITING + "/shop.db").read(), os.stat(M.WAITING + "/shop.db").st_mode & 0o777, os.stat(M.WAITING).st_mode & 0o777), ("rows", 0o600, 0o700))
+        self.assertFalse(os.path.exists(self.t + "/elsewhere"))
 
     def test_the_copy_restarts_only_when_the_list_changes(self):
         out = self.t + "/c.yml"
