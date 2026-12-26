@@ -2155,7 +2155,44 @@ def light_hosted(repo, tiers, files, owner=None):
     return not why
 
 
-def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
+def light_server(repo, tree, base):
+    """(why land-light.yml would find no server for this land's browser tests or "", the run on main to
+    take one from or ""). Asked before anything is dispatched: on 2026-12-26 every cached server had been
+    evicted, and four lands each used two machines for about 100 s to hear it. A check that selects no
+    browser test needs none."""
+    t0 = time.time()
+    try:
+        sys.path.insert(0, os.path.join(HERE, "land-runner"))
+        import concurrent.futures
+        import light
+        # Both read about a thousand files, 10 s each on a busy Mac, so they run at once.
+        with concurrent.futures.ThreadPoolExecutor(1) as beside:
+            keyed = beside.submit(light.tree_key, tree)
+            sel = affected(tree, base) if link_node_modules(repo, tree) else None
+            if sel and not (sel.get("e2e") or {}).get("run"):
+                return "", ""
+            slug, key = ci_slug(repo), keyed.result()
+
+        def ask(path):
+            rc, body, _ = ci_gh(["api", path])
+            try:
+                return json.loads(body) if rc == 0 else {}
+            except ValueError:
+                return {}
+        cached = ask("repos/%s/actions/caches?key=server-bin-%s&ref=refs/heads/main" % (slug, key)).get("actions_caches") or [] if key else []
+        if any(c.get("key") == "server-bin-" + key for c in cached):
+            why, run_id, source = "", "", "cache"
+        else:
+            run_id, why = light.find_server(slug, key, ask, git(repo, "show", "-s", "--format=%ct", base).strip())
+            source = "artifact" if run_id else "none"
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, no server was found, and this Mac has one
+        why, run_id, source = "main's server could not be looked up (%s)" % type(e).__name__, "", "unknown:%s" % type(e).__name__
+    log("verdict=land_light_server source=%s run=%s secs=%d why=%s lane=%s" % (
+        source, run_id or "-", time.time() - t0, re.sub(r"\s+", "_", why) or "-", lane() or "human"))
+    return why, run_id
+
+
+def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_run=""):
     """One land-light.yml check of base..composed: pool_pass, pool_fail, or pool_fallback (no answer)."""
     slug, t0 = ci_slug(repo), clock()
     lid = "%s-%d-light" % (composed[:12], os.getpid())
@@ -2189,7 +2226,7 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
     slot_ci_wait(ref, True)   # nothing runs here while it waits, so the light line opens another slot
     try:
         rc, _, err = ci_gh(["workflow", "run", LIGHT_WORKFLOW, "--repo", slug, "--ref", ref,
-                            "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed])
+                            "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed, "-f", "server_run=" + server_run])
         if rc != 0:
             over = True
             return done("pool_fallback", "dispatch_failed", err.strip()[-300:])
@@ -2213,6 +2250,10 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
         if (v.get("base"), v.get("head")) != (base, composed):
             return done("pool_fallback", "unmeasured", v.get("why") or "the verdict is for another change")
         kept = {k: v[k] for k in ("blocked_by", "failing", "flaky", "inherited", "legs") if v.get(k) is not None}
+        for p in ((v.get("legs") or {}).get("e2e") or {}).get("parts") or []:
+            s = p.get("main_server") or {}
+            log("verdict=land_light_server_used commit=%s exact=%s hours_behind=%s source=%s id=%s" % (
+                str(s.get("commit") or "-")[:12], s.get("exact"), s.get("hours_behind", "-"), str(s.get("source")).replace(" ", "_"), lid))
         if v.get("verdict") == "land_pass" and pool_legs_pass(v):
             return done("pool_pass", "pass", **kept)
         if v.get("verdict") == "land_fail":
@@ -3787,6 +3828,12 @@ def gate(a):
             return base_cache["t"]
 
     light = not (skip or a.no_rust or a.no_e2e) and light_hosted(repo, tiers, files, legs["owner"])
+    if light:
+        why, server_run = light_server(repo, tree, main)
+        if why:
+            light = False
+            legs["light"] = {"verdict": "light_no_server", "why": why}
+            print("land gate: %s, so the tests run here" % why, flush=True)
     # The CI line compiles nothing here, so it does not wait for the host.
     legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to GitHub's machines"} if skip or light
                     else {"verdict": "load_ci_line", "pressure": "critical"} if ci_line() else wait_for_load())
@@ -3844,7 +3891,7 @@ def gate(a):
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
     if light:
-        pool = light_check(repo, main, composed)
+        pool = light_check(repo, main, composed, server_run=server_run)
         if pool["verdict"] == "pool_fallback":
             legs["light"] = {"verdict": "light_no_answer", "why": pool.get("why"), "run_url": pool.get("run_url")}
     elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):

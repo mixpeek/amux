@@ -619,6 +619,17 @@ jobs:
             echo "source=built" >> "$GITHUB_OUTPUT"
             echo "server-bin: COMPILED in this run (event=$GITHUB_EVENT_NAME, rust=$RUST_SCOPE, cache key ${KEY:+server-bin-$KEY}${KEY:-none}${HIT:+, restore missed})"
           fi
+      # For the light lands (land-light.yml), which look for it by this name. The cache below holds it too
+      # until the repository's 10 GB of caches fill up: on 2026-12-26 none of them was left. A day is
+      # enough, since the two-hourly run on main's tip keeps it again. artifact-cleanup leaves this name.
+      - name: Keep the binary for lands (main only)
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.key.outputs.key != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-server-${{ steps.key.outputs.key }}
+          path: target/debug/amux-server
+          if-no-files-found: error
+          retention-days: 1
       - name: Save the binary (push to main only)
         if: ${{ github.event_name == 'push' && steps.key.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4

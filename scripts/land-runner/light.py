@@ -3,6 +3,7 @@
 
     light.py fetch   --url URL --base SHA --head SHA            clone, and check the change out
     light.py key                                                the cache key of main's server for this tree
+    light.py server  --key KEY --server-run ID                 that server, from the rust.yml run on main the gate named
     light.py run     --id ID --base SHA --head SHA --parts "checks e2e:1/2" --out DIR
     light.py collect --id ID --base SHA --head SHA --dir DIR --out land-verdict.json
 
@@ -13,7 +14,7 @@ and together ran all of it. A part that is missing, unreadable, for another chan
 land_unmeasured, never a pass. A change that needs a Rust test or a new server is land_unmeasured too.
 The owner, revert, opportunity and review legs are the caller's, whose gate runs them in seconds.
 """
-import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, datetime, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.expanduser("~/land")
@@ -86,6 +87,125 @@ def rustc_version(tree, get):
         pin = re.search(r'^channel = "([\d.]+)"', f.read(), re.M).group(1)
     said = get("https://static.rust-lang.org/dist/channel-rust-%s.toml" % pin).decode()
     return "rustc " + re.search(r'^\[pkg\.rustc\]\nversion = "([^"]+)"', said, re.M).group(1)
+
+
+def tree_key(tree):
+    """One hash of every file a Rust compile of `tree` reads (scripts/ci-rust-key.mjs), or "". Two trees
+    with one key make the same server."""
+    r = subprocess.run(["node", "scripts/ci-rust-key.mjs", "--rustc", rustc_version(tree, driver().fetch)], cwd=tree,
+                       capture_output=True, text=True, timeout=120)
+    say(r.stderr.strip()[-300:])
+    return r.stdout.strip()
+
+
+SERVER_ARTIFACT = "main-server-"   # and the key: rust.yml's server-bin job keeps it under this name, on main
+
+
+def refuse_server(run, repo):
+    """Why `run` (GitHub's own record of it) may not supply main's server, or "". GitHub writes these
+    fields: push or schedule on the branch main is a run of main's own workflow file. A land's run is a
+    workflow_dispatch on land-ci/<id>. The run's conclusion is not asked for: other jobs of it may be red
+    or still running, and the server-bin job keeps the program only once it has built it."""
+    for k, ok in (("path", (".github/workflows/rust.yml",)), ("event", ("push", "schedule")), ("head_branch", ("main",))):
+        if run.get(k) not in ok:
+            return "its %s is %r" % (k, run.get(k))
+    for k in ("repository", "head_repository"):
+        if (run.get(k) or {}).get("full_name") != repo:
+            return "its %s is not %s" % (k, repo)
+    return ""
+
+
+def kept_server(repo, run, ask):
+    """The name of the server artifact a run keeps, or ""."""
+    kept = ask("repos/%s/actions/runs/%s/artifacts?per_page=100" % (repo, run.get("id"))).get("artifacts") or []
+    return next((x["name"] for x in kept if str(x.get("name")).startswith(SERVER_ARTIFACT) and not x.get("expired")), "")
+
+
+SERVER_MAX_BEHIND_H = 3.0
+
+
+def hours_behind(run, base_time):
+    """How long before the land's base (`base_time`, its commit time in seconds) the commit of `run` was
+    made, in hours, or None when GitHub's record does not say. That record holds the committer's time."""
+    try:
+        at = datetime.datetime.fromisoformat(str((run.get("head_commit") or {})["timestamp"]).replace("Z", "+00:00"))
+        return round((float(base_time) - at.timestamp()) / 3600, 2)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def find_server(repo, key, ask, base_time):
+    """(run id, "") of the run on main whose server this land should use, or ("", why). One built from
+    these Rust files if there is one, else the newest by commit time, when that commit is at most
+    SERVER_MAX_BEHIND_H behind the land's base: a pass from a server of any age would say too little."""
+    exact = re.fullmatch(r"[0-9a-f]{64}", key or "") is not None
+    for x in ask("repos/%s/actions/artifacts?name=%s%s&per_page=20" % (repo, SERVER_ARTIFACT, key)).get("artifacts") or [] if exact else []:
+        run_id = (x.get("workflow_run") or {}).get("id")
+        if run_id and not x.get("expired") and not refuse_server(ask("repos/%s/actions/runs/%s" % (repo, run_id)), repo):
+            return str(run_id), ""
+    runs = ask("repos/%s/actions/workflows/rust.yml/runs?branch=main&per_page=40" % repo).get("workflow_runs") or []
+    runs = [r for r in runs if not refuse_server(r, repo) and r.get("status") != "queued"]
+    when = lambda r: str((r.get("head_commit") or {}).get("timestamp") or "")
+    for r in sorted(runs, key=when, reverse=True)[:15]:
+        behind = hours_behind(r, base_time)
+        if behind is None or behind > SERVER_MAX_BEHIND_H:
+            return "", "no server main keeps is within %g hours of this land's base" % SERVER_MAX_BEHIND_H
+        if kept_server(repo, r, ask):
+            return str(r["id"]), ""
+    return "", "no run on main keeps a server"
+
+
+def ask_github(path):
+    r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60)
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+
+def get_server(key, run_id, base_time):
+    """Main's server at SERVER, with a note beside it: which commit of main built it, and whether from this
+    land's own Rust files. The cache holds none but exact ones and was asked first. `run_id` is the run the
+    gate chose; what it may supply is judged here again, from GitHub's record."""
+    repo, name, note = os.environ["GITHUB_REPOSITORY"], "", {"exact": True, "commit": "", "source": "cache"}
+    if not os.path.exists(SERVER):
+        run = ask_github("repos/%s/actions/runs/%s" % (repo, run_id)) if re.fullmatch(r"\d{1,20}", run_id or "") else {}
+        why = refuse_server(run, repo) if run else "no run was named"
+        name = "" if why else kept_server(repo, run, ask_github)
+        behind = hours_behind(run, base_time)
+        if name and name != SERVER_ARTIFACT + key and (behind is None or behind > SERVER_MAX_BEHIND_H):
+            name, why = "", "its commit is %s hours behind this land's base, and %g is the most" % (behind, SERVER_MAX_BEHIND_H)
+        if name:
+            r = subprocess.run(["gh", "run", "download", run_id, "-R", repo, "-n", name, "-D", os.path.dirname(SERVER)],
+                               capture_output=True, text=True, timeout=300)
+            why = "" if r.returncode == 0 and os.path.exists(SERVER) else (r.stderr or "no program in the artifact").strip()[-200:]
+        if why or not name:
+            say("no server: run %s: %s (verdict=land_light_server source=none)" % (run_id or "-", why or "it keeps none"))
+            return
+        note = {"exact": name == SERVER_ARTIFACT + key, "commit": str(run.get("head_sha")), "hours_behind": behind, "source": "run %s" % run_id}
+    os.chmod(SERVER, 0o755)
+    with open(SERVER + ".json", "w") as f:
+        json.dump(note, f)
+    say("main's server, commit %s, %s h behind, exact=%s (verdict=land_light_server source=%s)" % (
+        note["commit"][:12] or "-", note.get("hours_behind", "-"), note["exact"], note["source"].split()[0]))
+
+
+def server_note():
+    try:
+        with open(SERVER + ".json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"exact": False, "commit": "", "source": "unknown"}
+
+
+def only_a_pass_counts(leg, note):
+    """With a server from other Rust files than this land's, a pass stands and a red is no answer: the
+    failure may be the old server's. The Mac then tests the land, as it did before this route."""
+    if note.get("exact") or not str(leg.get("verdict") or "").endswith("_fail"):
+        return leg
+    return dict(leg, verdict="e2e_unmeasured", failing=[], failed_here=leg.get("failing") or [],
+                why_unmeasured="failed on main's server of %s, %s hours behind and not built from this land's Rust files: %s" % (
+                    note.get("commit", "")[:12] or "an unknown commit", note.get("hours_behind", "?"), ", ".join(map(str, leg.get("failing") or []))[:300]))
 
 
 def setup_steps():
@@ -267,7 +387,8 @@ def run_part(name, base, head):
         t = time.time()
         why = serves_the_change(TREE, SERVER) if os.path.exists(SERVER) else "no server of main's was restored"
         out["server_probe"], out["probe_s"] = why or "serves the change's files", round(time.time() - t, 1)
-        out["leg"] = {"verdict": "e2e_unmeasured", "detail": why} if why else g.e2e_leg(REPO, TREE, base, base_tree)
+        out["main_server"] = note = server_note()
+        out["leg"] = {"verdict": "e2e_unmeasured", "detail": why} if why else only_a_pass_counts(g.e2e_leg(REPO, TREE, base, base_tree), note)
         if out["leg"].get("server") not in (None, "prebuilt"):
             out["leg"] = {"verdict": "e2e_unmeasured", "detail": "the gate built a server here (%s)" % out["leg"].get("server")}
     else:
@@ -404,7 +525,7 @@ def collect(parts, rid, base, head):
             "verdict": name + "_fail" if red else name + "_unmeasured" if bad else FINE[name][0] if FINE[name][0] in seen else seen[0],
             "secs": max([p.get("secs") or 0 for p in mine] or [0]),
             "detail": "\n".join(filter(None, (said_by(p.get("leg") or {}) for p in mine)))[-6000:],
-            "parts": [{k: p[k] for k in ("part", "population", "ran", "over_the_limit", "secs", "started_s", "server_probe", "probe_s", "server_key", "job")
+            "parts": [{k: p[k] for k in ("part", "population", "ran", "over_the_limit", "secs", "started_s", "server_probe", "probe_s", "main_server", "server_key", "job")
                        if k in p} for p in mine]}
     blocked = [k for k, l in legs.items() if l["verdict"].endswith(("_fail", "_unmeasured"))]
     if gaps and not blocked:
@@ -416,8 +537,8 @@ def collect(parts, rid, base, head):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("verb", choices=("fetch", "key", "run", "part", "collect"))
-    for k in ("id", "base", "head", "parts", "out", "dir", "url", "job", "jobs"):
+    ap.add_argument("verb", choices=("fetch", "key", "server", "run", "part", "collect"))
+    for k in ("id", "base", "head", "parts", "out", "dir", "url", "job", "jobs", "key", "server-run"):
         ap.add_argument("--" + k, default="")
     a = ap.parse_args()
     if a.verb == "fetch":
@@ -425,12 +546,12 @@ def main():
         fetch(a.url, a.base, a.head)
         say("fetched and checked out in %.0fs" % (time.time() - t))
     elif a.verb == "key":
-        r = subprocess.run(["node", "scripts/ci-rust-key.mjs", "--rustc", rustc_version(TREE, driver().fetch)],
-                           cwd=TREE, capture_output=True, text=True)
-        say(r.stderr.strip())
+        key = tree_key(TREE) or "none"
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-            f.write("key=%s\n" % (r.stdout.strip() or "none"))
-        say("key=%s" % (r.stdout.strip() or "none"))
+            f.write("key=%s\n" % key)
+        say("key=%s" % key)
+    elif a.verb == "server":
+        get_server(a.key, a.server_run, git("show", "-s", "--format=%ct", a.base))
     elif a.verb == "part":
         print("PART " + json.dumps(run_part(a.parts, a.base, a.head)), flush=True)
     elif a.verb == "run":

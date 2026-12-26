@@ -8,7 +8,8 @@ run-name: land ${{ inputs.id }}
 #  - The token reads the repository and nothing else, and no secret is named.
 #  - It runs on the change's own land-ci/<id> branch. GitHub keeps what a branch caches from every
 #    other branch, main included, so nothing saved here reaches a run on main or another land.
-#  - It reads main's server from the cache rust.yml saves on main, and saves no cache.
+#  - It reads main's server from the cache rust.yml saves on main, or from the artifact a rust.yml run on
+#    main keeps, once GitHub's record of that run says so (light.py refuse_server), and saves no cache.
 #  - The gate and its driver come from the base commit, so a change cannot edit the script that judges it.
 #  - Never a self-hosted runner: those keep their disk between lands.
 #
@@ -21,8 +22,10 @@ on:
       id: { description: 'The caller''s id for this check', required: true, type: string }
       base: { description: 'The main commit the change is composed on', required: true, type: string }
       head: { description: 'The composed commit; the dispatched ref must be at it', required: true, type: string }
+      server_run: { description: 'The rust.yml run on main to take the server from when the cache has none', default: '', type: string }
 permissions:
   contents: read
+  actions: read   # to find and fetch the server a run on main keeps
 jobs:
   part:
     name: part ${{ matrix.job }}
@@ -56,23 +59,29 @@ jobs:
         id: key
         if: matrix.job == 'b'
         run: cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" key
-      # That exact one, else the newest main has: the owner's Mac used whichever server it was running.
+      # The cache is quicker to ask and holds only servers built from exactly these Rust files. It is
+      # also evicted whenever the repository's 10 GB fill up, so the run that built a server keeps it too.
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: server
         if: matrix.job == 'b'
         with:
           path: target/debug/amux-server
           key: server-bin-${{ steps.key.outputs.key }}
-          restore-keys: server-bin-
+      - name: Main's server, from the cache or from the run the gate named
+        if: matrix.job == 'b'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.key.outputs.key }}
+          SERVER_RUN: ${{ inputs.server_run }}
+        run: |
+          mkdir -p "$HOME/land/server"
+          if [ -f target/debug/amux-server ]; then mv target/debug/amux-server "$HOME/land/server/amux-server"; fi
+          cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" server --key "$KEY" --server-run "$SERVER_RUN" --base "$LAND_BASE"
       - name: Run this job's parts
         env:
-          LIGHT_SERVER_KEY: ${{ steps.server.outputs.cache-matched-key }}
+          LIGHT_SERVER_KEY: ${{ steps.key.outputs.key }}
           PARTS: ${{ matrix.parts }}
           JOB: ${{ matrix.job }}
         run: |
-          if [ -f target/debug/amux-server ]; then
-            mkdir -p "$HOME/land/server" && mv target/debug/amux-server "$HOME/land/server/amux-server"
-          fi
           cd "$RUNNER_TEMP/gate"
           python3 "$LIGHT" run --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --job "$JOB" --parts "$PARTS" --out "$RUNNER_TEMP/parts"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

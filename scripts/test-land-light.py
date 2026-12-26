@@ -2,6 +2,7 @@
 """The light land route: land-light.yml, scripts/land-runner/light.py and land_gate.light_check.
 What did not run is never a pass, and no answer in time sends the land down the old route."""
 import copy
+import datetime
 import json
 import os
 import subprocess
@@ -242,6 +243,151 @@ class Check(unittest.TestCase):
         self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_WAIT_S, 1))
 
 
+class Server(unittest.TestCase):
+    """Main's server: from a run of rust.yml on main, for exactly these Rust files, or none at all."""
+    KEY = "ab" * 32
+
+    def run_of(self, **kw):
+        return dict({"path": ".github/workflows/rust.yml", "event": "push", "head_branch": "main", "conclusion": "failure",
+                     "repository": {"full_name": "o/r"}, "head_repository": {"full_name": "o/r"}}, **kw)
+
+    def test_only_main_supplies_it(self):
+        for ok in ({}, {"event": "schedule"}, {"conclusion": None}):
+            self.assertEqual(light.refuse_server(self.run_of(**ok), "o/r"), "", ok)
+        for bad in ({"path": ".github/workflows/land-light.yml"}, {"event": "workflow_dispatch"}, {"event": "pull_request"},
+                    {"head_branch": "land-ci/x"}, {"head_repository": {"full_name": "fork/r"}}, {"repository": None}):
+            self.assertNotEqual(light.refuse_server(self.run_of(**bad), "o/r"), "", bad)
+        self.assertNotEqual(light.refuse_server({}, "o/r"), "")
+
+    NOON = 1798286400   # 2026-12-26T12:00:00Z, the land's base
+
+    def find(self, exact=(), runs=(), key=None):
+        """find_server over a GitHub of dicts. A run is (id, hours before the base, keeps a server, record changes)."""
+        asked, rows = [], {}
+        for i, h, keeps, kw in runs:
+            at = datetime.datetime.fromtimestamp(self.NOON - h * 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows[str(i)] = dict(self.run_of(head_commit={"timestamp": at}, **kw), id=i, head_sha="%040d" % i, status="completed", keeps=keeps)
+
+        def ask(path):
+            asked.append(path)
+            tail = path.split("/actions/")[1]
+            if tail.startswith("artifacts?"):
+                return {"artifacts": [{"expired": gone, "workflow_run": {"id": i}} for i, gone in exact]}
+            if tail.startswith("workflows/"):
+                return {"workflow_runs": list(rows.values())}
+            run = rows.get(tail.split("/")[1].split("?")[0], {})
+            if "/artifacts" in tail:
+                return {"artifacts": [{"name": "nextest-archive"}] + ([{"name": "main-server-" + "0" * 64}] if run.get("keeps") else [])}
+            return run
+        return light.find_server("o/r", self.KEY if key is None else key, ask, str(self.NOON)), asked
+
+    A, B, C = (1, 2.9, True, {}), (2, 2, True, {}), (3, 1, True, {})
+
+    def test_an_exact_server_comes_first_whatever_its_age(self):
+        (got, why), asked = self.find([(3, True), (1, False)], [(1, 20, True, {}), self.B, self.C])
+        self.assertEqual((got, why), ("1", ""), "the expired one is passed over")
+        self.assertIn("name=main-server-%s&" % self.KEY, asked[0])
+
+    def test_then_the_newest_by_commit_time_that_main_made(self):
+        branch = (9, 0, True, {"head_branch": "land-ci/x"})
+        dispatched = (8, 0.1, True, {"event": "workflow_dispatch"})
+        unbuilt = (7, 0.2, False, {})
+        for order in ([self.A, self.C, self.B, branch, dispatched, unbuilt], [unbuilt, dispatched, branch, self.B, self.C, self.A]):
+            self.assertEqual(self.find((), order)[0], ("3", ""))
+        self.assertEqual(self.find([(9, False)], [branch, self.A])[0], ("1", ""), "a branch's artifact of the right name is passed over")
+        self.assertEqual(self.find((), [self.A], key="none")[0], ("1", ""), "Rust files with no key have no exact server")
+
+    def test_none_more_than_three_hours_behind(self):
+        self.assertEqual(self.find((), [(1, 3.0, True, {})])[0][0], "1")
+        for runs in ([(1, 3.1, True, {})], [(2, 1, False, {}), (1, 4, True, {})]):
+            got, why = self.find((), runs)[0]
+            self.assertEqual(got, "")
+            self.assertIn("within 3 hours", why)
+        self.assertEqual(self.find()[0], ("", "no run on main keeps a server"))
+        for record in ({}, {"head_commit": None}, {"head_commit": {"timestamp": "soon"}}):
+            self.assertIsNone(light.hours_behind(record, "5"), "a record that does not say is not new enough")
+
+    def test_the_job_judges_the_run_again_before_it_downloads(self):
+        import subprocess
+        for k in ("SERVER", "ask_github", "kept_server", "subprocess"):
+            self.addCleanup(setattr, light, k, getattr(light, k))
+        self.addCleanup(os.environ.pop, "GITHUB_REPOSITORY", None)
+        os.environ["GITHUB_REPOSITORY"] = "o/r"
+
+        def job(kept, **kw):
+            light.SERVER = os.path.join(tempfile.mkdtemp(), "amux-server")
+            rec = self.run_of(head_sha="d" * 40, head_commit={"timestamp": "2026-12-26T10:00:00Z"}, **{k: v for k, v in kw.items() if k != "head_commit"})
+            rec.update({k: v for k, v in kw.items() if k == "head_commit"})
+            light.ask_github, light.kept_server = lambda path: rec, lambda *a: kept
+
+            def run(cmd, **k):
+                self.assertEqual(cmd[:3], ["gh", "run", "download"])
+                open(light.SERVER, "w").close()
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            light.subprocess = type("S", (), {"run": staticmethod(run)})
+            light.get_server(self.KEY, "5", str(self.NOON))
+            return light.server_note() if os.path.exists(light.SERVER) else None
+        other, old = "main-server-" + "0" * 64, {"head_commit": {"timestamp": "2026-12-26T06:00:00Z"}}
+        self.assertEqual(job(other), {"exact": False, "commit": "d" * 40, "hours_behind": 2.0, "source": "run 5"})
+        self.assertIsNone(job(other, **old), "six hours behind")
+        self.assertTrue(job("main-server-" + self.KEY, **old)["exact"], "an exact one of any age")
+        self.assertIsNone(job(other, head_branch="land-ci/x"))
+        self.assertIsNone(job(""))
+
+    def gate_says(self, cached=(), run="", run_e2e=True, key=KEY, fail=False):
+        def boom(*a):
+            raise OSError("no network")
+
+        def find(slug, key, ask, base_time):
+            self.base_time = base_time
+            return run, "" if run else "none kept"
+        for m, k, v in ((g, "affected", lambda t, b: {"e2e": {"run": run_e2e}}), (g, "link_node_modules", lambda r, t: "nm"), (g, "ci_slug", lambda r: "o/r"),
+                        (g, "ci_gh", lambda a: (0, json.dumps({"actions_caches": [{"key": k} for k in cached]}), "")), (g, "git", lambda *a, **k: "123\n"),
+                        (light, "tree_key", boom if fail else lambda t: key), (light, "find_server", find)):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+            setattr(m, k, v)
+        return g.light_server(".", ".", "b")
+
+    def test_the_gate_asks_before_it_dispatches(self):
+        self.assertEqual((self.gate_says(), self.base_time), (("none kept", ""), "123"))
+        self.assertEqual(self.gate_says(cached=["server-bin-" + self.KEY + "x"])[0], "none kept", "another key's cache")
+        self.assertEqual(self.gate_says(cached=["server-bin-" + self.KEY]), ("", ""))
+        self.assertEqual(self.gate_says(run="2"), ("", "2"))
+        self.assertEqual(self.gate_says(run_e2e=False), ("", ""), "no browser test, so no server is needed")
+        self.assertIn("could not be looked up", self.gate_says(fail=True)[0], "the Mac has a server, so it tests here")
+        with open(g.LOG) as f:
+            said = f.read()
+        for s in ("source=none", "source=cache", "source=artifact run=2", "source=unknown:OSError"):
+            self.assertIn("verdict=land_light_server " + s, said)
+
+    def test_an_old_server_can_pass_a_change_and_never_block_it(self):
+        old, own = {"exact": False, "commit": "d" * 40}, {"exact": True, "commit": "d" * 40}
+        red = {"verdict": "e2e_fail", "failing": ["[desktop] a"]}
+        self.assertEqual(light.only_a_pass_counts(red, own), red)
+        got = light.only_a_pass_counts(red, old)
+        self.assertEqual((got["verdict"], got["failing"]), ("e2e_unmeasured", []))
+        self.assertIn("dddddddddddd", got["why_unmeasured"])
+        self.assertIn("[desktop] a", got["why_unmeasured"])
+        ps = whole()
+        ps[5].update(leg=got, main_server=old)
+        self.assertEqual((verdict(ps)["verdict"]), "land_unmeasured")
+        ps[5].update(leg=light.only_a_pass_counts({"verdict": "e2e_pass"}, old))
+        v = verdict(ps)
+        self.assertEqual((v["verdict"], v["legs"]["e2e"]["parts"][0]["main_server"]), ("land_pass", old), "and the verdict names it")
+
+    def test_a_server_nobody_vouches_for_is_not_exact(self):
+        self.addCleanup(setattr, light, "SERVER", light.SERVER)
+        light.SERVER = os.path.join(tempfile.mkdtemp(), "amux-server")
+        self.assertFalse(light.server_note()["exact"])
+
+    def test_rust_yml_keeps_it_on_main_alone(self):
+        with open(os.path.join(ROOT, ".github/workflows/rust.yml")) as f:
+            job = yaml.safe_load(f)["jobs"]["server-bin"]
+        step = next(s for s in job["steps"] if str((s.get("with") or {}).get("name", "")).startswith(light.SERVER_ARTIFACT))
+        self.assertIn("github.ref == 'refs/heads/main'", step["if"])
+        self.assertEqual(step["with"]["path"], "target/debug/amux-server")
+
+
 class Workflow(unittest.TestCase):
     """A land's code is unlanded: it gets a token that reads, a machine nobody keeps, and no way to leave
     anything for a later run."""
@@ -254,7 +400,9 @@ class Workflow(unittest.TestCase):
 
     def test_what_it_may_do(self):
         self.assertEqual(list(self.doc[True]), ["workflow_dispatch"])
-        self.assertEqual(self.doc["permissions"], {"contents": "read"})
+        self.assertEqual(self.doc["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("restore-keys", self.text, "the cache is asked for the exact server alone")
+        self.assertEqual([s.get("name") for s in self.job["steps"] if "GH_TOKEN" in (s.get("env") or {})], ["Main's server, from the cache or from the run the gate named"])
         self.assertEqual((list(self.doc["jobs"]), self.job["runs-on"]), (["part"], "ubuntu-24.04"))
         self.assertNotIn("permissions", self.job)
         self.assertNotIn("secrets.", self.text)
