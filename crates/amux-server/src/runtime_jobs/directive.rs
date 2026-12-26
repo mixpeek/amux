@@ -2,7 +2,7 @@
 //! did not land, repeats an unanswered directive once, then tells the owner.
 //! Everything it reads is in the table, so a restart picks up where it stopped.
 
-use crate::api::directive::{deliver_and_record, due, open_rows, written, Due};
+use crate::api::directive::{claim, deliver_and_record, due, open_row, open_rows, written, Due};
 use crate::api::AppState;
 use crate::config::now_f64;
 use serde_json::Value;
@@ -42,7 +42,19 @@ async fn tick(state: &AppState) {
     };
     let ack_s = crate::config::env_i64("AMUX_DIRECTIVE_ACK_S", 600).max(1) as f64;
     let now = now_f64();
-    for row in rows {
+    for listed in rows {
+        let id = listed["id"].as_str().unwrap_or("").to_string();
+        // Someone is sending it now. When they are done, what the list said is old.
+        let Some(_sending) = claim(&id) else { continue };
+        let row = match state.store.read_async(move |c| Ok(open_row(c, &id)?)).await {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, verdict = "directive_watch_unmeasured", measured = false, n_considered = 0,
+                    "an open directive could not be read again");
+                continue;
+            }
+        };
         let s = |k: &str| row[k].as_str().unwrap_or("").to_string();
         let (id, session, sender, text) = (s("id"), s("session"), s("sender"), s("text"));
         let tries = row["tries"].as_i64().unwrap_or(0);

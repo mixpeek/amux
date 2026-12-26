@@ -132,6 +132,28 @@ pub(crate) fn due(row: &Value, now: f64, ack_s: f64) -> Due {
     }
 }
 
+static SENDING: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// One directive, held by the one task sending it. The request and the watch both saw
+/// a new row as undelivered and both sent it: the second Escape interrupted the worker
+/// as it took the instruction, and the sender was told it had not arrived.
+pub(crate) struct Sending(String);
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        SENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+pub(crate) fn claim(id: &str) -> Option<Sending> {
+    SENDING.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string()).then(|| Sending(id.to_string()))
+}
+
+/// The directive as it is now, if it is still open.
+pub(crate) fn open_row(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+    c.query_row(&format!("SELECT {COLS} FROM directives WHERE id = ?1 AND acked_at IS NULL"), [id], row_json).optional()
+}
+
 /// Interrupts the worker and sends the directive under the sender's name. The
 /// message id is the directive's, so a retry after a crash mid-send is settled by
 /// the send path's own dedupe instead of arriving twice.
@@ -198,6 +220,8 @@ async fn issue_route(State(state): State<AppState>, Path(name): Path<String>, he
         return fail(StatusCode::FORBIDDEN, &why, code);
     }
     let id = format!("DIR-{}", ulid::Ulid::new());
+    // Before the row exists, so the watch never finds it free.
+    let _sending = claim(&id);
     let (i, n, s, t) = (id.clone(), name.clone(), sender.clone(), text.clone());
     let stored = state.store.write_async(move |c| {
         c.execute("INSERT INTO directives (id, session, sender, text, issued_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -376,6 +400,25 @@ mod tests {
         assert_eq!(open.len(), 1);
         assert_eq!(open[0]["id"], "a");
         assert_eq!(due(&open[0], 2.0, 600.0), Due::Deliver);
+    }
+
+    #[test]
+    fn one_task_at_a_time_sends_a_directive() {
+        let held = claim("DIR-one").expect("free");
+        assert!(claim("DIR-one").is_none(), "a second sender interrupts what the first one just sent");
+        assert!(claim("DIR-two").is_some());
+        drop(held);
+        assert!(claim("DIR-one").is_some());
+    }
+
+    #[test]
+    fn a_directive_is_read_again_before_it_is_sent() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("../../migrations/0156_directives.sql")).unwrap();
+        c.execute("INSERT INTO directives (id, session, sender, text, issued_at, delivered_at) VALUES ('a','w','m','t',1,2)", []).unwrap();
+        assert_eq!(due(&open_row(&c, "a").unwrap().unwrap(), 3.0, 600.0), Due::Nothing);
+        c.execute("UPDATE directives SET acked_at=3", []).unwrap();
+        assert!(open_row(&c, "a").unwrap().is_none());
     }
 
     #[test]

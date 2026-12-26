@@ -26828,6 +26828,44 @@ pub(crate) fn stamp_queued_delivery(
     )
 }
 
+/// The Messages row of a schedule that waited in the queue. The scheduler records only
+/// what it delivers itself, so a run that found the worker busy reached it and never
+/// showed in Messages. Written on delivery: a queued run can still be replaced or dropped.
+pub(crate) fn record_queued_schedule(
+    conn: &rusqlite::Connection,
+    queue_id: &str,
+    guard: &str,
+    session: &str,
+    text: &str,
+    queued_at_ms: i64,
+    at_ms: i64,
+) -> rusqlite::Result<bool> {
+    use rusqlite::OptionalExtension;
+    if !is_schedule_guard(guard) {
+        return Ok(false);
+    }
+    let wake = guard.ends_with(WAKE_GUARD_SUFFIX);
+    let sid = guard.trim_start_matches("sched:").trim_end_matches(WAKE_GUARD_SUFFIX);
+    let title: String = conn
+        .query_row("SELECT title FROM schedules WHERE id=?1", [sid], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default();
+    let source: Option<String> = conn
+        .query_row("SELECT source FROM schedule_runs WHERE queue_id=?1 ORDER BY id DESC LIMIT 1", [queue_id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let source = if wake { "wake" } else { source.as_deref().unwrap_or("cron-rs") };
+    let origin: String =
+        crate::runtime_jobs::scheduler::schedule_message_origin(&title, sid, source).chars().take(80).collect();
+    conn.execute(
+        "INSERT INTO cmd_history (text, type, session, ts, origin, delivery, queued_at, delivered_at) \
+         VALUES (?1, 'schedule', ?2, ?3, ?4, 'queued', ?5, ?3)",
+        rusqlite::params![redact_secrets(text), session, at_ms, origin, queued_at_ms],
+    )?;
+    crate::api::attribution::message_source(conn, conn.last_insert_rowid(), "schedule", sid);
+    Ok(true)
+}
+
 /// Why a queued automatic `continue` no longer means anything, or `None` while
 /// it still does (#567).
 ///
@@ -27809,8 +27847,11 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
                 // key. Oldest unstamped match wins, so two identical sends stamp
                 // in the order they were made. The text here is the RAW text;
                 // only steering_history stores the redacted form.
-                let stamped = stamp_queued_delivery(conn, &sess2, &text2, now_i64() * 1000)?;
-                if stamped == 0 {
+                let at_ms = now_i64() * 1000;
+                let stamped = stamp_queued_delivery(conn, &sess2, &text2, at_ms)?;
+                if stamped == 0
+                    && !record_queued_schedule(conn, &id2, src_guard.as_deref().unwrap_or(""), &sess2, &text2, (queued_at * 1000.0) as i64, at_ms)?
+                {
                     // COUNTABLE, not silent. Zero means the join missed — the
                     // send recorded different text, or the row was never
                     // written — and the old behaviour was indistinguishable
@@ -64805,6 +64846,32 @@ mod spawn_argv_secret_tests {
         );
         assert_eq!(crate::api::session_verbs::mark_schedule_run_delivered(&conn, "steer-3", "sent"), 1);
         assert_eq!(row("steer-3").0, "delivered", "a cron fire's queued run must flip too");
+    }
+
+    #[test]
+    fn a_schedule_that_waited_for_its_worker_is_in_messages() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE cmd_history(id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, type TEXT, session TEXT, ts INTEGER, \
+               origin TEXT, delivery TEXT, queued_at INTEGER, delivered_at INTEGER, source_kind TEXT, source_ref TEXT); \
+             CREATE TABLE schedules(id TEXT PRIMARY KEY, title TEXT); \
+             CREATE TABLE schedule_runs(id INTEGER PRIMARY KEY, queue_id TEXT, source TEXT); \
+             INSERT INTO schedules VALUES('SCHED-7','Nightly sync'); \
+             INSERT INTO schedule_runs(queue_id, source) VALUES('steer-2','manual:owner');",
+        )
+        .unwrap();
+        let record = |q: &str, guard: &str| crate::api::session_verbs::record_queued_schedule(&conn, q, guard, "w", "run it", 1_000, 9_000).unwrap();
+        assert!(!record("steer-0", "board-progress"), "only a schedule's");
+        assert!(record("steer-1", "sched:SCHED-7") && record("steer-2", "sched:SCHED-7") && record("steer-3", "sched:SCHED-7:wake"));
+        let rows: Vec<(String, String, i64, i64, String)> = conn
+            .prepare("SELECT origin, source_kind || ':' || source_ref, queued_at, delivered_at, type FROM cmd_history ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let want = |origin: &str| (origin.to_string(), "schedule:SCHED-7".to_string(), 1_000, 9_000, "schedule".to_string());
+        assert_eq!(rows, [want("[SCHED-7] Nightly sync"), want("[SCHED-7] [manual:owner] Nightly sync"), want("[SCHED-7] [wake] Nightly sync")]);
     }
 
     #[test]
