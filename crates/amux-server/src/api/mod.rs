@@ -236,6 +236,7 @@ pub(crate) mod opportunities;
 pub mod org;
 mod org_sessions;
 pub mod model_relay;
+pub mod sealed_net;
 pub mod org_people;
 pub(crate) mod pane_prompts;
 pub mod pages;

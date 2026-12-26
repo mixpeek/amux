@@ -1565,6 +1565,9 @@ async fn async_main() {
         });
     }
     api::model_relay::start();
+    if api::customer_isolation::mode() == api::customer_isolation::Mode::Enforce && api::sealed_net::wanted() {
+        api::sealed_net::resume(&cfg.amux_home);
+    }
     let acceptor = tls::RedirectingAcceptor::new(
         axum_server::tls_rustls::RustlsAcceptor::new(rustls_cfg),
         format!("localhost:{}", cfg.port),

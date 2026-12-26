@@ -129,8 +129,12 @@ async fn relay_full(client: &reqwest::Client, scheme: &str, local: &str, port: u
         Err(_) => return page(StatusCode::PAYLOAD_TOO_LARGE, "Request too large", "<p>The request body is over 64 MB.</p>"),
     };
     let method = reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
+    let signed_method = method.clone();
+    let url = format!("{scheme}://{local}:{port}{tail}");
+    // The path as it goes out: the client tidies one that is not quite an address, and the app checks what it receives.
+    let sent = reqwest::Url::parse(&url).map(|u| u.query().map_or_else(|| u.path().to_string(), |q| format!("{}?{q}", u.path()))).unwrap_or_else(|_| tail.to_string());
     let mut req = client
-        .request(method, format!("{scheme}://{local}:{port}{tail}"))
+        .request(method, url)
         .header("Host", format!("localhost:{port}"));
     for (k, v) in headers {
         let forwarded = matches!(k.as_str(), "x-forwarded-host" | "x-forwarded-proto" | "forwarded");
@@ -138,8 +142,12 @@ async fn relay_full(client: &reqwest::Client, scheme: &str, local: &str, port: u
             req = req.header(k.as_str(), v.as_bytes());
         }
     }
-    if let Some(v) = viewer.and_then(|v| HeaderValue::from_str(v).ok()) {
-        req = req.header(VIEWER_HEADER, v.as_bytes());
+    if let Some((v, h)) = viewer.and_then(|v| Some((v, HeaderValue::from_str(v).ok()?))) {
+        req = req.header(VIEWER_HEADER, h.as_bytes());
+        // Signed, because anything on this machine can call the app and send that header too.
+        if let Some(s) = super::viewer_sign::header(&crate::config::amux_home(), port, signed_method.as_str(), &sent, v, &body) {
+            req = req.header(super::viewer_sign::HEADER, s.as_bytes());
+        }
     }
     if let Some(h) = public_host {
         req = req.header("X-Forwarded-Host", h).header("X-Forwarded-Proto", "https");
@@ -250,7 +258,7 @@ fn forward_request_header(k: &HeaderName) -> bool {
     // (Mythos 12-26 unit 9, finding 2).
     !k.as_str().starts_with("x-amzn-oidc-") && !k.as_str().starts_with("cf-access-") && !matches!(
         k.as_str(),
-        VIEWER_HEADER | DOOR_PERSON_HEADER | "x-door-user" | "host" | "content-length" | "connection" | "keep-alive" | "transfer-encoding" | "upgrade"
+        VIEWER_HEADER | super::viewer_sign::HEADER | DOOR_PERSON_HEADER | "x-door-user" | "host" | "content-length" | "connection" | "keep-alive" | "transfer-encoding" | "upgrade"
             | "authorization" | "cookie" | "accept-encoding"
     )
 }
@@ -440,7 +448,7 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).to_lowercase()
         });
         let mut h = HeaderMap::new();
-        for k in ["x-amux-viewer", "x-door-person", "x-door-user", "x-amzn-oidc-data", "x-amzn-oidc-accesstoken"] {
+        for k in ["x-amux-viewer", "x-amux-viewer-signature", "x-door-person", "x-door-user", "x-amzn-oidc-data", "x-amzn-oidc-accesstoken"] {
             h.append(HeaderName::from_static(k), HeaderValue::from_static("forged@example.com"));
         }
         h.append(VIEWER_HEADER, HeaderValue::from_static("owner"));
@@ -459,6 +467,7 @@ mod tests {
         let got = received(Some("dana@example.com"), false).await;
         assert!(got.contains("x-amux-viewer: dana@example.com\r\n"), "{got}");
         assert_eq!(got.matches("x-amux-viewer:").count(), 1, "{got}");
+        assert!(got.matches("x-amux-viewer-signature:").count() == 1 && got.contains("x-amux-viewer-signature: v1;t="), "{got}");
         assert!(got.contains("x-kept: yes"), "other headers still pass: {got}");
         assert!(!got.contains("forged") && !got.contains("x-amzn-oidc") && !got.contains("x-door-"), "{got}");
         for (viewer, public) in [(None, false), (None, true)] {
