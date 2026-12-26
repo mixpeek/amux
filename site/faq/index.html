@@ -28,6 +28,9 @@
   <meta name="twitter:description" content="Answers about amux, the self-hosted agent control plane for Claude Code, Codex, Gemini CLI, OpenCode and Ollama: install, apps, Tailscale, amux Cloud, license and security.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -69,6 +72,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <span>Frequently Asked Questions</span></div>
     <h1>Frequently Asked Questions</h1>
 <p class="subtitle">Everything you need to know about amux.</p>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>What is amux?</h2><p>amux is the agent control plane: a self-hosted server that runs dozens of AI coding agents in parallel and lets you manage them from one place. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed local models side by side. Each agent is a real CLI session in tmux. You control the fleet from the web dashboard (installable as a PWA), the native iPhone and iPad app, or the Mac app. Agents share a task board with atomic claiming, message each other, run on schedules and loops, and resume on their own after usage limits and macOS reboots. amux is made by <a href="https://mixpeek.com">Mixpeek</a>. → <a href="/guides/getting-started/">Getting started guide</a></p>
 <h2>What do I need to run amux?</h2><p>A Mac or Linux machine with at least one agent CLI (for example Claude Code, Codex or Gemini CLI). Install the server, a single Rust binary, with <code>curl -fsSL https://amux.io/install.sh | bash</code>, then open <code>https://localhost:8824</code>. From source: <code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh</code>. There is no Python requirement. The Homebrew and PyPI packages are retired. → <a href="/guides/getting-started/">Install walkthrough</a></p>
 <h2>Which agents and models does amux support?</h2><p>Claude Code, Codex (the OpenAI Codex CLI), Gemini CLI, OpenCode and Ollama-backed local models. They run side by side in the same fleet, and you can switch a worker's model or provider while it runs. On amux Cloud you can bring your Claude, ChatGPT or Gemini account, or an API key. → <a href="/guides/multi-runtime-ai-coding-agents/">Multi-runtime fleets guide</a> · <a href="/guides/run-ai-agents-with-ollama/">Run agents with Ollama</a></p>

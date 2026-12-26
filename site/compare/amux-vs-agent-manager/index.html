@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agent-manager.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#agm-pick">agent-manager</a> if you live in the terminal, want the widest set of agent CLIs (14 with status detection) in one keyboard-driven list, and care most about reviewing diffs line by line on your own machine. Choose <a href="#amux">amux</a> if you want agents that keep working while you are away: Claude Code, Codex and Gemini CLI workers on a shared task board, resumed after usage limits, alerting your phone when they stall, on your machine or on an always-on amux Cloud server.
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What are amux and agent-manager?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, with a web dashboard, an iPhone and iPad app and a Mac app.</p>
     <p><strong><a href="https://github.com/wainmann/agent-manager" target="_blank" rel="noopener">agent-manager</a></strong> is a terminal app written in Go, open source under Apache 2.0 with about 730 GitHub stars. Each agent runs your own installed CLI in its own session on a private tmux server, so your login, config and MCP servers carry over and sessions survive the manager quitting. One list shows every session with live status, grouped into folders; <code>space</code> sends a prompt without attaching, <code>v</code> revives a dead session on its own conversation, <code>f</code> forks it, and <code>ctrl+r</code> opens a full-file diff review whose line comments go back to the agent as one prompt.</p>

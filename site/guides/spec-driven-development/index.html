@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Write specs first, then let agents implement in parallel. The practitioner&#x27;s guide to spec-driven development with AI coding agents.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -106,6 +109,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What Is Spec-Driven Development?</h2>
     <p><strong>Spec-driven development</strong> (SDD) is a workflow where you write a structured specification <em>before</em> any code is written &mdash; by you or by an AI agent. The spec defines the goal, requirements, constraints, and acceptance criteria. The agent implements against the spec. You review against the spec. No vibes, no guessing, no prompt-and-pray.</p>
     <pre><code>Traditional AI coding:

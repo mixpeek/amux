@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-managed-agents.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -75,6 +78,7 @@
 
     <p><strong>TL;DR.</strong> Claude Managed Agents and amux solve the same problem — keeping long-running Claude agents alive across disconnects, with sandboxing, task coordination, and observability — but they sit at opposite ends of the build-vs-buy spectrum. Managed Agents is Anthropic-hosted by default, closed, and metered; since November 12, 2026 a self-hosted version that runs the whole service in your own cloud is in private beta. amux is self-hosted, source-available (MIT + Commons Clause), model-agnostic, and free. If you already have a Claude Max or API subscription and a machine that stays online, amux gives you the same capabilities without the $0.08/hr meter running.</p>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2>What Claude Managed Agents actually is</h2>
     <p>On <strong>April 8, 2026</strong>, Anthropic launched <a href="https://www.anthropic.com/engineering/managed-agents" target="_blank" rel="noopener">Claude Managed Agents</a> as a public beta. It's a hosted runtime for long-running agents built on top of the Claude Agent SDK. You POST to <code>/v1/agents</code>, Anthropic spins up a sandboxed environment, and your agent runs there instead of on your laptop. The pitch: decouple "the brain" (the model) from "the hands" (the execution environment), so an agent can keep working while you close your tab, reboot, or fly to Tokyo.</p>
     <p>It's a real piece of engineering. The session state survives disconnect, tracing is built in, and you get scoped permissions per session via the <code>managed-agents-2026-04-01</code> beta header. For teams deep in the Anthropic ecosystem, it's the obvious next step. But it's also a product decision: you're trading control and cost for convenience.</p>

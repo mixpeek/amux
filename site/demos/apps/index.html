@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How does a worker share an app it built?", "acceptedAnswer": {"@type": "Answer", "text": "It runs amux publish with the app's port, or you add a running app from the Apps tab. The app waits for your approval before it opens, and it shows with the worker that built it."}}, {"@type": "Question", "name": "How do I ask for changes to an app?", "acceptedAnswer": {"@type": "Answer", "text": "Open the app and press Annotate. Click to pin a note on any element, drag to mark an area, add a note for the whole page, and send. The worker that built it gets the notes with the element under each pin."}}, {"@type": "Question", "name": "Can several people annotate at once?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Notes are shared live with everyone viewing the app, with named cursors, so a team can review it together."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>Open one and press Annotate. Click any part of the page to pin a note to it; amux records the element under each pin.</li>
   <li>Add a note for the whole page and send. The worker that built the app gets every note, and anyone else viewing sees them live.</li>
 </ol>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>How does a worker share an app it built?</h3>

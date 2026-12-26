@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="How to configure MCP servers in amux sessions to give each agent specialized tool access.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/blog/">Blog</a> <span class="sep">›</span> <span>MCP Servers + Parallel Agents: A Force Multiplier</span></div>
     <h1>MCP Servers + Parallel Agents: A Force Multiplier</h1>
 <p class="subtitle">MCP turns agents from code-writers into systems — with access to databases, APIs, browsers, and internal tools.</p>
+    <figure class="vx" data-scene="lid" data-topic="ops" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
 <h2>What MCP Adds to Agent Workflows</h2>
 <p>Model Context Protocol (MCP) lets Claude Code agents connect to specialized tool servers: database access, browser automation, Slack messaging, GitHub API, internal REST APIs, Figma, Linear, and more. When you combine MCP servers with parallel agents, each agent becomes a specialist — not just a code writer, but a system that can query your database, check Slack, and push to GitHub directly.</p>
 <h2>Per-Session MCP Configuration</h2>

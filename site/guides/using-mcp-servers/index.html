@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Configure Model Context Protocol servers for each amux session to give agents specialized capabilities.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>Using MCP Servers with amux Sessions</span></div>
     <h1>Using MCP Servers with amux Sessions</h1>
 <p class="subtitle">MCP servers give agents access to databases, APIs, browsers, and internal tools. Here's how to configure them in amux.</p>
+    <figure class="vx" data-scene="lid" data-topic="ops" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
 <h2>What MCP Servers Do</h2>
 <p>Model Context Protocol (MCP) is an open standard that lets Claude Code connect to external tool servers. Each MCP server exposes a set of tools that the agent can use: query a database, search the web, post to Slack, create GitHub issues, control a browser. With MCP, agents become systems — not just code writers.</p>
 <h2>The amux mcp.json Config</h2>

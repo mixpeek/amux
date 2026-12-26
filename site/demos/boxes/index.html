@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is an amux box?", "acceptedAnswer": {"@type": "Answer", "text": "An amux box is a private cloud machine for one goal. One command starts it in your own Google Cloud project, and it deletes itself when its done check passes, when its time limit runs out, or after 30 idle minutes."}}, {"@type": "Question", "name": "What does a box cost?", "acceptedAnswer": {"@type": "Answer", "text": "You pay Google Cloud for the machine, in your own project. amux box quote prices it before it starts, spot machines are the default, a per-day cap covers all your boxes, and each box ends with a receipt of its hours and cost."}}, {"@type": "Question", "name": "Is a box safe to give my code to?", "acceptedAnswer": {"@type": "Answer", "text": "It has no public address and is reached only over SSH through Google's IAP. It gets your amux settings and model keys, never your workers, CRM or tokens, plus only the folders, repositories and grants you name."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -79,6 +82,7 @@
   <li>Open it from the Box tab as a full amux, in the tab or in its own window, on the Mac, in a browser or on iPhone. Its workers, terminals and files are the box's own.</li>
   <li>A box always ends: when its done check passes, after its time limit (enforced by Google Cloud), or after 30 idle minutes. Teardown removes the machine, its account and every grant, and the receipt with hours and cost goes to the worker that started it. <code>amux box pull</code> brings results back first.</li>
 </ol>
+    <figure class="vx" data-scene="box" data-topic="default" data-label="Start a box and watch one goal get done." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/box-tall.svg?v=20261226"><img src="/ix/art/box-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A cloud machine opens, works through one goal, and deletes itself when the goal is met."></picture></div><figcaption>Start a box and watch one goal get done.</figcaption></figure>
 <h2>Set it up once</h2>
 <pre><code># Scope tab, global (or ~/.amux/amux.env)
 AMUX_BOX_PROJECT=my-project

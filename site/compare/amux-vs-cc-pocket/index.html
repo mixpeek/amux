@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-cc-pocket.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#ccpocket">Sozoro</a> if you want a free, polished phone chat app for your own Codex, Claude Code or Antigravity sessions on a machine you keep awake, with native Android and git review built in. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: agents that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, with a CRM, email and browser automation beside them, on your own server or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and Sozoro?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://sozoro.k9i.app/" target="_blank" rel="noopener">Sozoro</a></strong> (<a href="https://github.com/K9i-0/sozoro" target="_blank" rel="noopener">K9i-0/sozoro</a>, MIT, about 1,100 GitHub stars, first published February 2026, with releases as recent as December 20) is a chat app made for the phone. It has two parts: the app, on iPhone, iPad, Android and Apple silicon Macs with experimental Linux and Windows builds, and a Bridge Server (<code>npx sozoro-bridge@latest</code>, Node.js 22.19 or newer) that runs on the machine with your projects and drives the Codex, Claude or Antigravity command line over a WebSocket.</p>

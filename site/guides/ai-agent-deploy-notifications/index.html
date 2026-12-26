@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="How amux notifies AI coding agents the moment their commits go live in production. The deploy-wake feature automatically resumes the worker sessions that wrote each commit, so agents can verify their own changes without manual intervention.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -91,6 +94,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="phone" data-topic="ops" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="the-gap">The gap: agents ship code and go dark</h2>
     <p>Every AI coding workflow today has the same blind spot: agents write and commit code, but they have no awareness of what happens to that code after the commit. They don&rsquo;t know when the CI pipeline finishes. They don&rsquo;t know when the build goes live. They certainly don&rsquo;t know whether a smoke test passed or the deploy rolled back.</p>
     <p>The consequence is a manual loop that puts humans back in the middle of what was supposed to be an autonomous workflow:</p>

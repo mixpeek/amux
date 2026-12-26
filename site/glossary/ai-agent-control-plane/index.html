@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="An AI agent control plane manages session lifecycle, health, task routing, credential scoping, and recovery for a fleet of AI coding agents. amux is the self-hosted reference.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -75,6 +78,7 @@
 
     <!-- EXP-052: top-of-page green CTA baked into new glossary/ai-agent-control-plane page -->
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>Definition</h2>
     <p>An AI agent control plane is the coordination layer that manages a fleet of AI coding agents. It sits above the individual agent sessions and provides the infrastructure they share: lifecycle management, health monitoring, task routing, credential distribution, and observability. The term comes from networking, where the control plane governs how traffic is routed; here it governs how work and context flow between agents.</p>
     <p>Without a control plane, each agent is a standalone process you must start, monitor, restart, and supply with credentials independently. With one, the fleet behaves as a managed system: tasks flow in, agents pick them up, failures are recovered automatically, and the operator gets a dashboard instead of a set of open terminal windows.</p>

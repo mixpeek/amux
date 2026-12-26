@@ -35,6 +35,9 @@
   <meta name="twitter:description" content="Set up amux as the shared control plane for an AI engineering team. Run dozens of coding agents in parallel, coordinate via kanban, monitor from your phone.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -98,6 +101,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what-is">What Is an AI Engineering Team?</h2>
     <p>A traditional engineering team has five developers, each writing code. An AI engineering team has one to five developers, each orchestrating five to twenty coding agents. The output is the same — shipped features, fixed bugs, merged PRs — but the workflow is fundamentally different.</p>
     <p>The key insight: coding agents are fast but need direction. Without coordination infrastructure, five developers each running their own agents in isolation is five times the chaos, not five times the output. The agents step on each other's work, the board lives in five different heads, and nobody knows what shipped until someone checks.</p>

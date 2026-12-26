@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Common Claude Code failure modes, what amux handles today, and what it surfaces for you.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Why Claude Code Sessions Crash</h1>
 <p class="subtitle">And what amux does about each one.</p>
 <p class="correction"><em>Correction, 2026-10-29: the amux server does not restart crashed agent processes today. It resumes agents after usage limits, restarts its own server process through launchd or systemd, and on macOS brings every worker back after a reboot. An optional macOS script restarts crashed Claude Code workers; it is not installed by default.</em></p>
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
 <h2>Context compaction</h2>
 <p>When Claude Code's context window fills up, it compacts its own context. amux lets you set the compaction threshold.</p>
 <h2>Usage limits</h2>

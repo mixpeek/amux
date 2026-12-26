@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-kandev.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#kandev-pick">Kandev</a> if you review every change an agent makes and want a code workspace, multi-step pipelines with gates and issue tracker links around the board, and you will host it yourself. Choose <a href="#amux">amux</a> if you want agents to keep working without you: they claim cards on their own, resume after usage limits, handle email, CRM and browser work, and report to a native iPhone app, on your own machine or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What are amux and Kandev?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p>
     <p><strong><a href="https://github.com/kdlbs/kandev" target="_blank" rel="noopener">Kandev</a></strong> is a kanban board and development environment for coding agents. You create tasks, assign each to an agent from any of 20+ supported CLIs, and review the result in one view with a file editor, terminal, browser preview and git changes. It is a Go binary with the web UI embedded, installed with Homebrew, Scoop, npx or a desktop app. It is AGPL-3.0, had about 1,330 GitHub stars in December 2026, and ships often (v0.110.0 on December 22).</p>

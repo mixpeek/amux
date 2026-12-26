@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Agent Orchestration: Coordinating multiple AI agents to work together on complex tasks.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -68,7 +71,8 @@
   <main class="has-rail">
     <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/dial-2.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/glossary/">Glossary</a> <span class="sep">›</span> <span>Agent Orchestration</span></div>
-    <h1>Agent Orchestration</h1><p class="subtitle">Coordinating multiple AI agents to work together on complex tasks.</p><p>Agent orchestration involves managing task distribution, communication, and coordination across multiple AI agents. amux provides orchestration through a shared kanban board, REST API, and global memory.</p><h2>Orchestration patterns</h2><ul><li><strong>Manager + workers</strong> — one agent delegates, others execute</li><li><strong>Peer review</strong> — agents review each other's work</li><li><strong>Pipeline</strong> — sequential handoff between specialized agents</li><li><strong>Swarm</strong> — agents claim tasks from a shared queue</li></ul><div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
+    <h1>Agent Orchestration</h1><p class="subtitle">Coordinating multiple AI agents to work together on complex tasks.</p><p>Agent orchestration involves managing task distribution, communication, and coordination across multiple AI agents. amux provides orchestration through a shared kanban board, REST API, and global memory.</p>    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
+<h2>Orchestration patterns</h2><ul><li><strong>Manager + workers</strong> — one agent delegates, others execute</li><li><strong>Peer review</strong> — agents review each other's work</li><li><strong>Pipeline</strong> — sequential handoff between specialized agents</li><li><strong>Swarm</strong> — agents claim tasks from a shared queue</li></ul><div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
 # then open https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a></div><p><a href="/glossary/">← Back to glossary</a></p>
   </main>
   <footer class="site-foot">

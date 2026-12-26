@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-container-use.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> container-use is archived, so plan to move off it. If you used it to run several agents at once without them editing the same files, <a href="#amux">amux</a> covers that with a git worktree per worker, plus a shared board, a scheduler and a phone app to steer them. If you used it for a container per agent, amux does not create containers; run the agents on a separate machine such as amux Cloud, use Docker or a dev container directly, or fork container-use.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and container-use?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://github.com/dagger/container-use" target="_blank" rel="noopener">container-use</a></strong> (dagger/container-use, Apache 2.0, about 4,100 GitHub stars, written in Go, last release v0.4.2 on August 19, 2025) is an MCP server and CLI from the Dagger team. Each agent that calls it gets a fresh container on its own git branch, and you review the result with standard git or with <code>container-use log</code>, <code>diff</code>, <code>terminal</code> and <code>merge</code>. On December 3, 2026 its README gained an archive notice: the project is no longer maintained, and Dagger is focusing on Dagger itself as the build and test environment for agents.</p>

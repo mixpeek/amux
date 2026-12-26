@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Write better amux skills by adding examples. amux infers invocations from your Markdown and surfaces them in the / dropdown across your whole agent fleet.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -79,6 +82,7 @@
       <strong>Quick answer:</strong> amux skills can include an <code>## Examples</code> section with concrete invocation phrases. amux surfaces these in the <code>/</code> command palette and expanded skill card. If you omit the section, amux infers examples from the skill body text. Explicit examples always take precedence over inferred ones.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why-examples">Why skill examples matter</h2>
     <p>A skill without examples is a tool without a label. You know <code>/review-pr</code> exists, but does it review the staged diff or the current branch? Does it cover security issues or just logic bugs? Without examples, every invocation requires the user to either memorize the skill body or guess.</p>
     <p>Skill examples solve discoverability. When you type <code>/</code> in any steering bar, amux shows each skill with its top examples inline. You see what the skill does before you invoke it.</p>

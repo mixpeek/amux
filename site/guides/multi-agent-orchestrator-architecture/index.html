@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/guides-multi-agent-orchestrator-architecture.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -76,6 +79,7 @@
 
 <p>This guide covers the <strong>coordination architecture</strong> — the layer between your agents and your codebase that prevents multi-agent coding from becoming multi-agent chaos. We built <a href="https://github.com/mixpeek/amux">amux</a> to solve these problems; the patterns here apply whether you use amux, build your own, or bolt orchestration onto Claude Code Agent Teams.</p>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2>The five layers of a multi-agent system</h2>
 
 <p>Most people think about multi-agent coding as "run N agents in parallel." That's layer 1 of 5.</p>

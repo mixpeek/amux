@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-vibetunnel.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#vibetunnel">VibeTunnel</a> if you want a free way to open your Mac's terminals in any browser, for agents or anything else you run, and you keep that Mac awake. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: agents that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, with a CRM, email and browser automation beside them, on your own server or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2 id="what">What are amux and VibeTunnel?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://vibetunnel.sh/" target="_blank" rel="noopener">VibeTunnel</a></strong> (<a href="https://github.com/amantus-ai/vibetunnel" target="_blank" rel="noopener">amantus-ai/vibetunnel</a>, MIT, about 4,700 GitHub stars, latest release v1.0.0-beta.18 in July 2026) turns a browser into your Mac's terminal. A menu bar app for Apple silicon Macs, or the <code>vibetunnel</code> npm package on Linux and Intel Macs, runs a Node.js server; you start commands with its <code>vt</code> wrapper (<code>vt claude</code>), and each session shows up in a web page you can open from a phone, a tablet or another computer.</p>

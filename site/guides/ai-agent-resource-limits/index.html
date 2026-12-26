@@ -59,6 +59,9 @@
   <meta name="twitter:description" content="How to set CPU, memory, and filesystem resource limits for AI coding agents with amux boundaries.toml. One misbehaving agent shouldn&#x27;t exhaust your whole fleet.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -115,6 +118,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2 id="why">Why Resource Limits Matter for Agent Fleets</h2>
     <p>A single-agent setup tolerates resource waste. If your one Claude Code session burns 90% of a CPU core doing a large refactor, that is fine; the machine has nothing else to protect. Scale to ten agents and the math changes: one agent compiling a monorepo, running a full test suite, or opening hundreds of file descriptors can degrade every other worker on the machine.</p>
 

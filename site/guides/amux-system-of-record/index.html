@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
 
 <p>amux (amux.io, <a href="https://github.com/mixpeek/amux">github.com/mixpeek/amux</a>) is a self-hosted control plane for AI agents. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama workers side by side on your own Mac, Linux box or amux Cloud server, with a shared task board, messages between agents, schedules and a phone app. It is one Rust binary with SQLite, source-available under MIT + Commons Clause.</p>
 
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
 <h2 id="what">What &ldquo;system of record&rdquo; means in amux</h2>
 <p>A system of record is the one place you check to find out what happened. In amux that place is your own server, and it records four things for every piece of work:</p>
 <ul>

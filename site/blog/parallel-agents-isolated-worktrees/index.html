@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="How we use git worktrees, SQLite CAS, and SSE to run dozens of AI coding agents in parallel on the same codebase without merge conflicts or duplicated work.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -72,6 +75,7 @@
     <p class="subtitle">Git worktrees for isolation, SQLite CAS for task claiming, SSE for real-time progress. No Redis, no Kubernetes, no microservices.</p>
     <p class="correction"><em>Correction, 2026-10-29: the amux server does not restart crashed agent processes today. It resumes agents after usage limits, restarts its own server process through launchd or systemd, and on macOS brings every worker back after a reboot. An optional macOS script restarts crashed Claude Code workers; it is not installed by default.</em></p>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>The problem</h2>
 
 <p>You have a monorepo. You want 10 AI agents working on it simultaneously &mdash; one fixing auth, one writing tests, one refactoring the API layer, one building a new feature. If they all share the same working directory, you get this:</p>

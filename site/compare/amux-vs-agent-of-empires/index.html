@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agent-of-empires.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#aoe">Agent of Empires</a> if you want a free, fast session manager on your own machine: a keyboard-driven TUI and a web dashboard over tmux sessions, with git worktrees, Docker, Podman or Apple Containers sandboxes and a diff viewer. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: agents on a shared kanban board that resume after usage limits on their own, a scheduler, CRM, email and browser automation, a native iPhone app, and a dedicated always-on <a href="/cloud/">amux Cloud</a> server from $39/mo so nobody keeps a laptop awake.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and Agent of Empires?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://github.com/agent-of-empires/agent-of-empires" target="_blank" rel="noopener">Agent of Empires</a></strong> (the <code>aoe</code> command) describes itself as a session manager for AI coding agents on Linux and macOS. Written in Rust and backed by Mozilla.ai, it runs each agent in its own tmux session and puts a TUI, a web dashboard, a CLI and an HTTP API on top. It works with Claude Code, Codex, OpenCode, Gemini CLI, Mistral Vibe, Copilot CLI and others. It is MIT licensed, has about 3.4k GitHub stars, and ships often (v1.21.0 came out on October 21, 2026). It is a separate project from amux, by different maintainers; the two are not affiliated and share no code.</p>

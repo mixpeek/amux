@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-super-engineering.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#super-engineering">super.engineering</a> if you want a fast, free native desktop app on your own Mac or Linux machine: a worktree per task with its own setup, run and test scripts, review and pull requests in the same window, 18 agent CLIs, and orchestration where one lead agent assigns work to others. Pick <a href="#amux">amux</a> if you want to run an AI engineering team on a server that stays on: agents that claim work from one shared board and message each other, a scheduler, CRM, email and browser automation, a native iPhone app that works away from home, and the option of an always-on server we run for you at one flat price.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and super.engineering?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://super.engineering/" target="_blank" rel="noopener">super.engineering</a></strong>, from Super Dot Engineering LLC, calls itself "the native agent control plane". It is a desktop app for macOS and Linux written in Rust on GPUI and drawn on the GPU, with no Electron or embedded web page. Every task gets its own git worktree and branch, with its own setup, run and test scripts and a real terminal, and the diff, checks and pull request sit beside the agent that made them. It works with 18 agent CLIs, including Claude, Codex, Gemini, Cursor, OpenCode, Copilot, Grok, Kiro, Qwen and Pi, signed in with your own accounts, and with GitHub, GitLab and Bitbucket. Its <code>se</code> command line lets agents create sessions, message each other and drive your browser tab. The app is free; it is funded by sponsors.</p>

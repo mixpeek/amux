@@ -104,6 +104,9 @@
   <meta name="twitter:description" content="Run AI agents overnight to triage issues, review contributor PRs, generate release notes, and keep documentation current — all from one dashboard. Free to self-host.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -149,6 +152,7 @@
 
     <p>amux is a self-hosted control plane for AI coding agents. It launches and coordinates dozens of parallel Claude Code, Codex CLI, or Gemini CLI sessions from a single web dashboard. For open-source maintainers, this means one dashboard showing every maintenance task in progress — issue triage, PR review, doc updates, changelog generation — all running overnight while you sleep.</p>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>The open-source maintainer backlog problem</h2>
     <p>As a project grows, the maintainer's job shifts. Less coding, more reading: reading 30 new issues to figure out which are duplicates, which need more info, which are real bugs. Reading contributor PRs to check if they follow conventions before you spend time on a review. Reading git history to write release notes. Reading old documentation to find what needs updating.</p>
     <p>Most of this reading-and-drafting work doesn't require your judgment — it requires your context. The maintainer's advantage is knowing the project: the conventions, the gotchas, the prior decisions. That context lives in the codebase and in your CLAUDE.md. An agent with that context can do most of the reading and drafting overnight, so your time goes to final decisions — approve, request changes, merge, close — not to the mechanical first pass.</p>

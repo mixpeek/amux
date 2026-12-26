@@ -66,6 +66,9 @@
   <meta name="twitter:description" content="10 orchestrators compared on parallel capacity, git isolation, recovery, dashboards, and unattended overnight operation. The definitive guide to running agent fleets.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -144,6 +147,7 @@
     </nav>
 
     <!-- ───────── Why ───────── -->
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why">Why You Need an Orchestrator</h2>
     <p>The AI coding landscape underwent a rapid convergence in April 2026. <a href="https://code.claude.com/docs/en/agent-teams" target="_blank" rel="noopener">Anthropic shipped Agent Teams</a>. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">OpenAI launched Codex</a> with parallel cloud sandboxes. <a href="https://kilo.ai/" target="_blank" rel="noopener">Kilo Code</a> added multi-session orchestration. <a href="https://www.conductor.build/" target="_blank" rel="noopener">Conductor</a> emerged from the Melty team. Within weeks, "agent orchestration" went from a niche concern to a recognized product category.</p>
     <p>The reason is straightforward: <strong>running one AI coding agent is a feature. Running ten is an infrastructure problem.</strong></p>

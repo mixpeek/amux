@@ -28,6 +28,9 @@
   <meta name="twitter:description" content="10 best AI agent orchestrators compared: amux, LangGraph, CrewAI, Microsoft Agent Framework, OpenAI Symphony, Claude Managed Agents, Hermes Agent, dmux, OpenHands, sandboxed.sh.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -96,6 +99,7 @@
       </tbody>
     </table>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>amux</h2>
     <p>Self-hosted control plane for running an AI engineering team from a single dashboard or your phone. amux is not a framework: you don't write agent code. You configure workers (Claude Code, Codex, Gemini CLI), queue tasks on the shared kanban board, and let the fleet run. Agents resume after usage limits overnight, and stall detection alerts you. Built-in scratchpad, pinned notes, vault secrets, goal keeper, companion chat, and workspace isolation (per-agent git worktrees). Web dashboard + native iOS app for monitoring. Single Rust binary, zero external dependencies. About 590 GitHub stars.</p>
     <p><strong>New since October 2026:</strong> schedules that start on an event such as a LinkedIn message, a whole CRM sequence approved in one step, a separate Chat tab per worker with the same tools as its terminal, a per-worker Outbound tab, an API to read and answer a worker&rsquo;s pending question, and <code>amux box</code>, a private cloud machine for one goal that deletes itself when the goal check passes. Install: <code>curl -fsSL https://amux.io/install.sh | bash</code>.</p>

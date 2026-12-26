@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Why context compaction is the #1 reason AI coding agents fail and how to prevent it.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Context Compaction: The Silent Killer</h1>
 <p class="subtitle">The most common way AI agents die — and how to prevent it.</p>
 <p>When an AI agent's context window fills up, it must compact (summarize) its history to continue. This process frequently crashes or hangs, silently killing your agent.</p>
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
 <h2>How amux prevents this</h2>
 <p>Claude Code compacts its own context, and amux lets you set the compaction threshold so it happens earlier, before the window is nearly full. If an agent stalls after compaction, stall detection flags its board card and fires an owner alert so you can peek and steer it.</p>
 <div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash

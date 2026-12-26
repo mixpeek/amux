@@ -28,6 +28,9 @@
   <meta name="twitter:description" content="Developer guide to AI agent frameworks in 2026: LangGraph, CrewAI, OpenAI Agents SDK, Microsoft Agent Framework, AutoGen, Semantic Kernel, BeeAI, Agency Swarm, MetaGPT and amux.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -116,6 +119,7 @@
     </div>
     <p style="font-size:0.85rem;color:var(--fg-dim);">GitHub stars read from the GitHub API on December 12, 2026: MetaGPT about 72k, AutoGen 62k (archived), CrewAI 62k, LangGraph 46k, Agno 43k, OpenAI Agents SDK 31k, smolagents 31k, Mastra 30k, Semantic Kernel 29k, Google ADK 23k, Pydantic AI 22k, Strands Agents 9.5k, Claude Agent SDK 8.8k, Agency Swarm 4.7k, BeeAI 3.5k, amux 590. Microsoft Agent Framework&rsquo;s repository shows 306 stars on December 12 (it read about 14k on October 28).</p>
 
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2 id="amux">amux: an orchestrator, not a framework</h2>
     <p>amux is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. You write no agent code: you start workers in the dashboard, queue tasks on the board, and the agents claim and do them. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p>
     <p><strong>Multi-agent:</strong> many coding agents share one board, and each claim is atomic, so two agents never take the same task. Self-host it with <code>curl -fsSL https://amux.io/install.sh | bash</code>, or run it on amux Cloud, your own always-on server at <code>yourname.amux.io</code> from $39/mo. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux on GitHub</a></p>

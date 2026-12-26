@@ -35,6 +35,9 @@
   <meta name="twitter:description" content="Stop AI coding agents from pausing for permission prompts. Set standing approvals by category and run overnight without interruption.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -100,6 +103,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="problem">The Overnight Hang Problem</h2>
     <p>You queue 15 tasks, start your agent fleet at midnight, and go to sleep. At 2am, agent 3 hits an action it wants approval for — calling an external API, running a long-lived test suite, writing to a config file. It surfaces the request to you and waits. You are asleep. The agent sits idle for 6 hours. By morning, 14 tasks are untouched because agent 3 was the bottleneck for four downstream tasks.</p>
     <p>This is the most common failure mode in overnight AI coding. It is not a model quality problem — the agent correctly identified it needed authorization. It is an authorization design problem: the only channel was synchronous, human-in-the-loop approval.</p>

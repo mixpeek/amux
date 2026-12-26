@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Three coordination patterns for multi-agent AI workflows: inter-session message passing via REST API, atomic kanban board claiming, and output peeking. Includes a 5-agent example workflow.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -80,6 +83,7 @@
       <strong>Quick answer:</strong> amux gives AI agents three ways to coordinate — direct message passing via REST API (<code>POST /api/sessions/OTHER/send</code>), atomic task claiming from a shared kanban board (<code>POST /api/board/TASK-ID/claim</code>), and output peeking to read another agent's terminal scrollback (<code>GET /api/sessions/OTHER/peek</code>). Any agent that can make an HTTP call can participate, regardless of runtime. No Python framework, no custom protocol.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>Why agent-to-agent communication matters</h2>
 
     <p>Running one AI agent on a task is easy. Running 10 agents on 10 tasks without collision is a coordination problem. Without a communication layer, agents duplicate work, step on each other's files, miss dependencies, and fail silently.</p>

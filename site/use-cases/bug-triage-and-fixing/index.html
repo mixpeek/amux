@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Assign bugs to parallel AI agents for automated triage, reproduction, and fixing.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Bug Triage and Fixing</h1>
 <p class="subtitle">File bugs on the board. Agents claim and fix them autonomously.</p>
 <p>Post bugs to the amux kanban board. Start a pool of agents. Each agent claims a bug atomically, reproduces it, writes a fix, and adds tests. You review the PRs.</p>
+    <figure class="vx" data-scene="sorter" data-topic="review" data-label="Watch the usual ones file themselves. Decide the odd one." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/sorter-tall.svg?v=20261226"><img src="/ix/art/sorter-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Papers ride a belt through amux. The usual ones are filed, and the odd one goes to a desk with a question for a person."></picture></div><figcaption>Watch the usual ones file themselves. Decide the odd one.</figcaption></figure>
 <h2>Atomic task claiming</h2>
 <p><code>POST /api/board/:id/claim</code> is a SQLite compare-and-swap. Even with 20 agents racing for the same queue, each bug gets claimed exactly once. No Redis required.</p>
 <div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash

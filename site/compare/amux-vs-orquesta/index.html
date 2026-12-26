@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-orquesta.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -86,6 +89,7 @@
       </div>
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What are amux and Orquesta?</h2>
     <p><strong>amux</strong> (amux.io, github.com/mixpeek/amux) is the agent control plane from Mixpeek. It runs dozens of Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agent sessions in parallel, gives them a shared task board with atomic claiming and agent-to-agent messages, and resumes them after usage limits and, on macOS, after a reboot. You reach it from a web dashboard or PWA, a native iPhone and iPad app or a native Mac app. It is one Rust binary with SQLite that you self-host for free on a Mac or Linux machine, or rent as an always-on amux Cloud server. The license is MIT + Commons Clause.</p>
     <p><strong><a href="https://getorquesta.com/" target="_blank" rel="noopener">Orquesta</a></strong> calls itself "the PromptOps collaboration layer for teams that build with AI." It has a hosted product, Orquesta Cloud, and a self-hosted edition, <a href="https://getorquesta.com/oss" target="_blank" rel="noopener">Orquesta OSS</a>. On the OSS page, the team submits prompts in a dashboard, agents on your machines connect to a Socket.io server with a token, run the prompt through Claude CLI and stream the logs back, and "nothing leaves your network." The <a href="https://github.com/Getorquesta/orquesta-oss" target="_blank" rel="noopener">OSS README</a> describes it as the self-hosted backend that the Orquesta Terminal app connects to, with projects, multi-user auth, agent tokens and prompt history. Orquesta OSS is MIT licensed. On October 29, 2026 the repository had 2 stars; it was created on March 3, 2026 and last pushed on July 22, 2026.</p>

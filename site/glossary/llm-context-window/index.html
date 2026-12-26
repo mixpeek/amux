@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="The maximum amount of text an LLM can process in a single request — a key constraint in long-running agent sessions.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/glossary/">Glossary</a> <span class="sep">›</span> <span>LLM Context Window</span></div>
     <h1>LLM Context Window</h1>
 <p class="subtitle">The context window defines how much an AI agent can "remember" in a single session — and why long-running agents need careful management.</p>
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
 <h2>Definition</h2>
 <p>The <strong>context window</strong> of a large language model (LLM) is the maximum number of tokens (roughly, words and characters) that the model can process in a single request — including both the input (everything the model has seen) and the output (what it generates). Tokens that exceed the context window are either truncated or cause an error.</p>
 <p>For modern models like Claude: Claude Sonnet and Opus have very large context windows (200k tokens or more). However, the effective working context — the amount the model reliably uses for reasoning — is often smaller in practice.</p>

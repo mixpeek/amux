@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Backend developers use amux to run parallel agents for APIs, database layers, authentication, and service integrations simultaneously.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/for/">For</a> <span class="sep">›</span> <span>amux for Backend Developers</span></div>
     <h1>amux for Backend Developers</h1>
 <p class="subtitle">Backend systems have many independent layers. amux lets you build all of them in parallel.</p>
+    <figure class="vx" data-scene="relay" data-topic="ops" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2>Backend's Natural Parallelism</h2>
 <p>Backend systems are inherently modular: authentication, authorization, data models, business logic, external API integrations, background jobs, caching, monitoring. Each layer is relatively independent, making backend the ideal domain for parallel agent work.</p>
 <ul>

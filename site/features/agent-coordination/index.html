@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="amux gives every Claude Code agent a REST API at startup. Agents coordinate without a framework — atomic task claiming via SQLite CAS, inter-agent messaging, peer discovery, and shared memory.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
       <p style="margin:0"><strong>How do amux agents coordinate without race conditions?</strong> amux injects <code>$AMUX_URL</code> and <code>$AMUX_SESSION</code> into every session at startup, plus the full REST API contract in global memory. Agents POST tasks to the board, claim them via SQLite compare-and-swap (<code>POST /api/board/:id/claim</code> — 200 if won, 409 if taken), peek at each other's output, and send mid-run messages. No framework, no file locks, no races.</p>
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>The coordination primitives</h2>
     <p>amux exposes five primitives that any agent session can call via <code>curl</code> or <code>requests</code>. These are documented in the global memory that every session reads at startup — agents don't need to be told how to coordinate; they already know.</p>
 

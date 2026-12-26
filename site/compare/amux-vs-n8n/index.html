@@ -103,6 +103,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -153,6 +156,7 @@
       <strong>Quick answer:</strong> amux and n8n solve different problems. n8n connects APIs and SaaS tools in visual workflows — no AI agents, no coding. amux orchestrates AI coding agents (Claude Code, Codex, Gemini CLI) that write, test, and ship software. If you need to automate SaaS data flows, use n8n. If you need to run and monitor a fleet of coding agents, use amux. The tools compose well together.
     </div>
 
+    <figure class="vx" data-scene="sorter" data-topic="default" data-label="Watch the usual ones file themselves. Decide the odd one." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/sorter-tall.svg?v=20261226"><img src="/ix/art/sorter-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Papers ride a belt through amux. The usual ones are filed, and the odd one goes to a desk with a question for a person."></picture></div><figcaption>Watch the usual ones file themselves. Decide the odd one.</figcaption></figure>
     <h2>What Each Tool Is For</h2>
 
     <p><strong>n8n</strong> is a visual workflow automation platform. You connect nodes in a drag-and-drop editor — "when a Stripe webhook fires, look up the customer in HubSpot, update their status, and post a Slack message." n8n handles triggers (webhooks, schedules, polling), transformations (code nodes, built-in data manipulation), and destinations (500+ integrations). The target user is often a non-developer who needs to automate repetitive data flows between SaaS tools without writing a full application. n8n is self-hostable and open source (fair-code license); n8n cloud is a hosted version. It has ~90k GitHub stars and strong adoption among operations teams, RevOps, and no-code/low-code practitioners.</p>

@@ -153,6 +153,9 @@
   <meta name="twitter:description" content="Authorize once in the amux Connectors tab and every agent in your fleet shares the grant. No per-session OAuth flows, no credential spreading across tmux sessions.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -207,6 +210,7 @@
       <p style="margin:0;font-size:1.05rem;line-height:1.7;"><strong>The short answer:</strong> AI agents running in headless terminal sessions can't complete browser-based OAuth flows themselves. amux solves this with a central OAuth broker in the Connectors tab — you authorize a service once from your browser, and every agent in your fleet receives the grant automatically as environment variables at startup.</p>
     </div>
 
+    <figure class="vx" data-scene="sorter" data-topic="default" data-label="Watch the usual ones file themselves. Decide the odd one." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/sorter-tall.svg?v=20261226"><img src="/ix/art/sorter-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Papers ride a belt through amux. The usual ones are filed, and the odd one goes to a desk with a question for a person."></picture></div><figcaption>Watch the usual ones file themselves. Decide the odd one.</figcaption></figure>
     <h2>The problem: headless agents can't do OAuth</h2>
     <p>Most modern APIs use OAuth 2.0 for authorization — Google Drive, Gmail, Slack, GitHub, and dozens of others. The standard OAuth flow requires a browser: the user visits an authorization URL, signs in, approves permissions, and the service redirects back with an authorization code.</p>
     <p>AI coding agents running in terminal sessions can't do this. A Claude Code session in tmux has no browser, no way to open an authorization URL, and no way to receive the redirect. The workarounds are all bad:</p>

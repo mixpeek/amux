@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-ai-maestro.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -86,6 +89,7 @@
       </div>
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what">What are amux and AI Maestro?</h2>
     <p><strong>amux</strong> (amux.io, github.com/mixpeek/amux) is the agent control plane from Mixpeek. It runs dozens of Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agent sessions in parallel, gives them a shared task board with atomic claiming and agent-to-agent messages, resumes them after usage limits and, on macOS, after a reboot. You reach it from a web dashboard or PWA, a native iPhone and iPad app or a native Mac app. It is one Rust binary with SQLite that you self-host for free on a Mac or Linux machine, or rent as an always-on amux Cloud server. The license is MIT + Commons Clause.</p>
     <p><strong><a href="https://fluidmind.ai/products/ai-maestro/" target="_blank" rel="noopener">AI Maestro</a></strong> is an agent orchestration dashboard from FluidMind, made in partnership with 23Blocks. Its tagline is "Stop juggling terminals. Conduct your agents." The <a href="https://github.com/23blocks-OS/ai-maestro" target="_blank" rel="noopener">README</a> describes a peer mesh of machines with no central server, agent-to-agent messaging over its Agent Messaging Protocol (AMP), persistent agent memory, a code graph, teams with a Kanban board, per-agent schedules, and gateways to Slack, Discord, email and WhatsApp. It is MIT licensed. On October 29, 2026 the repository had 839 stars; it was created on October 10, 2025, last pushed on October 29, 2026, and its latest release was v0.106.10 on October 28, 2026.</p>

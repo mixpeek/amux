@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-happier.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#happier-pick">Happier</a> if you want a free, end-to-end encrypted app for your own agent sessions, with native Android and a wide choice of agents, and you have a computer that stays awake. Choose <a href="#amux">amux</a> if you want an AI engineering team: agents that claim work from one shared board, with email, a CRM and browser automation beside them, on your own machine or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and Happier?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p>
     <p><strong><a href="https://github.com/happier-dev/happier" target="_blank" rel="noopener">Happier</a></strong> is an MIT-licensed app with about 2,850 GitHub stars that began as a fork of <a href="/compare/amux-vs-happy/">Happy</a>. A daemon on your computer starts the agents. An encrypted relay, hosted by Happier or by you, syncs each session to your phone, browser and desktop. Sessions you started in the terminal show up too, so you can begin at your desk and carry on from your phone.</p>

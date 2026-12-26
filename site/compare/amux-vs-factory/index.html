@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-factory.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#factory-pick">Factory</a> if you want one vendor to supply the agent, the models and the cloud machines, and your team assigns work from Slack, Linear or Jira. Choose <a href="#amux">amux</a> if you already pay for Claude, ChatGPT or Gemini and want those vendors&rsquo; own agents (Claude Code, Codex, Gemini CLI) working as a team in the background on a server you control, steered from your phone, at a flat price per server.
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What are amux and Factory?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, email, browser automation and a scheduler, all reachable over a REST API. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://factory.ai/" target="_blank" rel="noopener">Factory</a></strong> is a commercial platform built around <strong>Droid</strong>, its own software development agent. You use Droid from the Factory App on desktop, a CLI, an SDK or headless <code>droid exec</code> runs. <a href="https://docs.factory.com/missions/overview.md" target="_blank" rel="noopener">Missions</a> plan large multi-feature projects and hand them to an orchestrator that runs several agents. Droids work on your computer, on <a href="https://docs.factory.com/droid-computers/overview.md" target="_blank" rel="noopener">Droid Computers</a> that Factory hosts, or on a server you manage through Remote Control, and teams delegate to them from Slack, Linear, Jira, Microsoft Teams and Google Chat.</p>

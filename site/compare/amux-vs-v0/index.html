@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="v0 generates React UI from prompts. amux runs a fleet of parallel full-stack agents overnight. Different scope, different workflow, often used together.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -81,6 +84,7 @@
       <strong>Quick answer:</strong> v0 and amux solve different problems at different layers. v0 generates polished React/Next.js UI components from a prompt — fast, visually refined, isolated sandbox. amux orchestrates a fleet of full-stack agents across your actual codebase: backend logic, database, tests, infrastructure, running unattended overnight. Most teams use both: v0 for UI scaffolding, amux for the rest.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>What each tool is built for</h2>
 
     <p><strong>v0 by Vercel</strong> is a specialized AI tool for generating React and Next.js UI components from natural language. You describe a screen or component — "a pricing table with three tiers and a popular badge" — and v0 produces clean, visually polished code using Tailwind CSS and shadcn/ui primitives. It runs in a sandboxed browser environment with an instant preview. You copy the output into your own project. v0 is excellent for quickly scaffolding UI and for teams building on the Vercel/Next.js stack.</p>

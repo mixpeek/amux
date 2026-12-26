@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Wake up to shipped features. amux runs 10–50 Claude Code, Codex, or Gemini CLI agents overnight — usage-limit resume, YOLO mode, TTS morning briefing, Trends view. Review from your phone.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -83,6 +86,7 @@
 
     <p class="freshness-note"><strong>Updated August 2026</strong> — reflects Gemini CLI and Codex overnight support, new TTS read-aloud morning briefing (Piper, no API key), Trends view and Review dashboard in morning review, YOLO mode as the default for new sessions, and saved messages for one-tap phone interaction. See the <a href="/changelog/">changelog</a> for details.</p>
 
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2>What goes wrong at 3 AM — and how amux fixes it</h2>
     <p>DIY overnight setups using raw tmux fail silently. You wake up to a screen full of paused prompts and zero commits. amux handles the predictable ones and tells you about the rest.</p>
 

@@ -153,6 +153,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -202,6 +205,7 @@
       <strong>Quick answer:</strong> amux indexes session messages, terminal logs, and chat transcripts with FTS5 full-text search. Open the search panel (Cmd+K), type a keyword, and get ranked results across every session with jump-to-context links. Also available via REST API: <code>GET $AMUX_URL/api/search?q=your-query</code>.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>The problem with agent output</h2>
 
     <p>One Claude Code agent running for a few hours generates thousands of lines of terminal output. A fleet of 10 agents running overnight generates tens of thousands. When something goes wrong at 3am — a build failure, a test that flipped, an unexpected API error — the only way to find it is to open each session's peek panel and scroll.</p>

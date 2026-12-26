@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-t3-code.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#t3-code">T3 Code</a> if you want a fast, free, MIT-licensed interface for one developer driving many agent threads: twelve or more agent CLIs, a worktree and a one-button pull request per thread, desktop apps for Mac, Windows and Linux, and phone apps for iOS and Android. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: agents that claim work from one shared task board and message each other, CRM, email and browser automation beside them, and an always-on server we run for you at one flat price, so nothing depends on a computer you keep awake.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and T3 Code?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://github.com/pingdotgg/t3code" target="_blank" rel="noopener">T3 Code</a></strong>, from the team behind T3 Chat, calls itself "the open-source control plane for coding agents". It drives the agents you are already signed in to (Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx and any ACP agent) through one interface: a desktop app for macOS, Windows and Linux, a <code>t3</code> server with a web client, and iOS and Android apps. Each conversation is a thread that can work in its own git worktree, switch models midway, or hand a task to another agent. It is MIT licensed, had about 63,600 GitHub stars on November 17, 2026, and shipped v0.1.10 that day.</p>

@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Craft in amux?", "acceptedAnswer": {"@type": "Answer", "text": "Craft is a tab that holds the open-source creative apps from the storytold project (ArtCraft): FigCraft for interface design, DeckCraft for slides, GridCraft for spreadsheets, WordCraft for documents, FilmCraft for video, SoundCraft for audio and ten more. amux builds each one, keeps it current and opens it in the tab."}}, {"@type": "Question", "name": "Can my agents use the Craft apps?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Each app's command-line tools reach workers over MCP through one proxy per worker, confined to that worker's folders. A file a worker saves in an app's folder shows in the Craft tab and opens in the app."}}, {"@type": "Question", "name": "Do the Craft apps open Office files?", "acceptedAnswer": {"@type": "Answer", "text": "Several do: DeckCraft opens and saves PowerPoint, GridCraft Excel and CSV, WordCraft Word, and PhotoCraft opens Photoshop files."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>Each one says what it is for, the version installed in amux, and how many tools it gives your workers.</li>
   <li>Open an app right in the tab. Its files live in a shared folder, so what a worker saves there opens in the app for you.</li>
 </ol>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>What is Craft in amux?</h3>

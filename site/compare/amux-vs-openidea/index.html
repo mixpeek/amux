@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openidea.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#openidea-pick">OpenIDEA</a> if you want a free, fast IDE where you write and debug code yourself and hand tasks to agents in separate worktrees, reviewing each diff before it lands. Choose <a href="#amux">amux</a> if you want agents to keep working without you: they claim cards from a shared board, resume after usage limits, handle email, CRM and browser work, and report to a native iPhone app, on your own machine or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and OpenIDEA?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p>
     <p><strong><a href="https://github.com/l0ng-ai/openidea" target="_blank" rel="noopener">OpenIDEA</a></strong> is an open-source IDE that brings the IntelliJ IDEA keymap, tool windows and search-everything habits to a native Tauri app with a Rust core. It has code intelligence, refactoring, a debugger, Git, a terminal, and database and HTTP clients for 60+ languages, plus an Agents tool window that runs command-line coding agents as tasks. It is Apache-2.0, runs on macOS, Windows and Linux, and grew fast: created in October 2026, it had about 17,100 GitHub stars and version 0.1.63 on December 24.</p>

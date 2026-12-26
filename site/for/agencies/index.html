@@ -96,6 +96,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -142,6 +145,7 @@
 
     <p>Software agencies building with AI agents face a coordination problem that solo developers don't: each client project needs its own agent fleet, approval workflow, and progress visibility — while you're on calls, at client sites, or managing multiple teams simultaneously. amux is a self-hosted control plane designed for exactly this workload. It runs parallel Claude Code, Codex CLI, or Gemini CLI sessions across multiple client projects simultaneously, with per-project cost tracking, a shared kanban board, built-in CRM for client contacts, and a native iOS app for monitoring and approving actions from anywhere. Agencies using amux report running 3-5× more parallel work than single-session approaches, with overnight agent runs completing client deliverables while the team sleeps.</p>
 
+    <figure class="vx" data-scene="versus" data-topic="freelance" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2>What agencies use amux for</h2>
     <ul>
       <li><strong>Run parallel coding sessions per client project</strong> — isolate each client's agents in separate amux projects with separate session groups. Agents never touch another client's files. The kanban board shows all sessions grouped by project, so you can filter to a single client's work without noise from others.</li>

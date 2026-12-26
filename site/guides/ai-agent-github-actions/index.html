@@ -94,6 +94,9 @@
   <meta name="twitter:description" content="Use the amux REST API to fire a named Claude Code worker from any GitHub event — PR opened, test failed, issue filed. Event-driven AI coding at fleet scale.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -144,6 +147,7 @@
 
     <p>The new canonical worker-send route (<code>POST /api/sessions/&lt;worker-name&gt;/send</code>) makes a named amux agent addressable from any external system — a curl command in an Actions step, a webhook handler, a Zapier action, or a custom script. Sends to a rate-limited worker hold automatically until the limit is released, so your workflow never loses a task mid-run.</p>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>How event-driven AI agents work</h2>
 
     <p>The pattern has three components:</p>

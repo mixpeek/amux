@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="How to make Claude Code agents discover peers, delegate tasks, and coordinate work via REST API.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>Agent-to-Agent Orchestration</span></div>
     <h1>Agent-to-Agent Orchestration</h1>
 <p class="subtitle">Agents discover peers and delegate work without being told how.</p>
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2>How it works</h2>
 <p>Every session gets <code>$AMUX_SESSION</code> (its own name) and <code>$AMUX_URL</code> injected at startup. A global memory file gives every agent the full REST API reference.</p>
 <h2>Key API calls</h2>

@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Modernize legacy codebases module-by-module with parallel AI coding agents.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Legacy Code Modernization</h1>
 <p class="subtitle">Tackle technical debt with a fleet of agents.</p>
 <p>Legacy code is intimidating. Break it into modules, assign each to an agent, and let them modernize in parallel — updating patterns, adding types, replacing deprecated APIs, and writing tests.</p>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>Keeping long-running tasks going</h2>
 <p>Modernizing a large module can exhaust Claude Code's context window. Claude Code compacts its own context, amux lets you set the threshold, and amux resumes agents after usage limits, so agents keep making progress through days-long refactoring work. Stall detection alerts you if one stops.</p>
 <div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash

@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="amux stores all agent data in SQLite. The Database tab lets you run SQL queries directly: find stuck tasks, count sessions by provider, or pull a weekly report.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
       <strong>Quick answer:</strong> amux stores all agent data — sessions, board issues, notes, schedules, CRM contacts, calendar events — in a local SQLite database at <code>~/.amux/amux.db</code>. The Database tab in the amux dashboard gives you a full SQL workbench to query it directly: find stuck tasks, count sessions by provider, or pull a weekly activity report. No external tool required.
     </div>
 
+    <figure class="vx" data-scene="lid" data-topic="data" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>What Data amux Stores</h2>
     <p>Every action amux takes — starting a session, creating a board issue, saving a note, sending an email — writes to <code>~/.amux/amux.db</code>. The database is the single source of truth for your entire AI engineering operation. Key tables:</p>
 

@@ -111,6 +111,9 @@
   <meta name="twitter:description" content="amux is a runtime control plane for running Claude Code agents. LangChain is a Python SDK for building agent logic. They answer different questions. Here&#x27;s the full breakdown.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -158,6 +161,7 @@
       <strong>Quick answer:</strong> amux manages live agent processes on your machine: usage-limit resume, board coordination, phone monitoring, overnight operation. LangChain is a Python SDK for composing agent logic: tool calls, chains, retrievers. They sit at different layers and many teams use both.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>What each tool actually is</h2>
     <p><strong>amux</strong> is a self-hosted control plane for AI agent teams. It runs Claude Code, Codex CLI, or Gemini CLI sessions in isolated tmux windows, aggregates all sessions into one web dashboard, and keeps agents going through usage limits: delivery is held and resumes at the provider's reset, and on macOS every worker comes back in its own conversation after a reboot. It also ships built-in coordination primitives: a kanban board with atomic task claiming, a CRM, Gmail, a browser controller, and a scheduler. Single Rust binary, zero external dependencies.</p>
     <p><strong>LangChain</strong> is a Python (and JavaScript) SDK for building agent logic: composing sequences of LLM calls, tool invocations, retrievers, and memory into chains or graphs. LangGraph, LangChain's graph-based extension, lets you define agent state machines with conditional routing. LangSmith provides tracing and evaluation. The framework handles what the agent does; it doesn't manage the process running it.</p>

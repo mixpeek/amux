@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="How to run AI coding agents overnight, resume them after usage limits, and wake up to completed features.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -72,6 +75,7 @@
 <p class="subtitle">The economics of autonomous overnight development.</p>
 <p class="correction"><em>Correction, 2026-10-29: the amux server does not restart crashed agent processes today. It resumes agents after usage limits, restarts its own server process through launchd or systemd, and on macOS brings every worker back after a reboot. An optional macOS script restarts crashed Claude Code workers; it is not installed by default.</em></p>
 <p>A developer reported waking up to a fully tested REST API. Total cost: $3.47 in API tokens. The catch? It only works if your agents keep going at 3am.</p>
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
 <h2>The reliability problem</h2>
 <p>Claude Code sessions stop in predictable ways: usage limits, full context windows, tool-approval prompts, and stalls. Without a plan for each, your overnight agent is idle by midnight.</p>
 <h2>Recovery changes the equation</h2>

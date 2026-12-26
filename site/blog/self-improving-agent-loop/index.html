@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="One command scaffolds a closed orchestrator loop: parallel agents, a verify gate, and a constraints note that accumulates lessons across runs. The swarm gets smarter every tick.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>The Self-Improving Agent Loop: How amux Gets Smarter Every Run</h1>
     <p class="subtitle">One command. Parallel agents. A verify gate. A constraints note that accumulates lessons. Run 50 is smarter than run 1 — automatically.</p>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2>The Problem with Agent Swarms</h2>
     <p>Running agents in parallel is solved. The hard part is making them <em>learn</em> from each run without retraining a model. Most setups do the same thing on run 50 as they did on run 1. The context window closes, the lessons disappear, and you're back to square one.</p>
     <p>amux solves this with a three-part structure: a mission note, a state note overwritten every tick, and a constraints note that only ever grows. The constraints note is the memory. Every run appends what it learned. The next run loads it before doing anything else.</p>

@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="After running 30+ Claude Code agents continuously for months, we catalogued every failure mode. Most are deterministic, not random — and all are recoverable.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -74,6 +77,7 @@
 
     <p>We built <a href="https://github.com/mixpeek/amux">amux</a> to run dozens of Claude Code agents in parallel. Its original Python watchdog checked every session every 60 seconds, parsing raw tmux output to detect state. Over months of running agents 24/7 across real codebases, we catalogued every failure mode we hit. Here&rsquo;s the full list, what causes each one, and what actually fixes it.</p>
 
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2>1. The thinking block corruption</h2>
     <p>This is the worst one. The session emits <code>redacted_thinking &hellip; cannot be modified</code> in the terminal and becomes completely unrecoverable. No amount of retrying or continuing will fix it &mdash; the conversation state is corrupted.</p>
     <p><strong>When it happens:</strong> Extended thinking blocks + context compaction. When Claude Code compacts a conversation that contains extended thinking, the serialization can corrupt the thinking block references. It&rsquo;s deterministic &mdash; once the compacted state is written, every subsequent API call fails with the same error.</p>

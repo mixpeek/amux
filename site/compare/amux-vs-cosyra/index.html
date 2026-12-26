@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-cosyra.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#cosyra">Cosyra</a> if you want to type to a coding agent from your phone: native iPhone and Android apps open a terminal into a 2 vCPU Ubuntu VM with Claude Code, Codex, OpenCode and Antigravity CLI preinstalled, from $20/mo for 120 workspace hours. Pick <a href="#amux">amux</a> if you want a team of agents working while you are away: a shared kanban board, usage-limit recovery and a scheduler, steered from a dashboard or the iPhone app, on a dedicated <a href="/cloud/">amux Cloud</a> server that runs 24/7 from $39/mo, or self-hosted free.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and Cosyra?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://cosyra.com/" target="_blank" rel="noopener">Cosyra</a></strong> calls itself a mobile cloud terminal for AI coding agents. Its iPhone and Android apps open a terminal into your own cloud workspace: an Ubuntu virtual machine with Claude Code, Codex CLI, OpenCode and Antigravity CLI preinstalled and 30 GB of persistent storage. You bring your own Anthropic, OpenAI, Google or OpenRouter key, and Cosyra charges for the workspace. It also has a web client, and it can hand a Claude Code or Codex session from your laptop to your phone with a QR code. It launched on Product Hunt in April 2026.</p>

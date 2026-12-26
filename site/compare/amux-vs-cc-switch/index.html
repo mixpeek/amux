@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-cc-switch.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#ccswitch">CC Switch</a> if you want to change which API provider and model Claude Code, Codex or Gemini CLI uses in one click, and keep MCP servers, skills and prompts in sync across tools. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: many long-lived agents that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, steered from your phone. You can also run both, since CC Switch edits the same config files the CLIs amux runs read.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and CC Switch?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://github.com/farion1231/cc-switch" target="_blank" rel="noopener">CC Switch</a></strong> (farion1231/cc-switch, MIT, about 158,900 GitHub stars, Rust and Tauri, v4.0.47 on December 2, 2026) is a desktop app for Windows, macOS and Linux that manages the configuration of a dozen coding CLIs: Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi and more. You pick a provider from 90+ presets, enter a key and switch; only the endpoint, key and model change, and your own hooks and settings stay. On macOS it installs with <code>brew install --cask cc-switch</code>.</p>

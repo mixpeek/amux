@@ -145,6 +145,9 @@
   <meta name="twitter:description" content="Organize your AI coding agents into groups. Each group gets shared memory, environment variables, an isolated board view, and a live summary dashboard. Run specialized sub-teams within your fleet.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -214,6 +217,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what-is-a-group">What is a group in amux?</h2>
 
     <p>Groups are one of the eight core primitives in amux: <strong>board, workers, schedulers, filesystem, groups, memories, environment, and messages</strong>. Every other primitive is scoped by the group boundary &mdash; memory lookups, environment variable inheritance, board views, and gate checks all respect the group namespace.</p>

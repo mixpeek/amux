@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="How AI/ML engineers use amux for parallel experiment running and model evaluation.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -65,17 +68,16 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-<link rel="stylesheet" href="/ix/ix.css?v=20261224b">
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/lanes-2.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/solutions/">Solutions</a> <span class="sep">›</span> <span>amux for AI/ML Engineers</span></div>
     <h1>amux for AI/ML Engineers</h1>
 <p class="subtitle">Run experiments in parallel. Evaluate multiple approaches at once.</p>
-<figure class="ix" data-ix="workers" data-preset="dev-terminal" aria-label="An eval worker compares a new checkpoint to last week's while another worker asks before deleting duplicate training rows."><p class="ix-static">An eval worker compares a new checkpoint to last week's while another worker asks before deleting duplicate training rows.</p></figure>
+<figure class="vx" data-scene="versus" data-topic="data" data-label="Slide from one worker to six."><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
 <p>Use conversation forking to try different model architectures from the same base. Each agent evaluates a different approach, runs benchmarks, and reports results to the board.</p>
 <div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
 # then open https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a></div>
   </main>
-  <script src="/ix/presets.js?v=20261224b" defer></script><script src="/ix/ix.js?v=20261224b" defer></script>
 <footer class="site-foot">
   <div class="site-foot-inner">
     <div class="site-foot-brand">

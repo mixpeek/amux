@@ -35,6 +35,9 @@
   <meta name="twitter:image" content="https://amux.io/og/guides-best-claude-code-session-managers-2026.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -121,6 +124,7 @@
     </nav>
 
     <!-- ─── WHY SESSION MANAGERS ─── -->
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2 id="why-session-managers">Why Claude Code Needs Session Management</h2>
 
     <p><a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank" rel="noopener">Claude Code</a> is a single-session tool by design: one terminal, one conversation, one agent. The problem is that most real engineering work is parallel. You have a bug to fix on one branch, a feature to build on another, tests to generate, and documentation to update, none of which depend on the others. Running them sequentially means leaving 80% of your Claude Code quota untouched while work piles up.</p>

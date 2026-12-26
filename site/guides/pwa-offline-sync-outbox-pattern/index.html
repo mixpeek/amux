@@ -98,6 +98,9 @@
   <meta name="twitter:description" content="One global fetch interceptor instead of wrapping 93 call sites. Covers retry taxonomy, exactly-once delivery, and why Background Sync API fails on iOS.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -165,6 +168,7 @@
       </ul>
     </nav>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="problem">The problem: 93 call sites, silent loss</h2>
 
     <p>amux is a PWA — installable on iPhone and Android — that manages fleets of Claude Code, Codex, and Gemini CLI coding agents running on a developer's machine. The dashboard is the control plane: you send prompts, move board cards, steer sessions, and approve actions from your phone.</p>

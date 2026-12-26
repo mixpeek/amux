@@ -88,6 +88,9 @@
   <meta name="twitter:image" content="https://amux.io/og/guides-claude-code-hooks-cookbook.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -148,6 +151,7 @@
     </nav>
 
     <!-- ============ HOW HOOKS WORK ============ -->
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2 id="anatomy">How Hooks Work</h2>
     <p>Hooks are shell commands configured in <code>.claude/settings.json</code> that fire on specific events. The agent doesn&rsquo;t decide whether to run them &mdash; they execute unconditionally.</p>
 

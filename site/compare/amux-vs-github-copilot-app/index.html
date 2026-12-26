@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-github-copilot-app.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -88,6 +91,7 @@
       <strong>Short answer:</strong> pick the <a href="#copilot">GitHub Copilot app</a> if your work lives on GitHub and you already pay for Copilot: it starts agent sessions from issues, gives each one a worktree, and takes the pull request through review and CI without leaving the app. Pick <a href="#amux">amux</a> if you want to run Claude Code, Codex or Gemini CLI themselves on your own subscriptions, coordinate them on a shared board, steer every agent from a phone app, and keep them on an always-on server we can run for you at one flat price.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and the GitHub Copilot app?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p>The <strong><a href="https://docs.github.com/en/copilot/concepts/agents/github-copilot-app" target="_blank" rel="noopener">GitHub Copilot app</a></strong> is GitHub's desktop app for agent-driven development, announced at Microsoft Build in June 2026 and generally available for macOS, Windows and Linux since June 17. It is built on Copilot CLI. Each agent session runs on its own branch and git worktree, locally (optionally in a local sandbox) or in a GitHub cloud sandbox. Sessions run in Interactive, Plan or Autopilot mode with the model and reasoning effort you choose, and the app covers the GitHub side too: start from an issue, review the diff, check CI and merge the pull request. It adds Projects that coordinate work across repositories, Automations that run saved tasks on a schedule, Canvases shared between you and the agent, MCP servers and skills, and computer use on macOS and Windows.</p>

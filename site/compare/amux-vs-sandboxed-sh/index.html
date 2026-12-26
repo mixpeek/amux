@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="Compare amux and sandboxed.sh for self-hosted AI agent orchestration. amux: direct machine access, Rust binary, phone dashboard, usage-limit resume.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -79,6 +82,7 @@
       <strong>Quick answer:</strong> sandboxed.sh runs agents in isolated Linux workspaces, which gives strong execution isolation at the cost of more infrastructure. amux runs agents as tmux sessions directly on your machine: one Rust binary, no containers, usage-limit resume, phone dashboard, and a full built-in kanban board. If you want to run your own trusted coding agents on an existing codebase with minimal setup, amux is the lower-friction choice.
     </div>
 
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2 id="what-is-each">What each tool is</h2>
     <p><strong>sandboxed.sh</strong> (Open Agent) provisions isolated Linux workspace environments for running AI agents. Each agent run gets its own clean workspace, which provides strong isolation for untrusted or security-sensitive workloads. It has a web dashboard and mobile app for monitoring.</p>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team directly on your own machine. It launches Claude Code, OpenAI Codex CLI, or Gemini CLI as tmux sessions, monitors them with stall detection, resumes them after usage limits, and exposes a web dashboard at <code>localhost:8824</code> and an iOS app. One Rust binary. No containers. No external dependencies.</p>

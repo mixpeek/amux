@@ -80,6 +80,9 @@
   <meta name="twitter:description" content="Nine sequential steps from a single session to a self-coordinating fleet, each step tied to the amux component that makes it work for every session you spin up afterward.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -208,6 +211,7 @@ your-repo/.claude/rules/ # scoped rules: one file per concern (css.md, deploy.md
       <div class="bu-why"><strong>Why it scales:</strong> the meta-level you manage is the ledger and its filters, not terminals. Ten sessions read like a team standup, not ten screens.</div>
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>The build-up in one paragraph</h2>
     <p>Instructions live in versioned files every agent reads (1). Sessions are hires with a recorded model and directory (2). Work lives on a shared, gated board that agents move honestly (3, 4). Sessions coordinate through stamped messages, peeks, and steering (5), structured by dependency and reviewer edges (6). Autonomy drains the queue inside those rails (7), schedules cover the recurring (8), and the dashboard is where you manage the meta-level (9).</p>
 

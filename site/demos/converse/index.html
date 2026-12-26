@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Converse in amux?", "acceptedAnswer": {"@type": "Answer", "text": "Converse is a voice conversation with one worker. You can ask what it is doing, give it a task, or have the voice steer it for its next turn, hands free, from the dashboard or the iPhone app."}}, {"@type": "Question", "name": "Does talking interrupt the worker?", "acceptedAnswer": {"@type": "Answer", "text": "No. Questions go to a companion beside the worker, so the worker keeps its place. The voice types into the worker, or queues a steer for its next turn, only when you ask it to."}}, {"@type": "Question", "name": "Which voice engine does it use?", "acceptedAnswer": {"@type": "Answer", "text": "OpenAI Realtime when the server has an OpenAI API key, and free browser speech otherwise. On iPhone a call keeps going with the phone locked."}}, {"@type": "Question", "name": "Are conversations saved?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Each conversation keeps its transcript and tool calls for 30 days by default, and you can search across all of them."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>Conversation history keeps every call. Open one to read the transcript and the log of what the voice looked up or changed.</li>
   <li>Search what was said, done and called across conversations, and set the voice, personality and idle timeout per worker.</li>
 </ol>
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>What is Converse in amux?</h3>

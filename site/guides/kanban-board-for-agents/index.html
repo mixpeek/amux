@@ -154,6 +154,9 @@
   <meta name="twitter:description" content="How amux&#x27;s SQLite-backed kanban board coordinates parallel AI agents without duplicated work — atomic claiming, status lifecycle, iCal sync, and REST API reference.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -203,6 +206,7 @@
       <strong>Core mechanism:</strong> The claim endpoint is an atomic SQLite compare-and-swap. Even with 20 agents racing for the same queue, each task is assigned exactly once. If a task is already claimed, the call returns 409 and the agent moves to the next available task. No Redis, no external coordination service.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>Why a kanban board is essential for multi-agent coordination</h2>
     <p>The naive alternative — hardcoding which agent gets which task — breaks at 5+ agents. You can't predict which agent will finish first, which will get stuck, or which task will expand in scope. A shared queue with atomic claiming lets agents self-organize around available work.</p>
 

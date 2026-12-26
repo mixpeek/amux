@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-codeagentswarm.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#codeagentswarm">CodeAgentSwarm</a> if you want a desktop app for Mac, Windows or Linux that runs any of twelve coding CLIs in one window, with live diffs, notifications, one searchable history across every agent and a daily quota budget per provider, and you are fine with closed-source beta software. Pick <a href="#amux">amux</a> if you want to run an AI engineering team that keeps working without you: agents on a shared kanban board that resume after usage limits on their own, a scheduler that runs whether or not an app is open, CRM, email and browser automation, a native iPhone app, source you can read and self-host, and an always-on server we run for you at one flat price.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what">What are amux and CodeAgentSwarm?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://www.codeagentswarm.com/en" target="_blank" rel="noopener">CodeAgentSwarm</a></strong> is a desktop app for macOS 12+, Windows 10/11 and Linux that runs several coding CLIs as independent terminals in one workspace. It supports twelve: Claude Code, Codex CLI, Antigravity CLI, OpenCode, Kimi Code, Grok Build, Cursor Agent, Muse Code, Pi, Devin CLI, GitHub Copilot CLI and Cline. It adds desktop notifications, live diffs per terminal, a git worktree per session, a Turbo mode that auto-approves routine operations, a kanban board agents update over MCP, and one searchable conversation history across every agent. Version 2.4.0 added coordinator agents that split a goal into worker sessions and a daily budget per provider; 2.5.0 added scheduled conversations. It is closed source and in open beta.</p>

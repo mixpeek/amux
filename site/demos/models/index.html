@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I run a local model in amux?", "acceptedAnswer": {"@type": "Answer", "text": "Install Ollama on the machine amux runs on and pull a model; the Models tab lists it under This server. A browser, the iPhone app or the Mac app can also run models on its own device: turn on Run models on this device in that window."}}, {"@type": "Question", "name": "Can a worker or an app use the model?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. They call POST /api/inference/run with a target, a task (classify or generate), the input and, for classification, the labels. Every target answers in the same shape, and GET /api/inference/targets lists what is available."}}, {"@type": "Question", "name": "Does my text leave my machine?", "acceptedAnswer": {"@type": "Answer", "text": "Not for these targets. The server target runs Ollama on your own machine, and a device target runs the model inside that device's browser engine with transformers.js."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>Type a sentence and the labels, pick a target and a model, and Run. Here a 135M-parameter model on the server labels a complaint negative in about half a second.</li>
   <li>Run on every target compares them side by side, and the API call to copy is right below for a worker or an app.</li>
 </ol>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>How do I run a local model in amux?</h3>

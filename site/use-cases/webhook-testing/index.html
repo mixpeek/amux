@@ -13,6 +13,9 @@
   <link rel="stylesheet" href="/nav.css?v=20261224">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -57,6 +60,7 @@
 
     <p>The command now exits with a message and does nothing. amux has one supported way to share a local app, the Apps tab. For anything else, a dedicated tunnel tool is the better fit.</p>
 
+    <figure class="vx" data-scene="relay" data-topic="ops" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>What to use instead</h2>
     <ul>
       <li><strong>Share a local app or file from amux:</strong> open the Apps tab, or run <code>amux publish PORT</code> (anyone with the link) or <code>amux publish --internal PORT</code> (only you, inside amux). Anything an agent adds stays pending until you approve it, and you can revoke a link at any time.</li>

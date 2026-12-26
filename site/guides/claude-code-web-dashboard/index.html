@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -88,6 +91,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what-you-get">What the Dashboard Shows</h2>
     <p>Claude Code itself has no web interface. It runs in your terminal and that is where its output lives. When you run multiple Claude Code sessions (which most serious users do), keeping track of them means switching between terminal tabs, running <code>tmux</code> commands, or losing track of what ran where.</p>
     <p>amux solves this by running a local web server alongside your Claude Code sessions. Open <code>http://localhost:8824</code> in any browser and you see:</p>

@@ -104,6 +104,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -154,6 +157,7 @@
 
     <p>amux is a self-hosted control plane for AI agent teams. It launches and monitors simultaneous AI coding sessions across every repository your team owns — with a shared kanban board for task coordination, event-sourced execution logs for compliance, and CLAUDE.md&ndash;enforced code quality standards. One Rust binary. Zero external services. Deploy on a VM inside your VPC. 503+ GitHub stars, MIT + Commons Clause licensed.</p>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2>What enterprise engineering teams are solving with AI agents in 2026</h2>
     <p>The question most engineering leaders are navigating right now is not whether to use AI coding agents — it is how to use them at team scale without losing code quality, introducing security risk, or creating an ungoverned shadow-IT situation where individual engineers run agents however they prefer.</p>
     <p>The failure mode at enterprise scale: individual engineers run Claude Code locally in ad-hoc sessions. There is no shared visibility into what agents are working on. Two agents touch the same file. One runs against production credentials because the dev had an open shell. A session fails overnight and nobody knows. The agent commits directly to main because YOLO mode was on. There is no audit trail when a compliance team asks "what exactly did the AI change and why?"</p>

@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="How to use AI agents to automate browser tasks with real Chrome sessions — not brittle headless Playwright. amux&#x27;s live-Chrome backend uses your saved auth profiles so agents can access any site you&#x27;re already logged into.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -79,6 +82,7 @@
       <strong>Quick answer:</strong> To use an AI agent to automate browser tasks, you need a backend that carries your existing login sessions into the automated browser. Headless Playwright starts fresh every time &mdash; no cookies, no auth. amux&rsquo;s live-Chrome backend saves your auth profiles (cookies + session tokens) and loads them into every agent run. The agent calls <code>POST /api/browser/agent</code> with a plain-English task description, drives your real Chrome session, and returns the result. No re-login. No CAPTCHA. No blocked requests.
     </div>
 
+    <figure class="vx" data-scene="sorter" data-topic="default" data-label="Watch the usual ones file themselves. Decide the odd one." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/sorter-tall.svg?v=20261226"><img src="/ix/art/sorter-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Papers ride a belt through amux. The usual ones are filed, and the odd one goes to a desk with a question for a person."></picture></div><figcaption>Watch the usual ones file themselves. Decide the odd one.</figcaption></figure>
     <h2 id="headless-trap">The headless trap: why most AI agent browser automation is brittle</h2>
     <p>The default approach for AI agent browser automation is to launch a Playwright browser in headless mode, navigate to the target URL, and let a vision model or DOM-reader drive the interaction. On paper, this sounds straightforward. In practice, it fails on the first step of almost every real-world task: the login page.</p>
     <p>Headless Playwright starts a fresh, anonymous browser process every time. This means:</p>

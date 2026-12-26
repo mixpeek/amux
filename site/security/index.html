@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="What amux Cloud can and cannot access: one dedicated server per customer, Stripe for payment, a browser-hashed password, usage counts with no content, and how deletion works. Self-hosted amux sends us nothing.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -75,6 +78,7 @@
     <p><strong>Short answer:</strong> self-hosted amux runs on your machine and sends us nothing. On amux Cloud you get your own dedicated server, and your code, prompts, files and model keys stay on it. The amux team can reach your server's hardware through our hosting provider, and our signup service reads an hourly usage report made only of counts and yes/no answers. Everything below says exactly what that means. To take everything with you, see <a href="/own-your-data/">You own your data</a>.</p>
     <p>We hold no security certifications and have had no third-party audit. The server code is public, so you can check every claim on this page in the <a href="https://github.com/mixpeek/amux">amux repository</a>.</p>
 
+    <figure class="vx" data-scene="lid" data-topic="security" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>Self-hosted amux</h2>
     <ul>
       <li>There is no amux account, and amux sends us no usage data, analytics or crash reports.</li>

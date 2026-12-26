@@ -27,6 +27,9 @@
   <meta name="twitter:description" content="How to securely manage secrets for AI coding agents. Encrypted, scoped credentials delivered at launch — never in prompts, never in plain-text files.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -99,6 +102,7 @@
     </ol>
   </nav>
 
+    <figure class="vx" data-scene="lid" data-topic="security" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
   <h2 id="why-agents-are-different">Why Agents Are Different from Human Developers</h2>
 
   <p>A human developer with a .env file knows not to log secrets, commit them to git, or paste them into chat. AI coding agents don't have that intuition — they treat files in the working directory as readable context, they may reference environment variables in code comments, and their conversation logs are persistent records that could include anything that appeared in context.</p>

@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="A real walkthrough of using an agent fleet to compress a sprint: parallel features, automated tests, and overnight runs.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/blog/">Blog</a> <span class="sep">›</span> <span>How I Completed a 2-Week Sprint in 48 Hours</span></div>
     <h1>How I Completed a 2-Week Sprint in 48 Hours</h1>
 <p class="subtitle">A concrete walkthrough — not a hype piece — of what parallel agents actually delivered.</p>
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
 <h2>The Setup</h2>
 <p>I had a 2-week sprint with 8 tickets: 3 new features, 2 bug fixes, 2 refactoring tasks, and a test coverage requirement (bring coverage from 45% to 70%). Normally this is a full sprint's worth of work for one developer. I ran it over a weekend with an amux agent fleet.</p>
 <p>This isn't a story about AI magic. It's a story about task decomposition, good specifications, and letting agents run overnight while I slept.</p>

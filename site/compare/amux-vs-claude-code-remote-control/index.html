@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-code-remote-control.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> use <a href="#remote-control">Claude Code Remote Control</a> if you run Claude Code on a computer you keep on and want to pick up those sessions from the Claude app on your phone, with nothing extra to install. Use <a href="#amux">amux</a> if you want to run a team of agents (Claude Code, Codex and Gemini CLI) that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, on your own server or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
     <h2 id="what">What are amux and Claude Code Remote Control?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://code.claude.com/docs/en/remote-control" target="_blank" rel="noopener">Remote Control</a></strong> is part of Anthropic's Claude Code. It connects a Claude Code session on your machine to claude.ai/code, the Claude app for iOS and Android, the Claude desktop app or VS Code. You start it three ways: <code>claude remote-control</code> (or <code>claude rc</code>) waits in a terminal for sessions started from your other devices; <code>claude --remote-control</code> opens a normal local session that you can also drive remotely; and <code>/remote-control</code> (or <code>/rc</code>) hands an existing session over with its history. You connect by URL or QR code. The code, files and tools stay on your machine.</p>

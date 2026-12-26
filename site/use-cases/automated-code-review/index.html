@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Run parallel Claude Code agents to review PRs for security bugs, logic errors, and missing tests — one agent per PR, multiple dimensions in parallel.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
 
     <p>Most teams can not review every PR as thoroughly as they would like. Human reviewers have bandwidth limits, context switches are expensive, and security or performance issues get missed. AI code review agents fix this: run one agent per PR, multiple dimensions in parallel, and give human reviewers a structured first-pass report before they open the diff.</p>
 
+    <figure class="vx" data-scene="branches" data-topic="review" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>What an AI review agent checks</h2>
 
     <p>A Claude Code review agent reads the PR diff, examines the surrounding codebase context, and reports findings across multiple dimensions:</p>

@@ -16,9 +16,13 @@
 // The brand layer (since 2026-12-24): every page loads /stage.css last, so it wins
 // over the page's own styles, and serves its fonts from amux.io. Content pages
 // carry a print from /art/prints/ in a side rail (.rail; site.js adds the table of
-// contents), and section indexes carry one as a banner. --fix adds all of it, so
+// contents). --fix adds all of it, so
 // a page copied from an old one comes out on brand. The art, the colors and the
 // reasons are in amux-GTM brand/THESIS.md; stage.css is generated there.
+//
+// Interactive figures (since 2026-12-26): every page carries one animated vector scene
+// a visitor can play with. scripts/site-scenes.mjs picks it from the page's subject
+// and --fix places it; the check fails a page without one.
 //
 // The homepage is the one allowed variant: it renders the star count inside
 // .nav-stars. Pages in BOOK_A_CALL add a Book a call button before GitHub.
@@ -27,6 +31,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sceneProblem, placeScene } from './site-scenes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.join(ROOT, 'site');
@@ -55,7 +60,6 @@ const PRINTS = {
   glossary: ['dial'], 'use-cases': ['converge', 'handoff'], for: ['hours', 'sunrise'], lists: ['rank'],
   solutions: ['lanes'], features: ['sunrise', 'handoff'],
 };
-const INDEX_PRINTS = { guides: 'handoff-wide', compare: 'lanes-wide', blog: 'sunrise-wide', glossary: 'handoff-wide', 'use-cases': 'hours-wide', for: 'sunrise-wide', lists: 'hours-wide' };
 // Single pages with a plain <main>, by name.
 const SINGLE_PRINTS = { docs: 'handoff-2', cloud: 'sunrise-1', faq: 'dial-2', security: 'converge-4', 'own-your-data': 'converge-2', press: 'lanes-4', privacy: 'dial-3', terms: 'dial-4' };
 const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -64,7 +68,6 @@ const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 export function expectedPrint(rel, html) {
   const [section, slug, file] = rel.split('/');
   const img = (name, w, h, cls) => `<img class="${cls}" src="/art/prints/${name}.svg" width="${w}" height="${h}" alt="">`;
-  if (slug === 'index.html' && INDEX_PRINTS[section]) return img(INDEX_PRINTS[section], 2400, 720, 'idx-print');
   if (slug === 'index.html' && SINGLE_PRINTS[section] && /<main(?: class="has-rail")?>/.test(html)) return `<aside class="rail"><div class="rail-in">${img(SINGLE_PRINTS[section], 1200, 900, 'rail-print')}</div></aside>`;
   // A page with a product figure, its own <main> class or its own body class has its own layout.
   if (file !== 'index.html' || !PRINTS[section] || !/<main(?: class="has-rail")?>/.test(html) || /<body[^>]+class=/.test(html) || html.includes('<figure class="fig"') || html.includes('<figure class="ix')) return '';
@@ -142,6 +145,8 @@ export function problems(rel, html) {
   if (sheets[sheets.length - 1] !== BRAND_CSS) out.push(`/stage.css?v=${ASSET_V} is not the last stylesheet in <head>`);
   const print = expectedPrint(rel, html);
   if (((html.match(PRINT_RE) || [''])[0]).trim() !== print) out.push('print differs from expectedPrint()');
+  const scene = sceneProblem(rel, html);
+  if (scene) out.push(scene);
   if (/<html[^>]*\sdata-theme=/.test(html)) out.push('<html> hardcodes data-theme (site.js decides)');
   return out;
 }
@@ -164,7 +169,7 @@ export function fix(rel, html) {
   add.push(siteJs(rel));
   if (!html.split('</head>')[0].includes('href="/nav.css')) add.push(navCss(rel));
   add.push(BRAND_CSS);
-  return html.replace('</head>', add.map(l => '  ' + l).join('\n') + '\n</head>');
+  return placeScene(rel, html.replace('</head>', add.map(l => '  ' + l).join('\n') + '\n</head>'));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

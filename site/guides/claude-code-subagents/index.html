@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="What Claude Code subagents are, when they help, when they hurt, and how they relate to running parallel Claude sessions with amux.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -90,6 +93,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2 id="what">What Is a Claude Code Subagent?</h2>
     <p>A <strong>Claude Code subagent</strong> is a specialized AI assistant you define as a markdown file with YAML frontmatter. The parent Claude session can delegate work to it via the <code>Task</code> tool, the subagent runs in its own fresh context window with its own system prompt and (optionally) a restricted toolset, and it returns a single text reply to the parent.</p>
     <p>The point is not to add more intelligence. Subagents use the same underlying model as the parent. The point is <strong>context isolation</strong>: keep the parent session focused, hand off noisy or specialized work, get back a clean summary, and continue.</p>

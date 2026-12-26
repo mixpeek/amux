@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="amux keeps Claude Code agents going through usage limits and restarts: delivery is held and resumes at the provider&#x27;s reset, the OS service restarts the server, and on macOS every worker comes back after a reboot.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
       <p style="margin:0"><strong>Does amux restart Claude Code agents automatically?</strong> Not when an agent process crashes. Restarting a crashed agent process is not built into the amux server today. On macOS, an optional script, <code>scripts/tmux-watchdog.sh</code>, restarts crashed Claude Code workers; it runs as a separate launchd job that the installer does not set up. Nothing does this on Linux or for other providers. amux does resume agents after usage limits, restarts its own server through launchd or systemd, brings every worker back after a macOS reboot, and alerts you when board work or a goal stalls.</p>
     </div>
 
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2>The ways an unattended agent stops</h2>
     <p>Most people running several Claude Code agents overnight hit the same handful of stops. Here is what amux does about each one today, and where it leaves the job to you.</p>
 

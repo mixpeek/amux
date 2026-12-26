@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-nodeterm.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#nodeterm-pick">nodeterm</a> if you work at your desk and want every terminal, agent, editor and diff laid out on one map you can see at a glance. Choose <a href="#amux">amux</a> if you want the agents to keep going while you are away: a server with a shared task board, a scheduler and work that continues after a usage limit resets, steered from any browser or the iPhone app.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and nodeterm?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, with a web dashboard, an iPhone and iPad app and a Mac app.</p>
     <p><strong><a href="https://github.com/eneskirca/nodeterm" target="_blank" rel="noopener">nodeterm</a></strong> is an Electron desktop app, source-available under BUSL-1.1, with about 2,600 GitHub stars. You right-click its canvas to open a terminal or an agent, each in its own tmux session, and place it beside sticky notes, editors, diffs and web views. Hooks drive RUNNING and NEEDS YOU badges, subagents appear as cards with live transcripts, and every project doubles as a kanban board whose cards are the live sessions. A Server Edition serves the same canvas to a browser from a Linux box.</p>

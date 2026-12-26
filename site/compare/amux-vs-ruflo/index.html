@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-ruflo.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#ruflo">Ruflo</a> if you want one Claude Code or Codex session to coordinate a swarm of specialized agents with shared memory, learning loops and a large plugin catalog. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: many long-lived agents that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, steered from your phone. They also work together, since Ruflo loads in any Claude Code session amux runs.
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What are amux and Ruflo?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://github.com/ruvnet/ruflo" target="_blank" rel="noopener">Ruflo</a></strong> (ruvnet/ruflo, formerly claude-flow, MIT, about 82,800 GitHub stars, TypeScript, v3.82.0 on December 1, 2026) calls itself an agent meta-harness for Claude Code and Codex. You run <code>npx ruflo@latest init</code> in a project, which adds its agents, hooks, memory and MCP server, then ask Claude Code for something like "use a ruflo swarm to review this repo". The full install brings 98 agents, 60+ commands, 30 skills and a background daemon; the plugin route installs only the pieces you pick.</p>

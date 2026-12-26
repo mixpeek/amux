@@ -110,6 +110,9 @@
   <meta name="twitter:description" content="Complete Claude Code tutorial for 2026: install, first session, multi-agent parallel workflows, YOLO mode, mobile monitoring, and scaling to a full AI engineering team with amux.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -157,6 +160,7 @@
 
     <p>Claude Code is Anthropic's autonomous coding agent. You give it a task in plain English and it reads your codebase, writes code, runs tests, and commits changes. One session handles one task at a time. But real engineering backlogs have dozens of tasks — and that is where amux comes in. This tutorial covers both: Claude Code itself and the infrastructure for running it as a team.</p>
 
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2>What is Claude Code?</h2>
     <p>Claude Code is Anthropic's command-line coding agent. Unlike IDE-based assistants that suggest completions, Claude Code operates as an autonomous agent: you describe what you want, and it reads your codebase, writes code, runs tests, and commits changes. It runs in your terminal, uses your local tools (git, npm, pip, etc.), and works with any language or framework.</p>
     <p>One Claude Code session can hold an entire codebase in context, plan multi-step refactors, and execute them without constant hand-holding. The constraint is concurrency — by default, one session handles one task at a time. amux removes that constraint by running many sessions in parallel, each with its own git worktree and task, all monitored from a single dashboard you can check from your phone.</p>

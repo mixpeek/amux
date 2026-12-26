@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a sidecar in amux?", "acceptedAnswer": {"@type": "Answer", "text": "A sidecar is a named terminal beside a worker. It runs the same CLI as the worker (Claude Code, Codex or Gemini CLI), in the same folder, with the same model, rules and secrets, but on a conversation of its own."}}, {"@type": "Question", "name": "Does a sidecar interrupt the worker?", "acceptedAnswer": {"@type": "Answer", "text": "No. Nothing is delivered to a sidecar: the board, messages, steering and schedules never reach it, and it does not report as the worker. Use it for a side question or a quick check while the worker keeps going."}}, {"@type": "Question", "name": "How many sidecars can a worker have?", "acceptedAnswer": {"@type": "Answer", "text": "As many as you need. Each has its own name and can be renamed, stopped, started again or deleted, and its history is kept after it stops."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>New sidecar asks for a name and starts the worker&#x27;s CLI in a fresh terminal.</li>
   <li>Expand a sidecar to type into it: a side question, a quick check, a test run. The worker keeps going untouched.</li>
 </ol>
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>What is a sidecar in amux?</h3>

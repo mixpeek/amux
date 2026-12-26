@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Reach your self-hosted amux server from your iPhone, iPad or Mac over Tailscale with a browser-trusted HTTPS certificate. No public ports, no SSH exposure. Step-by-step setup, renewal and troubleshooting.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
 </div>
 <p>amux (amux.io, <a href="https://github.com/mixpeek/amux">github.com/mixpeek/amux</a>) is a self-hosted control plane for AI coding agents: Claude Code, Codex, Gemini CLI, OpenCode and Ollama models running side by side on your own Mac or Linux machine. Tailscale is the simplest way to reach that machine from your phone. This guide takes about 15 minutes and ends with <code>https://&lt;host&gt;.&lt;tailnet&gt;.ts.net:8824</code> opening on your iPhone with a valid padlock.</p>
 
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
 <h2>How it works</h2>
 <p>amux always serves HTTPS on port 8824. On first start it creates a self-signed certificate in <code>~/.amux/tls</code>, which is fine for <code>https://localhost:8824</code> but shows a warning everywhere else. Tailscale can issue a Let's Encrypt certificate for your machine's MagicDNS name. You write that certificate into <code>~/.amux/tls</code> yourself with <code>tailscale cert</code>. When amux starts, it looks for a <code>&lt;name&gt;.ts.net.crt</code> file with a matching <code>.key</code> and serves it to any client that connects by that exact name. Clients that connect by localhost or by IP address still get the self-signed certificate.</p>
 <p>amux does not request or renew the Tailscale certificate for you. That part is the <code>tailscale cert</code> command below.</p>

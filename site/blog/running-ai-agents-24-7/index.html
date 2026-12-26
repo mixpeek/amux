@@ -112,6 +112,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -159,6 +162,7 @@
     <p>An AI engineering team does not need to stop when you do. The practical ceiling on overnight runs has always been reliability: agents crash, context windows fill up, and prompts stall waiting for a human who has gone to bed. amux keeps agents going through usage limits and restarts: delivery is held and resumes at the provider's reset, and on macOS every worker comes back in its own conversation after a reboot. Stall detection flags work that stops moving, and the Telegram connector means your agents can reach you on your phone when something genuinely needs a decision. The result is a fleet that ships code while you sleep and hands you a morning summary over coffee.</p>
 
     <!-- ============================================================ -->
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2>The five failure modes of overnight AI runs</h2>
 
     <p>Understanding why agents stop is the first step to preventing it. Most overnight failures fall into one of five categories:</p>

@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="Run 5, 10, or 50+ AI coding agents in parallel. The complete playbook for task splitting, isolation, monitoring, and scaling.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -92,6 +95,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2 id="what">What Is Agentmaxxing?</h2>
     <p><strong>Agentmaxxing</strong> is the practice of running multiple AI coding agents in parallel to multiply developer throughput. Instead of working with one Claude Code session sequentially, you launch 5, 10, or 50+ agents simultaneously &mdash; each working on a separate task in an isolated git branch.</p>
     <p>The term emerged in early 2026 as CLI-based AI coding agents became reliable enough to run unsupervised. The core insight: AI agents are bottlenecked by API latency and sequential reasoning, not local compute. A single agent waits for API responses, types out diffs, and runs tests one-at-a-time. But five agents can do five tasks in the time one does one &mdash; with near-linear throughput scaling.</p>

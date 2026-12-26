@@ -53,6 +53,9 @@
   <meta name="twitter:description" content="Run parallel Claude Code agents across your Python monorepo: one per package, per test module, per migration. amux orchestrates them from a browser or phone.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -98,6 +101,7 @@
 
     <!-- EXP-083: top-of-page CTA — python-developers, September 2026 refresh, started 2026-09-07 -->
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>Why Python + amux Works</h2>
     <p>Python projects sprawl naturally: multiple packages in a monorepo, test suites measured in thousands of files, migration chains that take days to untangle. The answer to scale is parallelism — and amux brings that to the agent level. Instead of one <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> agent doing one thing, you run ten agents doing ten things at once, each aware of what the others are doing via a shared kanban board.</p>
 

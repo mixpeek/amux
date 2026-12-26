@@ -30,6 +30,9 @@
   <meta name="twitter:description" content="amux is a 4-crate Rust workspace that compiles to a single binary. No Docker, no config files. Commit a change — the auto-builder ships it within seconds.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -79,6 +82,7 @@
       <strong>Quick answer:</strong> amux is a <a href="https://github.com/mixpeek/amux">4-crate Cargo workspace</a> &mdash; <code>amux-server</code> (axum HTTP + REST + SSE), <code>amux-dashboard</code> (real static files: app.js, app.css, index.html, sw.js), <code>amux-core</code> (shared types), and <code>amux-cli</code> (Rust CLI). The workspace builds to one binary. A background launchd agent watches for new commits, rebuilds in ~60s, and the running server exits cleanly so launchd relaunches it with the new binary. SQLite is the only database. The only system dependency is tmux.
     </div>
 
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>What lives in the workspace</h2>
     <ul>
       <li><strong><code>crates/amux-server</code></strong> &mdash; axum HTTP server: REST API (~60 endpoints in <code>src/api/</code>, one module per family), SSE event streaming backbone, SQLite layer (<code>src/db/</code>), append-only SQL migrations (<code>migrations/</code>), orchestration jobs (<code>src/runtime_jobs/</code>)</li>

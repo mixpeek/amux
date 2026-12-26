@@ -121,6 +121,9 @@
   <meta name="twitter:description" content="The definitive comparison of AI coding agent SDKs. 4 platforms compared on language support, pricing, multi-agent orchestration, and production readiness.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -181,6 +184,7 @@
     </nav>
 
     <!-- ───────── Why ───────── -->
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why">Why Agent SDKs Matter</h2>
     <p>Using an AI coding tool interactively &mdash; typing prompts in <a href="https://code.claude.com/docs/en/overview" target="_blank" rel="noopener">Claude Code</a>, <a href="https://www.cursor.com/" target="_blank" rel="noopener">Cursor</a>, or <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex</a> &mdash; is powerful but fundamentally manual. You sit at a terminal or IDE, describe what you want, review the output, and iterate. This works for one task at a time.</p>
     <p>Agent SDKs let you <strong>program the agents themselves</strong>. Instead of typing prompts, you write code that creates agents, controls their tools, handles their output, chains them together, and runs them in CI/CD pipelines, production services, or custom applications. The shift from &ldquo;using AI tools&rdquo; to &ldquo;building with AI SDKs&rdquo; is the same as the shift from using a spreadsheet to writing software.</p>

@@ -128,6 +128,9 @@
   <meta name="twitter:description" content="See exactly what your Claude Code agent is doing in real time. amux&#x27;s plan strip, session peek panel, subagent switcher, and scrollback show the agent&#x27;s full output — from your browser or phone.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -177,6 +180,7 @@
 
     <p>When you run a Claude Code agent on a long task, you often have no idea what it's actually doing. It's working in a tmux terminal you've minimized, and unless you attach to that terminal, you're flying blind. You don't know whether it's making progress, waiting for a prompt, spinning in a loop, or has already finished and is waiting for you. amux solves this with a real-time monitoring layer: a session peek panel that streams live output, a plan strip that reads Claude Code's own task list, and — new in July 2026 — a subagent switcher that lets you inspect every subagent transcript individually.</p>
 
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2>The problem with monitoring Claude Code</h2>
 
     <p>Claude Code is a powerful coding agent, but its default monitoring story is minimal. It runs in a terminal, produces text output, and you watch it scroll. That works fine for a single short task you're sitting in front of. It breaks down as soon as you:</p>

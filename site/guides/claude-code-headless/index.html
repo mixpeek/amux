@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="How to run Claude Code without the interactive terminal. Auth options, cost tracking, CI/CD patterns, parallel fleets, and the full headless workflow.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -109,6 +112,7 @@
     </nav>
 
     <!-- ───────────────────────────── SECTION: WHY ───────────────────────────── -->
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2 id="why-headless">Why Headless Mode Matters</h2>
 
     <p>Claude Code ships as a terminal UI. You type, it responds, you approve tool calls, it executes them. That loop is great for interactive coding sessions and terrible for everything else.</p>

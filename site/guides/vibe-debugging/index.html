@@ -138,6 +138,9 @@
   <meta name="twitter:description" content="Your vibe-coded app worked in the demo. Now it&#x27;s broken in production. Here&#x27;s how to systematically debug AI-generated code — 7 failure patterns, 6 workflows, and the multi-agent approach that actually scales.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -208,6 +211,7 @@
     <!-- ═══════════════════════════════════════════════════════════════
          WHAT IS VIBE DEBUGGING
          ═══════════════════════════════════════════════════════════════ -->
+    <figure class="vx" data-scene="versus" data-topic="review" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
     <h2 id="what">What Is Vibe Debugging?</h2>
     <p><strong>Vibe coding</strong> &mdash; the practice of describing what you want and letting an AI build it &mdash; went mainstream in 2025 after <a href="https://x.com/karpathy" target="_blank" rel="noopener">Andrej Karpathy</a> coined the term. Tools like <a href="https://cursor.com" target="_blank" rel="noopener">Cursor</a>, <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://v0.dev/" target="_blank" rel="noopener">v0</a>, <a href="https://bolt.new/" target="_blank" rel="noopener">Bolt</a>, <a href="https://lovable.dev/" target="_blank" rel="noopener">Lovable</a>, and <a href="https://replit.com/" target="_blank" rel="noopener">Replit</a> made it possible for anyone to generate working applications in minutes.</p>
     <p>But &ldquo;working&rdquo; in a demo and &ldquo;working&rdquo; in production are different things. By mid-2026, a pattern has emerged: vibe-coded apps that handle 10 users collapse at 100. Features that passed a quick manual test break under real-world input. Error handling that looked correct turns out to be a thin wrapper around <code>try/catch</code> blocks that swallow every exception.</p>

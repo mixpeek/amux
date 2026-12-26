@@ -108,6 +108,9 @@
   <meta name="twitter:description" content="CLAUDE.md is just the start. amux&#x27;s 4-type memory system lets AI agents remember user preferences, project decisions, feedback, and external references — across every session and every agent on your team.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -176,6 +179,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="how-memory-works">How Agent Memory Actually Works</h2>
     <p>There is no magic here. A language model processes a context window — a block of tokens it can see right now — and generates output. When the session ends, the context is gone. Next session: fresh context, no memory of what happened before.</p>
     <p>What we call "agent memory" is the system of files the agent reads at session start and writes during the session:</p>

@@ -71,6 +71,9 @@
   <meta name="twitter:image" content="https://amux.io/og/guides-anthropic-agentic-billing-june-2026.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -139,6 +142,7 @@
     </nav>
 
     <!-- ─── WHAT CHANGED ─── -->
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
     <h2 id="what-changed">What Changed and Why</h2>
 
     <p>Before June 15, 2026, all Claude usage &mdash; whether you typed a prompt interactively in the <a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank" rel="noopener">Claude Code</a> terminal or called the <a href="https://docs.anthropic.com/en/docs/agents/sdk" target="_blank" rel="noopener">Agent SDK</a> from a Python script &mdash; drew from the same rate-limit bucket included with your plan. A Claude Pro subscriber got a single pool of usage that covered everything: interactive conversations, <code>claude -p</code> calls in shell scripts, SDK invocations, and <a href="https://docs.github.com/en/actions" target="_blank" rel="noopener">GitHub Actions</a>.</p>

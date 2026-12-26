@@ -132,6 +132,9 @@
   <meta name="twitter:description" content="Start AI coding agent sessions without occupying a terminal. amux start --detach returns immediately — use it from boot scripts, justfiles, SSH one-shots, or CI.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -177,6 +180,7 @@
 
     <p>By default, <code>amux start SESSION_NAME</code> creates a tmux session and attaches your terminal to it — you see the agent's output live. This is great for interactive work. But for boot scripts, justfiles, SSH one-shots, CI triggers, and overnight batch runs, you need the session to <em>start without attaching</em>. That's what <code>amux start --detach</code> (or <code>-d</code>) does: it launches the agent and returns immediately, leaving you in your own shell. Updated July 2026.</p>
 
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>The one-flag difference</h2>
 
     <pre><code># Without --detach: attaches terminal, blocks until you exit the session

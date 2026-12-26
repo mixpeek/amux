@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="AI agent quality gates prevent coding agents from marking work done before it is verifiably complete. amux enforces four gate categories with board-level done vs verified states and phone approval.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
       <strong>Quick answer:</strong> AI agent quality gates are checkpoints that prevent coding agents from marking work complete before it is verifiably done. Unlike human developers who intuitively know the difference between &ldquo;I think it works&rdquo; and &ldquo;I confirmed it works in production&rdquo;, agents will mark tasks done the moment they finish writing code &mdash; unless explicit gates require them to acknowledge CI, deployment, and production verification. amux implements four categories of quality gates: cost gates (per-session token kill thresholds), context gates (a compaction threshold before overflow), action gates (human approval for destructive operations), and outcome gates (board task states that require evidence before advancing).
     </div>
 
+    <figure class="vx" data-scene="night" data-topic="review" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="why-gates">Why AI agents need quality gates</h2>
     <p>Without gates, an AI coding agent's definition of &ldquo;done&rdquo; is &ldquo;I pushed the code.&rdquo; The agent has no intrinsic reason to wait for CI, check whether the deploy succeeded, or run a smoke test on production. It just moves on to the next task. This produces a classic overnight-run failure: 20 tasks marked done by morning, zero of them deployed, none of them tested. The board looks like progress; the product is unchanged.</p>
     <p>The deeper problem is that agents are optimizing for task completion as a signal, not for working software as an outcome. A gate interrupts that optimization and forces the agent to produce evidence &mdash; a CI run URL, a deploy confirmation, a smoke-test result &mdash; before it is allowed to call something finished. Without that evidence requirement, &ldquo;done&rdquo; is a fiction the agent tells itself.</p>

@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Next.js developers use amux for parallel agents across pages, API routes, server components, and middleware.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/for/">For</a> <span class="sep">›</span> <span>amux for Next.js Developers</span></div>
     <h1>amux for Next.js Developers</h1>
 <p class="subtitle">Next.js apps span frontend, backend, and edge. Parallel agents cover all three simultaneously.</p>
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2>Next.js Architecture = Multiple Agent Domains</h2>
 <p>A production Next.js app has distinct technical layers that can be worked on independently: App Router pages, API routes, server components, client components, middleware, edge config, and deployment infrastructure. This is a natural parallel agent workload.</p>
 <ul>

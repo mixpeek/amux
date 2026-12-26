@@ -28,6 +28,9 @@
   <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Which sensors does amux support?", "acceptedAnswer": {"@type": "Answer", "text": "Standard Bluetooth Low Energy heart-rate straps, with battery level. Connect one from the amux iPhone app or from Chrome or Edge on a computer, which use Web Bluetooth."}}, {"@type": "Question", "name": "Does it keep streaming with my phone locked?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The iPhone app connects through Core Bluetooth in the background, uploads the readings itself and reconnects a strap that drops."}}, {"@type": "Question", "name": "Can my agents read my heart rate?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Readings live on your amux server, so a worker can read sessions, samples, the live stream or a CSV export through the API. Nothing is kept unless Record is on."}}]}</script>
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -77,6 +80,7 @@
   <li>The iPhone app holds the strap and keeps streaming with the phone locked; any browser can watch.</li>
   <li>Turn on Record to keep a workout. Recorded sessions show duration, average and peak heart rate, with a CSV export.</li>
 </ol>
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
 <h2 id="questions">Questions</h2>
 <div class="faq">
   <h3>Which sensors does amux support?</h3>

@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Spend your time on architecture and decisions. Delegate implementation to agent fleets.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -65,12 +68,12 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-<link rel="stylesheet" href="/ix/ix.css?v=20261224b">
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/lanes-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/solutions/">Solutions</a> <span class="sep">›</span> <span>amux for Senior Engineers</span></div>
     <h1>amux for Senior Engineers</h1>
 <p class="subtitle">Senior engineers are most valuable when making decisions, not implementing them. amux handles the implementation.</p>
-<figure class="ix" data-ix="case" data-preset="dev-review" aria-label="A pull request reviewed by a worker: tests pass, CI is green, and it waits on you to merge."><p class="ix-static">A pull request reviewed by a worker: tests pass, CI is green, and it waits on you to merge.</p></figure>
+<figure class="vx" data-scene="branches" data-topic="review" data-label="Start an agent. When its tests pass, tap its branch to merge."><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>The Senior Engineer's Leverage Problem</h2>
 <p>Senior, staff, and principal engineers are expensive and rare. Their value comes from system design, technical decisions, mentorship, and architectural judgment — not from writing CRUD endpoints. But in most organizations, senior engineers still spend significant time on implementation work: features that are below their skill ceiling, migrations that are tedious rather than interesting, coverage work that is mechanical rather than creative.</p>
 <p>amux changes this calculation. Implementation work that doesn't require senior judgment can be delegated to an agent fleet. Senior engineers can operate almost entirely at the design and review layer.</p>
@@ -95,7 +98,6 @@
 <div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
 # then open https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a></div>
   </main>
-  <script src="/ix/presets.js?v=20261224b" defer></script><script src="/ix/ix.js?v=20261224b" defer></script>
 <footer class="site-foot">
   <div class="site-foot-inner">
     <div class="site-foot-brand">

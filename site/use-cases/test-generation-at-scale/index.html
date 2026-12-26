@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Generate comprehensive test suites in parallel with multiple Claude Code agents.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Test Generation at Scale</h1>
 <p class="subtitle">One agent per module. Full test coverage by morning.</p>
 <p>Low test coverage? Assign one Claude Code agent per module or file. Each agent writes unit tests, integration tests, and edge cases. Claude Code compacts its own context and amux resumes agents after usage limits, so they keep working.</p>
+    <figure class="vx" data-scene="branches" data-topic="review" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>Workflow</h2>
 <ol>
 <li>List your untested modules</li>

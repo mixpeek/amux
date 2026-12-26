@@ -26,6 +26,9 @@
   <meta name="twitter:description" content="Everything amux keeps lives on a machine you control, in plain formats. Export it all with one command, pull any part over the API, or copy the raw files. Self-hosted, amux Cloud and Concierge.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -84,6 +87,7 @@
       .own-sec th,.own-sec td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--border,var(--line));vertical-align:top}
     </style>
 
+    <figure class="vx" data-scene="lid" data-topic="data" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>Where your data lives</h2>
     <div class="own-map" aria-label="Where amux keeps your data">
       <div class="own-box"><b>Board, schedules, messages</b><code>~/.amux/amux.db</code><p>One SQLite file. Cards and their history, schedules, calendar events, messages, contacts, skills and memories.</p></div>

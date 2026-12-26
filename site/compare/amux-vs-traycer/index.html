@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-traycer.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#traycer">Traycer</a> if you want a free, MIT desktop app for Mac, Windows or Linux that turns an idea into specs and tickets, hands them to any of 19 coding agents in their own worktrees, and has a second agent review the result. Pick <a href="#amux">amux</a> if you want to run an AI engineering team that keeps working without you: agents on a shared kanban board that resume after usage limits on their own, a scheduler, CRM, email and browser automation, a native iPhone app, and an always-on server we run for you at one flat price per server rather than per seat.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what">What are amux and Traycer?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://traycer.ai/" target="_blank" rel="noopener">Traycer</a></strong> is an open-source desktop app (MIT) for macOS, Windows and Linux that runs Claude Code, Codex, Cursor and other agents in parallel. Work lives in Tasks, each holding its agents, files, terminals and documents, and Tasks keep artifacts: specs, tickets, stories and reviews. Built-in skills cover planning, debating, executing and reviewing, each agent can get its own worktree and branch, and agents can message each other to ask questions or hand off work. Traycer started as a planning extension for VS Code, which still exists. The repository has about 1.7k GitHub stars (desktop v1.5.4, November 13, 2026), and Traycer reports 11,000+ developers on the desktop app.</p>

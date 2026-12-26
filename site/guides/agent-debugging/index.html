@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Tools and techniques for diagnosing stuck, looping, or wrong-output agents in a fleet.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>Debugging Agent Fleets with amux</span></div>
     <h1>Debugging Agent Fleets with amux</h1>
 <p class="subtitle">An agent fleet has many failure modes. Here's how to diagnose and fix each one.</p>
+    <figure class="vx" data-scene="branches" data-topic="review" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>Your Debugging Tools</h2>
 <ul>
 <li><strong>Live peek:</strong> See any agent's terminal output in real time from the dashboard. The most important debugging tool.</li>

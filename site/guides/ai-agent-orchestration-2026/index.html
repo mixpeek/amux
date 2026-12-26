@@ -100,6 +100,9 @@
   <meta name="twitter:description" content="Five proven orchestration patterns, 12 tools compared, the five-layer stack, production architecture, and a decision framework. The definitive guide to running multi-agent AI coding teams.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -178,6 +181,7 @@
     </nav>
 
     <!-- ==================== SECTION 1: WHY ORCHESTRATION ==================== -->
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why-orchestration">Why orchestration &mdash; not just parallelism</h2>
 
     <p>Running five <a href="https://docs.anthropic.com/en/docs/claude-code/overview" target="_blank" rel="noopener">Claude Code</a> sessions in five <a href="https://github.com/tmux/tmux" target="_blank" rel="noopener">tmux</a> panes is parallelism. It gives you raw throughput &mdash; five agents working simultaneously. But without orchestration, those agents will:</p>

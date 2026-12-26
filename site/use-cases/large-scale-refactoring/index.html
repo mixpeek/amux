@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Refactor entire codebases in parallel by assigning different modules to different Claude Code agents.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -71,6 +74,7 @@
     <h1>Large-Scale Refactoring</h1>
 <p class="subtitle">Assign each module to its own agent. Refactor a monolith in a day.</p>
 <p>Breaking a monolith into services? Migrating from one framework to another? Split the work across agents — each one handles a module, and amux coordinates the effort.</p>
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
 <h2>Example: migrating from Express to Fastify</h2>
 <ol>
 <li>Create an agent per route group: <code>auth-routes</code>, <code>user-routes</code>, <code>billing-routes</code></li>

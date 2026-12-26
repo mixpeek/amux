@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agent-orchestrator.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> choose <a href="#ao-pick">Agent Orchestrator</a> if your day is turning tickets into merged pull requests and you want failed CI and review comments sent back to the right agent automatically, on a free desktop app with more than 30 agent CLIs. Choose <a href="#amux">amux</a> if you want a team of agents on one always-on server, working from a shared board, messaging each other, running on a schedule and handling outbound, CRM and social posts with your approval, steered from any browser or the iPhone app.
     </div>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="what">What are amux and Agent Orchestrator?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, with a web dashboard, an iPhone and iPad app and a Mac app.</p>
     <p><strong><a href="https://github.com/OrchestratorInc/agent-orchestrator" target="_blank" rel="noopener">Agent Orchestrator</a></strong> (sold as <a href="https://orchestrator.inc" target="_blank" rel="noopener">Orchestrator.inc</a>, CLI <code>ao</code>) is a desktop workspace for running a fleet of coding agents, open source under Apache-2.0 and written in TypeScript, with about 15,800 GitHub stars. Each project has a main agent: you describe the outcome, it plans the work and starts a worker per piece in its own worktree. A board sorts sessions into Working, Needs you, In review and Ready to merge from each agent&rsquo;s PR, CI and reviews, and failed checks, review comments and merge conflicts go back to the worker that owns the branch. It supports more than 30 agent CLIs, has a browser per worker, and pairs with free iPhone, iPad and Android apps.</p>

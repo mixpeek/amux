@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="Compare amux (coding agent fleet, web dashboard + mobile PWA) with OpenClaw (messaging-native personal AI assistant). Different audiences, different interfaces.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -76,6 +79,7 @@
 
     <p><strong>amux</strong> is a self-hosted control plane for running a parallel AI engineering team — launching and monitoring dozens of Claude Code, Codex, or Gemini CLI sessions from a web dashboard or mobile app. Built-in kanban board, CRM, Gmail API, browser automation, scheduler, and skills. Single Rust binary, zero external dependencies, MIT + Commons Clause.</p>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2>The key difference: interface and audience</h2>
 
     <p>OpenClaw is built around the premise that your AI assistant should live where you already live — in your messaging apps. No new UI to learn. Send a message in WhatsApp; get a result. The 100+ AgentSkills cover common tasks; the messaging-first design makes OpenClaw accessible to non-developers.</p>

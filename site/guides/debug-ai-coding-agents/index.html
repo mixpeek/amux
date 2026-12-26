@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="The complete debugging guide for AI coding agents — Activity log with full request/response payloads, stall detection, context failure diagnosis, and watch-card monitoring.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -97,6 +100,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="review" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why">Why AI Agents Fail (and Why It's Not the Model)</h2>
     <p>When an AI coding agent produces wrong output, crashes overnight, or silently stops making progress, the instinct is to blame the model — write a better prompt, switch to a smarter model, add more instructions. This is almost always the wrong diagnosis.</p>
     <p>AI coding agent failures trace to <strong>context surface failures</strong>, not model limitations:</p>

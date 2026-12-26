@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/guides-vibe-coding-quality-gates.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -78,6 +81,7 @@
 
 <p>The solution isn't to stop using AI. It's to use <em>more</em> AI — specifically, a multi-agent validation pipeline where separate agents review, test, and scan the code that your implementation agents write. One agent writes. Others verify. Nobody ships unchecked code.</p>
 
+    <figure class="vx" data-scene="relay" data-topic="review" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <h2>The quality problem with AI-generated code</h2>
 
 <p>Before building the pipeline, understand what goes wrong:</p>

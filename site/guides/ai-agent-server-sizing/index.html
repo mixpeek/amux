@@ -153,6 +153,9 @@
   <meta name="twitter:description" content="How much RAM, CPU, and disk do you need to run AI coding agents? Sizing guide for 5 to 50+ parallel agents, cloud VM recommendations, and amux OOM protection explained.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -200,6 +203,7 @@
 
     <p>Running a fleet of AI coding agents overnight is practical on almost any modern server — but getting the sizing right prevents the 3am crash that wipes out your agents' work. This guide covers the numbers you need: how much RAM per agent, when to move from your laptop to a cloud VM, and how amux's new OOM protection prevents resource exhaustion from taking down your fleet.</p>
 
+    <figure class="vx" data-scene="lid" data-topic="ops" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
     <h2>The Short Answer: RAM is the Constraint</h2>
     <p>CPU is rarely the bottleneck when running AI coding agents. Agents spend the vast majority of their time waiting for API responses from Anthropic, OpenAI, or Google — not doing compute work on your server. The real constraints are:</p>
     <ul>

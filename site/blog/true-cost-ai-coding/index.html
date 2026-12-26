@@ -29,6 +29,9 @@
   <meta name="twitter:description" content="A realistic breakdown of what it costs to run AI coding agents — tokens, time, and how to optimize.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -70,6 +73,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/blog/">Blog</a> <span class="sep">›</span> <span>The True Cost of AI Coding in 2025</span></div>
     <h1>The True Cost of AI Coding in 2025</h1>
 <p class="subtitle">Spoiler: the tokens are cheaper than you think. The bottleneck is task design, not the API bill.</p>
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
 <h2>The Numbers</h2>
 <p>Let's be concrete. Claude Sonnet 4 at current pricing costs roughly $3/million input tokens and $15/million output tokens. A typical coding session — reading files, generating code, running tests, fixing errors — might use 50k-200k tokens per task. That's $0.15-$3 per task depending on complexity and model.</p>
 <p>Running 10 agents simultaneously for 8 hours (an overnight run) on Sonnet 4 typically costs $20-80 depending on task complexity. If those agents complete 10-30 meaningful coding tasks, you've paid $1-5 per completed task. A developer's hourly rate divided by tasks-per-hour almost always exceeds this.</p>

@@ -30,6 +30,9 @@
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-workmux.jpg">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -87,6 +90,7 @@
       <strong>Short answer:</strong> pick <a href="#workmux">workmux</a> if you live in tmux and want each agent on its own git worktree and tmux window, created and cleaned up with one command, with optional container sandboxes. Pick <a href="#amux">amux</a> if you want to run an AI engineering team: agents that claim work from one shared board, run on a schedule and keep going while your laptop sleeps, steered from your phone, on your own machine or an always-on server we run for you.
     </div>
 
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
     <h2 id="what">What are amux and workmux?</h2>
     <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
     <p><strong><a href="https://workmux.dev/" target="_blank" rel="noopener">workmux</a></strong> (<a href="https://github.com/raine/workmux" target="_blank" rel="noopener">raine/workmux</a>, MIT, about 3,100 GitHub stars, written in Rust, v0.1.284 in November 2026) ties git worktrees to tmux windows. <code>workmux add my-feature -p "..."</code> creates the branch and worktree, opens a tmux window with your pane layout, copies or symlinks files such as <code>.env</code> and <code>node_modules</code>, runs your setup hooks and starts the agent with the prompt. <code>workmux merge</code> merges the branch and removes the worktree, the window and the local branch. Its own philosophy is that tmux is the interface.</p>

@@ -31,6 +31,9 @@
   <meta name="twitter:description" content="CLAUDE.md, hooks, skills, subagents, memory, and specs — every context surface that makes AI coding agents reliable. The practitioner&#x27;s guide.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -97,6 +100,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
     <h2 id="what">What Is Context Engineering?</h2>
     <p><strong>Context engineering</strong> is the practice of curating everything an AI coding agent sees &mdash; system prompts, project rules, reference docs, tool outputs, conversation history, memory &mdash; so that it produces reliable, correct output.</p>
     <p>This is not prompt engineering. Prompt engineering optimizes a single input message. Context engineering designs the <em>entire information architecture</em> around an agent: what it sees at startup, what it can load on demand, what it physically cannot do, who it can delegate to, and what persists across sessions.</p>

@@ -1,0 +1,35 @@
+/* The frame around an interactive scene (site/ix/scenes.js). The art brings its own shapes; this holds the
+   ground, the space it takes before it loads, and the dark-mode tints. */
+.vx { --s-track: #DCE3DD; --s-line: #B9C2BC; --s-card: #FFFFFF; --s-ink: #17191A; --s-dim: #565B5C; --s-you: #D1521B; --s-you-text: #A93F10; --s-teal: #0D7377; --s-on-teal: #FFFFFF; margin: 1.75rem auto 2.25rem; max-width: 1176px; padding: 0; }
+[data-theme="dark"] .vx { --s-track: #27393B; --s-line: #4B6062; --s-card: #121C1D; --s-ink: #EEF3F1; --s-dim: #B6C2C0; --s-you: #F0855A; --s-you-text: #FFB489; --s-teal: #74DCCF; --s-on-teal: #0E1617; }
+.vx-stage { position: relative; aspect-ratio: 1000 / 560; border-radius: 24px; overflow: hidden; background: linear-gradient(95deg, var(--ground-0, #E3EEEB), var(--ground-1, #FCF0DF)); }
+.vx-stage svg, .vx-stage picture, .vx-stage img { display: block; width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; max-width: none; }
+.vx-stage svg { -webkit-user-select: none; user-select: none; }
+.vx-text { fill: var(--s-ink); font-family: var(--sans, "IBM Plex Sans", system-ui, sans-serif); letter-spacing: -.012em; pointer-events: none; }
+.vx-dim { fill: var(--s-dim); }
+.vx-tag { font-family: var(--sans, "IBM Plex Sans", system-ui, sans-serif); font-weight: 500; letter-spacing: -.01em; transition: opacity .2s; pointer-events: none; }
+.vx-hit { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.vx-grab { cursor: grab; -webkit-tap-highlight-color: transparent; }
+.vx.dragging, .vx.dragging * { cursor: grabbing; }
+.vx-hit:focus, .vx-grab:focus { outline: none; }
+.vx-hit:focus-visible, .vx-grab:focus-visible { outline: 3px solid var(--accent, #0D7377); outline-offset: 3px; border-radius: 12px; }
+.vx-breathe { animation: vx-breathe 1.4s ease-in-out 3; }
+@keyframes vx-breathe { 50% { stroke-opacity: .35; } }
+.vx figcaption { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 10px 4px 0; font-size: 14px; line-height: 1.4; color: var(--fg-mute, #5E6263); text-align: left; }
+.vx-replay { flex: none; min-height: 44px; margin: -8px 0; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 500; color: var(--accent, #0D7377); cursor: pointer; }
+.vx-replay:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 640px) { .vx-stage { aspect-ratio: 400 / 420; border-radius: 20px; } }
+main.idx > .vx { max-width: 860px; margin-left: 0; }
+/* below the rail's breakpoint the still print sat above the text; the scene replaces it */
+@media (max-width: 1099px) { main.has-rail:has(> figure.vx) > .rail { display: none; } }
+/* a narrow column on a wide screen (homepage cells) takes the tall drawing too */
+.vx.cellfig { margin: 0; }
+.vx.cellfig .vx-stage { border-radius: 0; }
+.vx.cellfig.tall .vx-stage { aspect-ratio: 400 / 420; }
+.vx.cellfig figcaption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.vx.wide figcaption { margin-left: 8px; }
+@media (prefers-reduced-motion: reduce) { .vx-breathe { animation: none; } .vx-tag { transition: none; } }
+/* software chips that carry a letter in place of a logo (solutions and Concierge pages) */
+.lchips li .mono-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; font: 600 11px/1 var(--sans); color: #fff; background: var(--mc, var(--accent)); }
+.lchips li { transition: transform .15s, border-color .15s; } .lchips li:hover { transform: translateY(-2px); }
+.syschip .mono-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; font: 600 10px/1 var(--sans); color: #fff; background: var(--mc, var(--accent)); }

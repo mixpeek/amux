@@ -103,6 +103,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -152,6 +155,7 @@
 
     <!-- EXP-007 -->
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2>What each tool actually is</h2>
     <p><strong>LangGraph</strong> is a graph-based framework for building stateful, multi-actor LLM applications. You write Python (or TypeScript) code: nodes are functions that call LLMs or take actions, edges define how state flows between them, and checkpointers persist state across steps. It sits at the same layer as your application code — it <em>is</em> your agent logic.</p>
     <p><strong>amux</strong> is a fleet operator for coding agents. Install it, register sessions (Claude Code, Codex, Gemini CLI), and amux handles the rest: launching tmux sessions, resuming them after usage limits, flagging stalled work, syncing state to a shared kanban board, and streaming output to your web dashboard or phone. You don't write code to manage the fleet — you monitor and steer it from a UI.</p>

@@ -112,6 +112,9 @@
   <meta property="og:site_name" content="amux">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -171,6 +174,7 @@
       </ol>
     </nav>
 
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
     <h2 id="why">Why Mix Runtimes at All?</h2>
     <p>If you've been running just Claude Code, you've been leaving significant capacity on the table. Every provider has its own rate limit bucket — which means running agents across Claude, Codex, and Gemini can triple your total throughput without paying more per request. Beyond throughput, each runtime has distinct strengths that map cleanly to different task types.</p>
     <p>Most teams don't do this because there's no clean way to manage agents across different CLIs. You end up with three separate terminal windows, three different status-checking workflows, and no shared view of what's done. amux collapses that — all three runtimes register as sessions, pull from the same board, and appear in the same dashboard.</p>

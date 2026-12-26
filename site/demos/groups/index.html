@@ -27,6 +27,9 @@
   <meta name="twitter:description" content="Organize workers by team or project. Each group shows its workers, what they are doing and its schedules, and carries its own board, channel and rules.">
   <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
   <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
@@ -76,6 +79,7 @@
   <li>Each group is one row: how many workers, how many are idle or busy, and how many schedules are on.</li>
   <li>Open a group to see its workers, its memory, environment and board gates, and the rules every worker in it follows.</li>
 </ol>
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
 <div class="related">
   <a href="/demos/worker-coordination/">Worker coordination</a>
   <a href="/demos/session-cards-overview/">Worker Cards</a>
