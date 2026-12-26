@@ -120,10 +120,27 @@ pub fn parse_rule(raw: &str) -> Result<String, String> {
     if !p.starts_with("/api/") || p.contains("..") || p.contains('?') {
         return Err(format!("{raw:?}: the path starts with /api/ and has no .. or query"));
     }
-    if NEVER.iter().any(|n| p == *n || p.starts_with(&format!("{n}/")) || n.starts_with(p.trim_end_matches("/**")) && p.ends_with("/**")) {
+    if NEVER.iter().any(|n| could_reach(p, n)) {
         return Err(format!("{raw:?}: an app can never be given {}", NEVER.join(", ")));
     }
     Ok(format!("{m} {p}"))
+}
+
+/// Whether pattern `p` can match `never` or anything under it. Compared by
+/// segment, so a `*` standing in for `vault` counts (Mythos 12-26 unit 7,
+/// finding 5: `* /api/*/**` used to pass, because only literal prefixes were
+/// compared).
+fn could_reach(p: &str, never: &str) -> bool {
+    let pat: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    for (k, n) in never.split('/').filter(|s| !s.is_empty()).enumerate() {
+        match pat.get(k) {
+            Some(&"**") => return true,
+            Some(&"*") => {}
+            Some(seg) if seg == &n => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 pub fn parse_rules(raw: &[String]) -> Result<Vec<String>, String> {
@@ -142,10 +159,13 @@ pub fn parse_rules(raw: &[String]) -> Result<Vec<String>, String> {
 
 /// Whether `method path` is allowed by `rules`.
 pub fn allows(rules: &[String], method: &str, path: &str) -> bool {
-    if NEVER.iter().any(|n| path == *n || path.starts_with(&format!("{n}/"))) {
+    let want: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    // NEVER is checked on the same segments the rules are matched on, so an
+    // empty segment (`/api//vault/x`) cannot slip past it.
+    let norm = format!("/{}", want.join("/"));
+    if NEVER.iter().any(|n| norm == *n || norm.starts_with(&format!("{n}/"))) {
         return false;
     }
-    let want: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     rules.iter().any(|r| {
         let Some((m, p)) = r.split_once(' ') else { return false };
         if m != "*" && !m.eq_ignore_ascii_case(method) {
@@ -632,6 +652,12 @@ mod tests {
         assert!(parse_rule("GET").is_err());
         // Even a stored rule that slipped past parsing never opens them.
         assert!(!allows(&["* /api/**".into()], "POST", "/api/page-links/x/approve"));
+        // Mythos 12-26 unit 7, finding 5: a star where a NEVER segment sits.
+        assert!(parse_rule("* /api/*/**").is_err(), "a star after /api/ reaches every NEVER path");
+        assert!(parse_rule("GET /api/*/items").is_err(), "a star standing in for vault");
+        assert!(parse_rule("GET /api/board/*").is_ok(), "a star past a safe segment is fine");
+        assert!(!allows(&["* /api/*/**".into()], "GET", "/api//vault/x"), "an empty segment does not dodge NEVER");
+        assert!(!allows(&["GET /api/*/x".into()], "GET", "/api//vault//x"));
     }
 
     #[test]
