@@ -75,6 +75,9 @@ def progress_file(tid):
     return os.path.join(ROOT, "progress", tid + ".json")
 
 
+_PROGRESS_UNWRITTEN = set()
+
+
 def progress(step, **kw):
     """Record the step the current app is on. Never fails an install."""
     if not NOW:
@@ -86,8 +89,12 @@ def progress(step, **kw):
         with open(tmp, "w") as f:
             json.dump({**NOW, "step": step, **kw}, f)
         os.replace(tmp, p)
-    except OSError:
-        pass
+    except OSError as e:
+        # A card stuck on an old step must leave a reason in tools-sync.log (A4).
+        # Once per app per run; the install goes on.
+        if NOW["tool"] not in _PROGRESS_UNWRITTEN:
+            _PROGRESS_UNWRITTEN.add(NOW["tool"])
+            log("tool_progress_not_written", tool=NOW["tool"], step=step, error=str(e)[:200])
 
 
 def progress_app(tid, part=1, parts=1):

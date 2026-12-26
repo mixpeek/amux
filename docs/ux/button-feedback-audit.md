@@ -990,7 +990,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Trim | `_recTrim` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Stop scan | `_reclaimCancelScan` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${_reclaimChecking() ? Checking what is safe… :  | `_reclaimCleanSafe` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
-| app.js | ${_icon(folder)} ${esc(r)} | `_reclaimOpen` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Retry | `_reclaimLoadTree` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | ${_icon(folder)} ${esc(r)} | `_reclaimOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Purge | `_reclaimPurge` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Delete quarantined files (${_fmtBytes(staged)}) | `_reclaimPurgeAllStaged` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Purge ${old.length} batch${old.length === 1 ?  : | `_reclaimPurgeOld` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
@@ -1668,7 +1669,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 
 | file | control | handler | wiring |
 |---|---|---|---|
-| app.js | ${_dskBytes(staged)} in quarantine | `` | onclick |
+| app.js | ${_fmtBytes(staged, {whole: true})} in quarantin | `` | onclick |
 | app.js | ${_icon(paperclip)} Attach a recording or files | `` | onclick |
 | app.js | ${_psel ? Unselect : Select} | `` | onclick |
 | app.js | ${_workerLifecyclePendingLabel(s) \|\| (s.running  | `` | onclick |
@@ -2165,7 +2166,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Copy script | `_reclaimCopyScript` | onclick |
 | app.js | Clear | `_reclaimRender` | onclick |
 | app.js | Show ${g.grew.length - _DSK_ROWS} more | `_reclaimRender` | onclick |
-| app.js | Show ${left.length} smaller (${_dskBytes(left.re | `_reclaimRender` | onclick |
+| app.js | Show ${left.length} smaller (${_fmtBytes(left.re | `_reclaimRender` | onclick |
 | app.js | Show ${shown.length - listed.length} more | `_reclaimRender` | onclick |
 | app.js | Select all regenerable | `_reclaimSelectCategory` | onclick |
 | app.js | Select safe | `_reclaimSelectSafe` | onclick |

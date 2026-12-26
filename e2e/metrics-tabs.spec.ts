@@ -81,6 +81,21 @@ test('the four tabs share one row that stays put, and each keeps its place', asy
   expect(await pane.evaluate(el => el.scrollTop)).toBe(at);
 });
 
+test('a map that did not load says so and retries, apart from a scan with no map (vision review of b6d22ffe A5)', async ({ page }) => {
+  await stub(page);
+  let fail = true, beacons: string[] = [];
+  await page.route('**/api/reclaim/tree/**', r => fail ? r.fulfill({ status: 500, json: { error: 'down' } }) : r.fallback());
+  await page.route('**/api/client-debug', r => { const b = r.request().postData() || ''; if (b.includes('disk-map')) beacons.push(b); return r.fulfill({ json: { ok: true } }); });
+  await openAt(page, 'disk');
+  const c = page.locator('#reclaim-content');
+  await expect(c.locator('[data-disk-map="failed"]')).toContainText('The map did not load');
+  await expect(c).not.toContainText('This scan has no map');
+  await expect.poll(() => beacons.join()).toContain('disk_map_not_loaded');
+  fail = false;
+  await c.locator('[data-disk-map="failed"] button').click();
+  await expect(c.locator('.reclaim-map .tm-cell')).toHaveCount(2);
+});
+
 test('Disk opens on the map of the last complete scan, before the slow safety check answers', async ({ page }, info) => {
   let release = () => {};
   await stub(page, { holdOwnership: new Promise<void>(r => { release = r; }) });

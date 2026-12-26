@@ -257,6 +257,22 @@ class Install(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
 
+    def test_a_progress_step_that_cannot_be_written_is_logged_once_and_the_install_goes_on(self):
+        # Vision review of 4f5d00ad9: a failed step write left nothing in tools-sync.log.
+        s = self.sync
+        s.progress_app("figcraft")
+        os.makedirs(os.path.dirname(s.progress_file("figcraft")), exist_ok=True)
+        os.chmod(os.path.dirname(s.progress_file("figcraft")), 0o500)
+        try:
+            s.progress("download")
+            s.progress("unpack")
+        finally:
+            os.chmod(os.path.dirname(s.progress_file("figcraft")), 0o700)
+        lines = [json.loads(l) for l in open(s.LOG)] if os.path.exists(s.LOG) else []
+        hits = [l for l in lines if l.get("verdict") == "tool_progress_not_written"]
+        self.assertEqual(len(hits), 1, lines)
+        self.assertEqual((hits[0]["tool"], hits[0]["step"]), ("figcraft", "download"))
+
     def artifact(self, sha, broken=False, describe=None):
         d = tempfile.mkdtemp(dir=self.home)
         z = os.path.join(d, "a.zip")

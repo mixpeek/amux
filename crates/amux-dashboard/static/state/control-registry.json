@@ -5604,6 +5604,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_metricsSetMode": {
+      "kind": "command._metricsSetMode",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_metricsTab": {
       "kind": "command._metricsTab",
       "feedback_required": true,
@@ -7850,6 +7856,30 @@
     },
     "_reclaimCleanSafe": {
       "kind": "command._reclaimCleanSafe",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_reclaimLoad": {
+      "kind": "command._reclaimLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_reclaimLoadTree": {
+      "kind": "command._reclaimLoadTree",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_reclaimOpen": {
+      "kind": "command._reclaimOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_reclaimPoll": {
+      "kind": "command._reclaimPoll",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

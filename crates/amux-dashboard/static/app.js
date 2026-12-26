@@ -82333,7 +82333,10 @@ async function _reclaimLoadTree(path) {
   if (!t?.root && !path && _reclaimScan?.scan?.id) t = await get(_reclaimScan.scan.id) || t;
   if ((path || '') !== (_reclaimTreePath || '')) return;   // another folder was opened meanwhile
   if (!path && t?.root?.path) _dskHome.seen = t.root.path;
-  _reclaimTree = t || { root: null, children: [] };
+  // A fetch that failed is not a scan with no map (A5): it says so, with a retry.
+  if (!t) fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
+    body: JSON.stringify({ kind: 'disk-map', verdict: 'disk_map_not_loaded', folder: path ? 'sub' : 'top', measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
+  _reclaimTree = t || { root: null, children: [], failed: true };
   _reclaimRender();
   // Below what the scan kept: measure it now.
   if (path && !(t?.children || []).length && !_dskLive.has(path)) _dskMeasure(path);
@@ -82664,10 +82667,10 @@ function _dskHeadHtml(scan) {
   const running = _reclaimNewest?.status === 'running' || scan?.status === 'running';
   return `<div class="metrics-hdr"><div class="metrics-hdr-left">
       <span class="metrics-hdr-title">Disk</span>
-      ${total ? `<span class="dsk-free" id="reclaim-free-now">${_dskBytes(free)} free of ${_dskBytes(total)}${vol?.measured ? ' now' : ' at last scan'}</span>` : ''}
+      ${total ? `<span class="dsk-free" id="reclaim-free-now">${_fmtBytes(free, {whole: true})} free of ${_fmtBytes(total, {whole: true})}${vol?.measured ? ' now' : ' at last scan'}</span>` : ''}
       ${pct !== null && pct < 10 ? `<span class="dsk-low">${pct.toFixed(0)}% free</span>` : ''}
     </div><div class="reclaim-actions-row">
-      ${staged > 0 ? `<button class="btn" onclick="document.getElementById('reclaim-staged-banner')?.scrollIntoView({behavior:'smooth',block:'center'})">${_dskBytes(staged)} in quarantine</button>` : ''}
+      ${staged > 0 ? `<button class="btn" onclick="document.getElementById('reclaim-staged-banner')?.scrollIntoView({behavior:'smooth',block:'center'})">${_fmtBytes(staged, {whole: true})} in quarantine</button>` : ''}
       ${running ? '<button class="btn" onclick="_reclaimCancelScan()">Stop scan</button>'
         : `<button class="btn" id="reclaim-scan-btn" onclick="_reclaimStartScan()">${_icon('refresh-cw')} ${scan ? 'Rescan' : 'Run scan'}</button>`}
     </div></div>
@@ -82691,7 +82694,7 @@ function _dskScanNotesHtml(scan, findings) {
   let h = '';
   const run = _reclaimNewest?.status === 'running' ? _reclaimNewest : scan.status === 'running' ? scan : null;
   if (run) h += `<div class="reclaim-progress" id="reclaim-progress"><div class="reclaim-spinner"></div><div class="dsk-grow">
-      <b>Scanning: ${(run.files_walked || 0).toLocaleString()} files, ${_dskBytes(run.bytes_seen || 0)} so far</b>
+      <b>Scanning: ${(run.files_walked || 0).toLocaleString()} files, ${_fmtBytes(run.bytes_seen || 0, {whole: true})} so far</b>
       <div class="reclaim-curpath">${run.current_phase ? esc(run.current_phase) + ' · ' : ''}${esc(run.current_path || '')}</div></div></div>`;
   else if (_reclaimNewest) h += note(`The scan on ${day(_reclaimNewest.started_at)} did not finish. This is the one from ${day(scan.finished_at || scan.started_at)}.`,
     esc(_reclaimNewest.error || 'It was stopped.') + ' Open any folder to measure it as it is now, or rescan for a fresh map.');
@@ -82719,7 +82722,6 @@ function _dskAnalyzerHtml(scan) {
 }
 
 // The disk's sizes: whole terabytes read as terabytes.
-function _dskBytes(b) { return b >= 1099511627776 ? (b / 1099511627776).toFixed(2) + ' TB' : b >= 10737418240 ? (b / 1073741824).toFixed(0) + ' GB' : _fmtBytes(b || 0); }
 function _dskAgo(t) { return _metricsRelTime(new Date(t * 1000).toISOString()); }
 
 // One row: tick it, open it, see its share and what changed, or its ⋯ menu.
@@ -82731,14 +82733,14 @@ function _dskRow(c, whole, label) {
   const pct = whole > 0 ? c.bytes / whole * 100 : 0;
   if (c.bytes) _dskSize.set(c.path, c.bytes);
   const diff = c.grew != null ? c.grew : c.prev_bytes != null ? c.bytes - c.prev_bytes : null;
-  const change = diff == null || Math.abs(diff) < 104857600 ? '' : `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${_dskBytes(Math.abs(diff))}</span>`;
+  const change = diff == null || Math.abs(diff) < 104857600 ? '' : `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${_fmtBytes(Math.abs(diff), {whole: true})}</span>`;
   const sub = [c.file_count != null ? c.file_count.toLocaleString() + (c.file_count === 1 ? ' file' : ' files') : '',
     c.kind && c.kind !== 'other' ? 'mostly ' + c.kind : '', c.mtime ? 'changed ' + _dskAgo(c.mtime) : '', why ? 'kept: ' + why : ''].filter(Boolean).join(' · ');
   return `<div class="dsk-row${_reclaimSel.has(c.path) ? ' on' : ''}" data-path="${esc(c.path)}" data-dir="${dir ? 1 : 0}" data-guard="${esc(why)}">
     <label class="dsk-tick" title="${esc(why ? 'Cannot be removed: ' + why : 'Select')}"><input type="checkbox" aria-label="Select ${esc(name)}"${why ? ' disabled' : ''}${_reclaimSel.has(c.path) ? ' checked' : ''} onchange="_reclaimToggle('${escJs(c.path)}')"></label>
     <button class="btn btn-text dsk-name" onclick="${dir ? '_reclaimOpen' : 'openFilePreview'}('${escJs(c.path)}')"><span class="dsk-label">${_icon(dir ? 'folder' : 'file')} ${esc(name)}</span><span class="dsk-sub">${esc(sub)}</span>
       <span class="dsk-share"><i style="width:${Math.min(100, pct).toFixed(1)}%;background:${_KIND_COLORS[c.kind || 'other'] || _KIND_COLORS.other}"></i></span></button>
-    <span class="dsk-size"><b>${c.measured === false && !c.bytes ? 'not measured' : (c.measured === false ? 'over ' : '') + _dskBytes(c.bytes)}</b>${change || (pct >= 1 && c.grew == null ? `<span>${pct.toFixed(0)}%</span>` : '')}</span>
+    <span class="dsk-size"><b>${c.measured === false && !c.bytes ? 'not measured' : (c.measured === false ? 'over ' : '') + _fmtBytes(c.bytes, {whole: true})}</b>${change || (pct >= 1 && c.grew == null ? `<span>${pct.toFixed(0)}%</span>` : '')}</span>
     <button class="fe-menu-btn dsk-more" title="Options" aria-label="Options for ${esc(name)}" onclick="_dskMenu(this)">⋯</button></div>`;
 }
 
@@ -82749,13 +82751,14 @@ function _dskFoldersHtml(at) {
   const roots = (_reclaimScan?.scan?.roots || []).filter(r => r !== _dskHome());
   const compared = !ok && _reclaimTree?.compared_with?.finished_at;
   let h = `<div class="reclaim-mapbar"><div class="fe-breadcrumb">${_feCrumbsHtml(path || '/', '_reclaimOpen')}</div>
-      ${whole ? `<b>${_dskBytes(whole)}</b>` : ''}
+      ${whole ? `<b>${_fmtBytes(whole, {whole: true})}</b>` : ''}
       ${_reclaimTreePath ? `<button class="btn" onclick="_dskMeasure(_reclaimTreePath)"${busy ? ' disabled' : ''}>${busy ? 'Measuring…' : 'Measure now'}</button>` : ''}</div>
     <div class="ui-help dsk-asof">${ok ? 'Measured ' + _dskAgo(live.at) + (live.complete ? '' : '. It ran out of time, so some sizes are missing or low')
       : at ? 'Sizes from the scan ' + _dskAgo(at) + (compared ? ', changes since ' + new Date(compared * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '') : ''}</div>`;
   if (live?.failed && !kids.length) return h + `<div class="metrics-failed">This folder was not measured: ${esc(live.failed)}.</div>`;
   if (!kids.length) {
     if (busy || !_reclaimTree) return h + `<div class="metrics-loading">${busy ? 'Measuring this folder. Up to 20 seconds.' : 'Opening…'}</div>`;
+    if (_reclaimTree.failed) return h + `<div class="metrics-loading" data-disk-map="failed">The map did not load. <button class="btn" onclick="_reclaimTree=null;_reclaimLoadTree(_reclaimTreePath)">Retry</button></div>`;
     return h + `<div class="metrics-loading">${_reclaimTreePath ? 'This folder is empty.' : 'This scan has no map. Rescan to draw one.'}</div>`;
   }
   // Laid out at the size it takes, so the viewBox and the box agree.
@@ -82766,12 +82769,12 @@ function _dskFoldersHtml(at) {
     <div class="reclaim-legend">${Object.entries(_KIND_COLORS).filter(([k]) => kinds.has(k)).map(([k, c]) => `<span class="reclaim-legend-item"><i style="background:${c}"></i>${k}</span>`).join('')}</div>`;
   const shown = _dskAllRows ? kids : kids.slice(0, _DSK_ROWS), left = kids.slice(shown.length);
   h += `<div class="dsk-rows">${shown.map(c => _dskRow(c, whole)).join('')}</div>`;
-  if (left.length) h += `<button class="btn metrics-show-all" onclick="_dskAllRows=true;_reclaimRender()">Show ${left.length} smaller (${_dskBytes(left.reduce((a, c) => a + (c.bytes || 0), 0))})</button>`;
+  if (left.length) h += `<button class="btn metrics-show-all" onclick="_dskAllRows=true;_reclaimRender()">Show ${left.length} smaller (${_fmtBytes(left.reduce((a, c) => a + (c.bytes || 0), 0), {whole: true})})</button>`;
   const rest = whole - kids.reduce((a, c) => a + (c.bytes || 0), 0) - (src.gone_bytes || 0);
   const foot = [];
-  if (src.gone) foot.push(`${src.gone} folder${src.gone === 1 ? '' : 's'} (${_dskBytes(src.gone_bytes)}) went away since the scan`);
-  if (!ok && rest > whole * 0.01) foot.push(`${_dskBytes(rest)} is in files directly in this folder`);
-  if (src.more) foot.push(`${src.more} smaller items (${_dskBytes(src.more_bytes)}) are not listed`);
+  if (src.gone) foot.push(`${src.gone} folder${src.gone === 1 ? '' : 's'} (${_fmtBytes(src.gone_bytes, {whole: true})}) went away since the scan`);
+  if (!ok && rest > whole * 0.01) foot.push(`${_fmtBytes(rest, {whole: true})} is in files directly in this folder`);
+  if (src.more) foot.push(`${src.more} smaller items (${_fmtBytes(src.more_bytes, {whole: true})}) are not listed`);
   if (src.stepped_over?.length) foot.push('not read, because macOS asks you first: ' + src.stepped_over.map(_dskShort).join(', '));
   if (foot.length) h += `<div class="ui-help">${esc(foot.join('. '))}.</div>`;
   // The scan's other roots are outside home, so no folder above leads to them.
@@ -82787,7 +82790,7 @@ function _dskGrewHtml() {
   const since = scan?.df_free != null && v?.measured ? scan.df_free - v.df_free : 0;
   const top = Math.max(1, ...g.grew.map(x => x.grew));
   return `<div class="ui-help dsk-asof">Folders that grew between the scan ${esc(_dskAgo(g.compared_with.finished_at))} and the one ${scan ? esc(_dskAgo(scan.finished_at || scan.started_at)) : 'after it'}, biggest first.${
-      since > 10737418240 ? ` <b>Another ${_dskBytes(since)} has filled up since then: rescan to see where.</b>` : ''}</div>`
+      since > 10737418240 ? ` <b>Another ${_fmtBytes(since, {whole: true})} has filled up since then: rescan to see where.</b>` : ''}</div>`
     + (g.grew.length ? `<div class="dsk-rows">${(_dskAllRows ? g.grew : g.grew.slice(0, _DSK_ROWS)).map(x => _dskRow(x, top, _dskShort(x.path))).join('')}</div>`
       + (!_dskAllRows && g.grew.length > _DSK_ROWS ? `<button class="btn metrics-show-all" onclick="_dskAllRows=true;_reclaimRender()">Show ${g.grew.length - _DSK_ROWS} more</button>` : '')
       : '<div class="metrics-card reclaim-safe-text">Nothing grew by more than 256 MB.</div>');
@@ -83488,10 +83491,16 @@ async function _tierRunNow() {
   _tierRefresh();
 }
 
-function _fmtBytes(b) {
+// The one byte formatter. A terabyte and more reads in TB everywhere; `whole`
+// rounds 10 GB and up to whole gigabytes (the Disk page, where 312.47 GB is
+// noise). The Disk page had its own copy with these two rules (A8).
+function _fmtBytes(b, opts) {
+  b = b || 0;
   if (b < 1024) return b + ' B';
   if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
   if (b < 1073741824) return (b/1048576).toFixed(1) + ' MB';
+  if (b >= 1099511627776) return (b/1099511627776).toFixed(2) + ' TB';
+  if (opts && opts.whole && b >= 10737418240) return (b/1073741824).toFixed(0) + ' GB';
   return (b/1073741824).toFixed(2) + ' GB';
 }
 
