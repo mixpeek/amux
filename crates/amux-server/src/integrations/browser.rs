@@ -705,7 +705,21 @@ pub struct RunningBrowser {
     /// amux-gtm's staged NetSuite login mid-handoff. The API layer refuses a
     /// cross-session start without an explicit takeover flag using this field.
     pub started_by: String,
+    /// How it was launched; None for an adopted one, which nobody here launched.
+    pub headless: Option<bool>,
     child: Option<tokio::process::Child>,
+}
+
+impl RunningBrowser {
+    /// Has its Chrome exited? Our own child stays a process until it is waited
+    /// for, so [`pid_alive`] says yes after it is gone, and every stop waited
+    /// out its whole 8 s limit (measured 2026-12-25: 8.2 and 8.4 s).
+    fn exited(&mut self) -> bool {
+        match self.child.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(status)) => status.is_some(),
+            Some(Err(_)) | None => !pid_alive(self.pid),
+        }
+    }
 }
 
 /// The one running browser's ownership snapshot: (profile, started_by,
@@ -958,6 +972,7 @@ pub fn test_seed_running_port(profile: &str, started_by: &str, pid: u32, port: u
             last_verb_at: 0,
             pid,
             started_by: started_by.into(),
+            headless: None,
             child: None,
         },
     );
@@ -1358,6 +1373,7 @@ async fn adopt_one(home: &Path, v: &serde_json::Value) -> bool {
             last_verb_at: now_secs_i64(),
             pid,
             started_by,
+            headless: None,
             child: None,
         },
     );
@@ -1749,8 +1765,64 @@ pub struct StartedBrowser {
     /// `None` when no page was requested. False comes with `note`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_ready: Option<bool>,
+    /// The browser was already open, and this start went to the page in it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// A start for a browser this session already runs goes to the page in it. It
+/// used to close that Chrome and launch another, which cost 28 s on a busy Mac
+/// (2026-12-25). None when there is nothing to reuse or it does not answer, and
+/// the caller launches a new one as before.
+pub async fn reuse(profile: &str, url: &str, session: &str, headless: bool) -> Option<StartedBrowser> {
+    if url.is_empty() {
+        return None;
+    }
+    let (pid, port, dir, started_at) = whole(&RUNNING).get(profile).filter(|r| r.headless == Some(headless))
+        .map(|r| (r.pid, r.cdp_port, r.user_data_dir.display().to_string(), r.started_at))?;
+    let went = async {
+        let page = resolve_page(session, None).await.map_err(|e| match e {
+            DriverError::NotRunning => anyhow::anyhow!("not running"),
+            DriverError::Cdp(e) => e,
+        })?;
+        // A session with two browsers may be on the other one.
+        anyhow::ensure!(page.cdp_port == port, "the session is on another browser");
+        let mut c = CdpClient::connect(&page.ws_url).await?;
+        // A stuck page is found here, not after the navigation's own limit.
+        c.eval("1", 3).await?;
+        navigate_and_settle(&mut c, url).await
+    };
+    let v = match went.await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(session, profile, error = %e, measured = true, n_considered = 1, verdict = "browser_start_not_reused",
+                "[browser] the open browser could not go to the page, so it is replaced");
+            return None;
+        }
+    };
+    tracing::info!(session, profile, measured = true, n_considered = 1, verdict = "browser_start_reused",
+        "[browser] a start went to the page in the browser that was already open");
+    touch_verb_for_session(session);
+    let ready = v["ready_state"] == "complete";
+    let note = if v["nav_failed"] == true { Some("the page did not load; the browser is open") }
+        else if !ready { Some("the page is still loading; wait for something on it before you act") } else { None };
+    Some(StartedBrowser {
+        profile: profile.to_string(),
+        profile_imported_from: None,
+        profile_imported_files: None,
+        profile_imported_bytes: None,
+        pid: Some(pid),
+        cdp_port: port,
+        cdp_http: format!("http://127.0.0.1:{port}"),
+        user_data_dir: dir,
+        started_at,
+        launch_url: v["url"].as_str().map(str::to_string),
+        page_ready: Some(ready),
+        reused: true,
+        note: note.map(str::to_string),
+    })
 }
 
 /// The tail of Chrome's launch stderr, formatted for an error message, or "" if
@@ -2469,12 +2541,6 @@ pub async fn start(
     // ok:true, because from the driver's side adopting an unowned tab is the
     // documented behaviour. I typed a god-mode credential into it.
     //
-    // Stale bindings are dropped first: `start` replaces any running browser
-    // (see the stop above), so every target id recorded against the previous
-    // Chrome now names a tab that does not exist. Leaving them is not merely
-    // untidy — they are counted as `claimed_by_others`, so dead ids would make
-    // live tabs look owned.
-    //
     // A freshly launched Chrome has exactly one page tab, so taking the first
     // one is right regardless of what `url` redirected to — which is why this
     // matches on tab TYPE and not on the URL string.
@@ -2518,8 +2584,12 @@ pub async fn start(
         .map(|(id, _)| id.clone())
         .filter(|id| !id.is_empty());
     {
-        let mut map = NATIVE_TARGETS.lock().expect("native targets poisoned");
-        map.clear();
+        // THIS LANE'S BINDING ONLY. This cleared every lane's, from when one
+        // browser served the machine, so a peer's start took a worker off the
+        // sign-in window it was on. A dead id is harmless: Chrome never gives
+        // one out twice, so it matches no live tab.
+        let mut map = whole(&NATIVE_TARGETS);
+        map.remove(session);
         if let Some(id) = &launch_tab {
             map.insert(session.to_string(), id.clone());
         }
@@ -2564,6 +2634,7 @@ pub async fn start(
         started_at,
         launch_url,
         page_ready: settle.as_ref().map(|s| s.settled),
+        reused: false,
         note: settle.as_ref().and_then(unsettled_start_note),
     };
     // `child.id()` is None only once the child has been reaped; a browser we
@@ -2585,6 +2656,7 @@ pub async fn start(
             // refuse the next anonymous caller instead of treating them as the
             // same session (amux-cloud's validation catch on AMUX-3063).
             started_by: started_by.to_string(),
+            headless: Some(headless),
             child: Some(child.publish()),
         },
     );
@@ -2755,8 +2827,8 @@ pub async fn stop_profile_as_reason(
         }
     }
     let close_deadline=std::time::Instant::now()+Duration::from_secs(8);
-    while pid_alive(running.pid)&&std::time::Instant::now()<close_deadline {tokio::time::sleep(Duration::from_millis(100)).await;}
-    if pid_alive(running.pid){let _ = run_kill(running.pid, "-TERM", "browser stop").await;}
+    while !running.exited()&&std::time::Instant::now()<close_deadline {tokio::time::sleep(Duration::from_millis(50)).await;}
+    if !running.exited(){let _ = run_kill(running.pid, "-TERM", "browser stop").await;}
     match running.child.as_mut() {
         Some(ch) => {
             let graceful = tokio::time::timeout(std::time::Duration::from_secs(8), ch.wait()).await;
@@ -3495,20 +3567,27 @@ impl CdpClient {
     /// carrying the page's own description, never a silent null — an eval
     /// that cannot fail reads as "the page had no answer" (ethos rule 7).
     pub async fn eval(&mut self, expr: &str, timeout_s: u64) -> anyhow::Result<Value> {
-        self.eval_session(None, expr, timeout_s).await
+        self.eval_session(None, expr, timeout_s, false).await
+    }
+
+    /// `eval` for a script that clicks. Chrome blocks a window opened by a
+    /// script no person set off, so a "Sign in with…" button clicked by its
+    /// selector did nothing and still answered ok (measured 2026-12-25).
+    async fn eval_click(&mut self, expr: &str, timeout_s: u64) -> anyhow::Result<Value> {
+        self.eval_session(None, expr, timeout_s, true).await
     }
 
     /// `eval` inside an attached iframe (`attach_frames`).
     pub async fn eval_in(&mut self, session: &str, expr: &str, timeout_s: u64) -> anyhow::Result<Value> {
-        self.eval_session(Some(session), expr, timeout_s).await
+        self.eval_session(Some(session), expr, timeout_s, false).await
     }
 
-    async fn eval_session(&mut self, session: Option<&str>, expr: &str, timeout_s: u64) -> anyhow::Result<Value> {
+    async fn eval_session(&mut self, session: Option<&str>, expr: &str, timeout_s: u64, user_gesture: bool) -> anyhow::Result<Value> {
         let r = self
             .call_in(
                 session,
                 "Runtime.evaluate",
-                json!({ "expression": expr, "returnByValue": true, "awaitPromise": true }),
+                json!({ "expression": expr, "returnByValue": true, "awaitPromise": true, "userGesture": user_gesture }),
                 std::time::Duration::from_secs(timeout_s),
                 None,
             )
@@ -4298,6 +4377,31 @@ mod cdp_list_failure_tests {
     }
 }
 
+/// These maps are whole after every line that touches them, so a panic
+/// elsewhere while one was held is no reason to lose the browser too.
+fn whole<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The tab `session` is on, if it has one.
+pub fn bound_tab(session: &str) -> Option<String> {
+    joined_tab(session).or_else(|| whole(&NATIVE_TARGETS).get(session).cloned())
+}
+
+/// The pages open in the browser on this port.
+pub async fn page_tabs(port: u16) -> anyhow::Result<Vec<Value>> {
+    let v = cdp_list(port).await?;
+    Ok(v.as_array().into_iter().flatten().filter(|t| t["type"] == "page").cloned().collect())
+}
+
+/// Put `session` on this tab of its browser.
+pub fn bind_tab(session: &str, target_id: &str) {
+    if let Some(j) = whole(&JOINED).get_mut(session) {
+        j.tab = target_id.to_string();
+    }
+    whole(&NATIVE_TARGETS).insert(session.to_string(), target_id.to_string());
+}
+
 /// `resolve_page`, but refusing to hand back `avoid`.
 ///
 /// AMUX-3708. The bound-tab branch below already falls through when the tab is
@@ -4349,6 +4453,22 @@ pub async fn resolve_page_avoiding(
     };
     let tab_id = |t: &Value| t.get("id").and_then(Value::as_str).map(str::to_string);
 
+    // ON A WINDOW ITS PAGE OPENED (browser_windows). It keeps it, blank or not,
+    // and when the window closes, as a sign-in's does, it is back on the page
+    // that opened it. Before the joiner's rule, which would open a new tab.
+    if let Some(on) = bound_tab(session).filter(|t| super::browser_windows::opened_by_a_page(t) && avoid != Some(t.as_str())) {
+        let open: std::collections::HashSet<String> = tabs.iter().filter_map(tab_id).collect();
+        let to = if open.contains(&on) { Some(on.clone()) } else { super::browser_windows::with(|w| w.back_from(&on, &open)) };
+        if let Some(p) = to.and_then(|id| tabs.iter().find(|t| tab_id(t).as_deref() == Some(id.as_str())).and_then(page_of)) {
+            if p.target_id != on {
+                tracing::info!(session, from = %on, to = %p.target_id, measured = true, n_considered = 1,
+                    verdict = "browser_window_closed_back", "the window this session was on closed; it is back on the page that opened it");
+            }
+            bind_tab(session, &p.target_id);
+            return Ok(p);
+        }
+    }
+
     // A JOINER DRIVES ONLY ITS OWN TAB. Every other tab in the browser belongs
     // to the owner whether or not the owner has bound it, so the rebind rules
     // below (prefer a real page, take an unclaimed one) must never run for a
@@ -4386,6 +4506,8 @@ pub async fn resolve_page_avoiding(
                 .collect(),
         )
     };
+    // A window a peer's page opened is the peer's.
+    let claimed_by_others = super::browser_windows::with(|w| w.with_theirs(&claimed_by_others));
     let (choice, binding_was_stale) =
         choose_target(tabs, bound.as_deref(), &claimed_by_others, avoid);
     if binding_was_stale {
@@ -4694,11 +4816,18 @@ pub async fn leave_joined(session: &str) -> Option<(String, Option<String>)> {
         g.values().find(|r| r.profile == profile).map(|r| r.cdp_port)
     };
     if let (Some(port), Some(t)) = (port, target.as_deref()) {
-        let _ = reqwest::Client::new()
-            .put(format!("http://127.0.0.1:{port}/json/close/{t}"))
-            .timeout(std::time::Duration::from_secs(5))
-            .send()
-            .await;
+        // Its own tab, and the windows its pages opened.
+        for id in super::browser_windows::with(|w| w.family(t)) {
+            let closed = reqwest::Client::new()
+                .put(format!("http://127.0.0.1:{port}/json/close/{id}"))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+            if let Err(e) = closed {
+                tracing::warn!(session, tab = %id, error = %e, measured = true, n_considered = 1, verdict = "browser_join_tab_not_closed",
+                    "[browser] a tab of a session that left could not be closed");
+            }
+        }
     }
     tracing::info!(session, profile = %profile, target = target.as_deref().unwrap_or(""), measured = true, n_considered = 1,
         verdict = "browser_join_released", "a joined session closed its own tab; the shared browser keeps running");
@@ -5627,7 +5756,7 @@ pub async fn set_input_files(
 }
 
 pub async fn click_selector(c: &mut CdpClient, selector: &str) -> anyhow::Result<Value> {
-    let raw = c.eval(&selector_click_js(selector), 20).await?;
+    let raw = c.eval_click(&selector_click_js(selector), 20).await?;
     let mut v = click_outcome(
         &raw,
         &format!("selector {selector:?}"),
@@ -5643,10 +5772,10 @@ pub async fn click_selector(c: &mut CdpClient, selector: &str) -> anyhow::Result
 /// never fetched /state on this connection's page) re-enumerates once and
 /// retries, so index clicks work on the list /state WOULD show.
 pub async fn click_index(c: &mut CdpClient, index: usize) -> anyhow::Result<Value> {
-    let mut raw = c.eval(&index_click_js(index), 20).await?;
+    let mut raw = c.eval_click(&index_click_js(index), 20).await?;
     if raw.as_str() == Some("NOELEMENT") {
         let _ = c.eval(&state_js(), 20).await?;
-        raw = c.eval(&index_click_js(index), 20).await?;
+        raw = c.eval_click(&index_click_js(index), 20).await?;
     }
     let mut v = click_outcome(
         &raw,
@@ -5702,6 +5831,52 @@ pub fn validate_expect(expect: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `amuxPoint(e)`: where a pointer lands on `e`, in its own frame's viewport.
+/// The middle of its box, unless something else is there: a link wrapped onto a
+/// second line has a box around both lines, and its middle can be the button
+/// before it (2026-12-25, a click on a link pressed Alert). Then the middle of
+/// each piece is tried. `by` names what covers it when no piece can be hit.
+pub(crate) const HIT_POINT_JS: &str = r#"function amuxPoint(e) {
+  var doc = e.ownerDocument || document, root = e.getRootNode ? e.getRootNode() : doc;
+  if (!root.elementFromPoint) root = doc;
+  function inside(h) { while (h) { if (h === e) return true; h = h.parentNode || h.host || null; } return false; }
+  function mine(h) { return inside(h) || Array.prototype.some.call(e.labels || [], function(l){ return l.contains(h); }); }
+  var first = null, boxes = [e.getBoundingClientRect()].concat(Array.prototype.slice.call(e.getClientRects()));
+  for (var i = 0; i < boxes.length; i++) {
+    var b = boxes[i]; if (!b.width && !b.height) continue;
+    var p = {x: b.left + b.width / 2, y: b.top + b.height / 2, by: null}, hit = root.elementFromPoint(p.x, p.y);
+    if (mine(hit)) return p;
+    if (!first && !hit) { p.by = 'the edge of the window (it is off screen)'; first = p; }
+    if (!first) {
+      var cls = (typeof hit.className === 'string' && hit.className.trim()) ? '.' + hit.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+      p.by = (hit.tagName || '').toLowerCase() + (hit.id ? '#' + hit.id : '') + cls
+        + ' "' + String(hit.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40) + '"';
+      first = p;
+    }
+  }
+  return first;
+}"#;
+
+/// The point a selector click presses: `{code, x, y, obscured_by}`, in the same
+/// words as [`ground_js`] so [`ground_refusal`] answers for both.
+pub(crate) fn selector_point_js(selector: &str) -> String {
+    format!(
+        "(()=>{{{HIT_POINT_JS}\nconst e={sel};if(!e)return {{code:'NOELEMENT'}};\
+         e.scrollIntoView({{block:'center',inline:'center',behavior:'instant'}});const p=amuxPoint(e);\
+         if(!p)return {{code:'NOTVISIBLE'}};return {{code:'OK',x:p.x,y:p.y,obscured_by:p.by}};}})()",
+        sel = query_js(selector)
+    )
+}
+
+/// The refusal for a click whose point something else covers.
+pub(crate) fn obscured_refusal(what: &str, by: &str) -> Value {
+    json!({
+        "error": format!("{what} is covered at its centre by {by}"),
+        "code": "obscured", "obscured_by": by,
+        "hint": "close the overlay or dialog first, or pass force:true to click the point anyway"
+    })
+}
+
 /// Resolve element `index` for a pointer click. Returns a JSON object whose
 /// `code` is OK, STALE_DOCUMENT, STALE_OBSERVATION, NOELEMENT, STALE,
 /// DISABLED or NOTVISIBLE. On OK it carries top-level viewport coordinates
@@ -5730,17 +5905,9 @@ pub fn ground_js(index: usize, observation_id: Option<&str>) -> String {
   }}
   r = e.getBoundingClientRect();
   if (!r.width && !r.height) return {{code:'NOTVISIBLE'}};
-  var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  var doc = e.ownerDocument || document, root = e.getRootNode ? e.getRootNode() : doc;
-  var hit = root.elementFromPoint ? root.elementFromPoint(cx, cy) : doc.elementFromPoint(cx, cy);
+  {HIT_POINT_JS}
+  var doc = e.ownerDocument || document, p = amuxPoint(e), cx = p.x, cy = p.y, obscured = p.by;
   {SECRET_FIELD_JS}
-  function inside(h) {{ while (h) {{ if (h === e) return true; h = h.parentNode || h.host || null; }} return false; }}
-  var obscured = null;
-  if (hit && !inside(hit)) {{
-    var cls = (typeof hit.className === 'string' && hit.className.trim()) ? '.' + hit.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
-    obscured = (hit.tagName || '').toLowerCase() + (hit.id ? '#' + hit.id : '') + cls
-      + ' "' + String(hit.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40) + '"';
-  }}
   var x = 0, y = 0, w = doc.defaultView || window;
   while (w && w !== window && w.frameElement) {{
     var fr = w.frameElement.getBoundingClientRect();
@@ -5944,11 +6111,7 @@ pub async fn click_grounded(
         return Ok(Err(refusal));
     }
     if let (Some(by), false) = (g.get("obscured_by").and_then(Value::as_str), force) {
-        return Ok(Err((409, json!({
-            "error": format!("{what} is covered at its centre by {by}"),
-            "code": "obscured", "obscured_by": by,
-            "hint": "close the overlay or dialog first, or pass force:true to click the point anyway"
-        }))));
+        return Ok(Err((409, obscured_refusal(what, by))));
     }
     let (x, y) = (g["x"].as_f64().unwrap_or(0.0), g["y"].as_f64().unwrap_or(0.0));
     click_xy(c, x, y).await?;
@@ -8720,6 +8883,22 @@ mod query_js_tests {
             assert!(js.contains("\"Scheduler\""), "{sel}: {js}");
             assert!(js.contains("innerText"), "{sel}: {js}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod exited_tests {
+    use super::*;
+    #[tokio::test]
+    async fn an_exited_chrome_is_seen_at_once_though_nobody_waited_for_it() {
+        let child = tokio::process::Command::new("sleep").arg("0.2").spawn().unwrap();
+        let pid = child.id().unwrap();
+        let mut b = RunningBrowser { profile: "p".into(), user_data_dir: PathBuf::new(), cdp_port: 1, started_at: 0,
+            last_verb_at: 0, pid, started_by: "w".into(), headless: Some(true), child: Some(child) };
+        assert!(!b.exited(), "still running");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(pid_alive(pid), "the kernel keeps it until it is waited for");
+        assert!(b.exited());
     }
 }
 

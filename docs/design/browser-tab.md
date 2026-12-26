@@ -66,3 +66,40 @@ person to answer "Allow Athena to use httpbin.org?", which it asks for every new
 
 Copied too: the sign-in wait (`amux browser route wait-sign-in`). Not copied: reading many
 public pages in one call, because workers already have their own web fetch for that.
+
+## Windows a page opens (2026-12-25)
+
+A "Sign in with" button opens a window, and the answer comes back to the page that opened
+it. Two things stopped a worker there:
+
+- Chrome blocks a window opened by a script that no person set off. A click by selector
+  or by index runs as a script, so the window never came and the step still answered ok.
+  Those two clicks now carry `userGesture`. Scripts a worker runs with `eval` do not.
+- A window that did open was not mentioned, and there was no way onto it.
+
+Now a step that opens a tab or window lists it in `opened_tabs`, and `state` lists one that
+came late. `{"action":"tab","tab":"new"}` moves to it (`first`, or the start of an id, also
+work), and `{"action":"tab"}` lists them. When the window closes, the worker is back on the
+page that opened it. A window belongs to the session whose page opened it, so another
+worker is never put in it.
+
+Checked in real Chrome with a made-up sign-in window: the pop-up opened, closed, and the
+first page had its answer. The switch took 90 ms once and 650 ms on a busier Mac.
+Playwright's own Chromium has no pop-up blocker, so a test there cannot catch the first
+point.
+
+## Opening and closing (2026-12-25)
+
+On a busy Mac a worker spent 65 s of a 121 s task opening and closing Chrome. Three causes:
+
+- **Every close took 8 s.** The server waited for Chrome's process to disappear, and an
+  exited child stays until its parent waits for it, so the wait always ran to its limit.
+- **A second `start` closed the browser and launched another.** Now a start by the session
+  that owns the open browser goes to the page in it and answers `reused: true`. It still
+  launches a new one when the open one does not answer, when one of the two is headless and
+  the other is not, or when asked with `fresh: true`.
+- **A start cleared every session's place in its tabs**, left from when one browser served
+  the whole machine. It clears only its own now.
+
+`navigate` was missing from the list of actions, so the worker changed `location` with a
+script. It is listed, and works on `/api/browser/action` too.

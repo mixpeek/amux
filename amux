@@ -8065,6 +8065,9 @@ amux browser route batch '{"steps":[{"action":"input","ref":"e2","text":"Ann"},{
 When you know the next steps, send them as one batch (up to 25): it runs them in
 order, stops at the first that fails, and returns the page as it is afterwards
 ("then":"screenshot" for a picture). Read once, then batch; one call per field is slow.
+A page that opens a new window (a pop-up sign-in, a link to a new tab) says so in
+"opened_tabs", and you stay where you were: action '{"action":"tab","tab":"new"}'
+goes there, "tab":"first" comes back, and a window that closes puts you back.
 Click the observed input before typing. type inserts at the caret, so a
 pre-filled field keeps its text: input (or type with "replace":true) replaces
 it. Read back values before submitting. amux browser actions lists every action;

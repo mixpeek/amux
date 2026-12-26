@@ -547,7 +547,7 @@ async fn finish_action_audit(cdp: &mut chrome::CdpClient, audit: &mut Value, sta
     }
 }
 
-async fn record_action_response(
+pub(crate) async fn record_action_response(
     state: &AppState,
     actor: Option<&str>,
     binding_session: &str,
@@ -1150,7 +1150,7 @@ fn takeover_refusal(
 
 /// Map driver-layer failures: NotRunning is the caller's fixable state (409
 /// + the fix), CDP trouble is the browser misbehaving (502).
-fn driver_err(e: chrome::DriverError) -> Response {
+pub(crate) fn driver_err(e: chrome::DriverError) -> Response {
     match e {
         chrome::DriverError::NotRunning => {
             // WHY it is gone and how to get it back, beside the refusal: a bare
@@ -1411,6 +1411,10 @@ struct StartBody {
     /// busy profile no longer drops workers onto the stale CDP copy.
     #[serde(default)]
     join: bool,
+    /// Close the caller's own browser on this profile and launch a new Chrome.
+    /// Without it a start goes to `url` in the browser already open.
+    #[serde(default)]
+    fresh: bool,
     /// Every unknown field lands here and is echoed back as
     /// `ignored_fields` (the board API's pattern). Silently swallowing a
     /// misspelled or misplaced field manufactured "the feature does not
@@ -1694,16 +1698,19 @@ async fn start_inner(
             );
         }
     }
-    match chrome::start(
-        &home,
-        &body.profile,
-        &body.url,
-        &session,
-        attrib.as_deref().unwrap_or(""),
-        launch_headless,
-    )
-    .await
-    {
+    let mine = attrib.as_deref().is_some_and(|a| {
+        chrome::running_snapshot_for(&body.profile).is_some_and(|(_, owner, ..)| owner == a)
+    });
+    let open = if mine && !body.fresh {
+        chrome::reuse(&body.profile, &body.url, &session, launch_headless).await
+    } else {
+        None
+    };
+    let started = match open {
+        Some(info) => Ok(info),
+        None => chrome::start(&home, &body.profile, &body.url, &session, attrib.as_deref().unwrap_or(""), launch_headless).await,
+    };
+    match started {
         Ok(info) => {
             let mut v = serde_json::to_value(&info).unwrap_or_else(|_| json!({}));
             v["ok"] = json!(true);
@@ -1720,15 +1727,8 @@ async fn start_inner(
             // up either way, and the caller can retry via the action.
             if let Some((w, h)) = viewport_wh {
                 match connect_session(&session, None).await {
-                    Ok((_page, mut cdp)) => {
-                        let r = cdp
-                            .call(
-                                "Emulation.setDeviceMetricsOverride",
-                                json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": w <= 500 }),
-                                Duration::from_secs(10),
-                            )
-                            .await;
-                        match r {
+                    Ok((page, mut cdp)) => {
+                        match crate::integrations::browser_keeper::set_size(&page.ws_url, w, h).await {
                             Ok(_) => {
                                 let seen = cdp
                                     .eval("({w:window.innerWidth,h:window.innerHeight})", 10)
@@ -1736,7 +1736,7 @@ async fn start_inner(
                                     .unwrap_or(Value::Null);
                                 v["viewport"] = json!({ "w": w, "h": h, "measured": seen });
                             }
-                            Err(e) => v["viewport_error"] = json!(with_cause(&e)),
+                            Err(e) => v["viewport_error"] = json!(e),
                         }
                     }
                     Err(_) => {
@@ -2805,51 +2805,67 @@ struct ProfilesQuery {
 /// Read-only and copy-first: the live DB is never opened in place, because a
 /// listing must not be able to disturb a login.
 pub(crate) fn profile_contents(dir: &std::path::Path) -> (Option<i64>, Vec<String>) {
-    let Some(db) = profile_cookie_db(dir) else {
-        return (Some(0), Vec::new());
-    };
-    let tmp = std::env::temp_dir().join(format!("amux-profile-peek-{}.sqlite", std::process::id()));
-    if std::fs::copy(&db, &tmp).is_err() {
+    let Some(rows) = jar_rows(dir) else {
         // Absent, not zero: an unreadable jar is not an empty one, and the two
         // must not render the same (ethos rule 4).
         return (None, Vec::new());
+    };
+    let mut by_host: std::collections::BTreeMap<&str, usize> = Default::default();
+    for r in rows.iter() {
+        *by_host.entry(&r.host).or_default() += 1;
     }
-    let out = (|| -> rusqlite::Result<(i64, Vec<String>)> {
-        let conn = rusqlite::Connection::open(&tmp)?;
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM cookies", [], |r| r.get(0))?;
-        let mut stmt = conn.prepare(
-            "SELECT host_key FROM cookies GROUP BY host_key ORDER BY COUNT(*) DESC LIMIT 12",
-        )?;
-        let hosts = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .filter_map(Result::ok)
-            .map(|h| h.trim_start_matches('.').to_string())
-            .collect();
-        Ok((count, hosts))
-    })();
-    let _ = std::fs::remove_file(&tmp);
-    match out {
-        Ok((c, h)) => (Some(c), h),
-        Err(_) => (None, Vec::new()),
-    }
+    let mut hosts: Vec<_> = by_host.into_iter().collect();
+    hosts.sort_by_key(|h| std::cmp::Reverse(h.1));
+    let hosts = hosts.into_iter().take(12).map(|(h, _)| h.trim_start_matches('.').to_string()).collect();
+    (Some(rows.len() as i64), hosts)
 }
 
-/// The jar's live cookies and logins (integrations::browser_logins). Copy-first
-/// like `profile_contents`. None when the jar exists but cannot be read.
+/// The jar's live cookies and logins (integrations::browser_logins). None when
+/// the jar exists but cannot be read.
 pub(crate) fn profile_jar(dir: &std::path::Path) -> Option<crate::integrations::browser_logins::JarSummary> {
-    use crate::integrations::browser_logins as bl;
+    jar_rows(dir).map(|r| crate::integrations::browser_logins::summarize(&r, chrono::Utc::now().timestamp()))
+}
+
+type JarRows = std::sync::Arc<Vec<crate::integrations::browser_logins::CookieRow>>;
+/// When a jar was last written and its size: the same pair means the same rows.
+type JarStamp = (std::time::SystemTime, u64);
+static JARS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (JarStamp, JarRows)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A profile's cookie rows (hosts, names and expiry; never a value), read again
+/// only after the jar changed. Listing 334 profiles copied and opened each jar
+/// twice per request: 12 to 17 s on the owner's Mac at every visit to the Browser
+/// tab, and the profile picker stood blank meanwhile (2026-12-25).
+fn jar_rows(dir: &std::path::Path) -> Option<JarRows> {
     let Some(db) = profile_cookie_db(dir) else {
-        return Some(bl::JarSummary::default());
+        return Some(JarRows::default());
     };
-    let tmp = std::env::temp_dir().join(format!(
-        "amux-profile-jar-{}-{}.sqlite",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-    ));
-    std::fs::copy(&db, &tmp).ok()?;
-    let rows = bl::read_rows(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    rows.ok().map(|r| bl::summarize(&r, chrono::Utc::now().timestamp()))
+    let stamp = std::fs::metadata(&db).and_then(|m| Ok((m.modified()?, m.len()))).ok()?;
+    let jars = || JARS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, rows)) = jars().get(&db).filter(|(s, _)| *s == stamp) {
+        return Some(rows.clone());
+    }
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // A name of its own: two listings at once shared one path and could read each other's jar.
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("amux-profile-jar-{}-{n}.sqlite", std::process::id()));
+    let copied = std::fs::copy(&db, &tmp);
+    let rows = copied.map_err(|e| with_cause(&e)).and_then(|_| crate::integrations::browser_logins::read_rows(&tmp).map_err(|e| with_cause(&e)));
+    if let Err(e) = std::fs::remove_file(&tmp) {
+        tracing::debug!(error = %e, "browser: the copy of a cookie jar was already gone");
+    }
+    match rows {
+        Ok(rows) => {
+            let rows = JarRows::new(rows);
+            jars().insert(db, (stamp, rows.clone()));
+            Some(rows)
+        }
+        Err(e) => {
+            tracing::info!(jar = %db.display(), error = %e, measured = true, n_considered = 1, verdict = "browser_jar_unreadable",
+                "browser: a profile's cookie jar could not be read; it is listed as unmeasured");
+            None
+        }
+    }
 }
 
 /// (profile, why) for a worker that names none: the scoped setting
@@ -3238,7 +3254,15 @@ async fn profiles(headers: HeaderMap, Query(q): Query<ProfilesQuery>) -> Respons
     let home = chrome::amux_home();
     // Size walks touch a few hundred files per profile — off the runtime.
     let list =
-        match tokio::task::spawn_blocking(move || chrome::list_profiles(&home, with_sizes)).await {
+        match tokio::task::spawn_blocking(move || {
+            let list = chrome::list_profiles(&home, with_sizes);
+            // The jars too, so the rows below only read what is remembered.
+            let user_data = chrome::chrome_user_data_dir();
+            for p in &list {
+                jar_rows(&chrome::resolve_profile_dir(&home, &user_data, &p.name));
+            }
+            list
+        }).await {
             Ok(l) => l,
             Err(e) => {
                 return err(
@@ -4046,7 +4070,7 @@ struct SessionQuery {
 
 /// The state payload both `/state` and `action:extract` serve: url/title/
 /// viewport/indexed elements plus capped page text.
-async fn state_payload(cdp: &mut chrome::CdpClient, session: &str) -> Result<Value, Response> {
+pub(crate) async fn state_payload(cdp: &mut chrome::CdpClient, session: &str) -> Result<Value, Response> {
     let mut v = cdp
         .eval(&chrome::state_js(), 20)
         .await
@@ -4064,6 +4088,7 @@ async fn state_payload(cdp: &mut chrome::CdpClient, session: &str) -> Result<Val
         o.insert("ok".into(), json!(true));
         o.insert("backend".into(), json!("native"));
         o.insert("session".into(), json!(session));
+        if let Some(tabs) = super::browser_tabs::listed(session) { o.insert("tabs".into(), tabs); }
     }
     Ok(v)
 }
@@ -4299,7 +4324,12 @@ async fn action(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let mut res = action_inner(State(state), headers, body).await;
+    let mut res = if matches!(verb.trim().to_ascii_lowercase().as_str(), "navigate" | "goto" | "open" | "go") {
+        let to = body.and_then(|Json(v)| serde_json::from_value::<NavigateBody>(v).ok());
+        navigate(State(state), headers, to.map(Json)).await
+    } else {
+        action_inner(State(state), headers, body).await
+    };
     // An empty or absurd verb is still worth recording as what the caller sent:
     // "unknown action: dance" is a 400 the log should be able to group.
     if let Ok(v) = axum::http::HeaderValue::from_str(&crate::api::truncate_verb(&verb)) {
@@ -4330,17 +4360,19 @@ pub(crate) const BROWSER_ACTIONS: &[(&str, &str)] = &[
     ("click", "ref + observation_id from state, or selector, index, or x,y; optional button (left, right, middle), count (2 = double click), modifiers [shift, cmd, ctrl, alt]; aliases double_click, right_click"),
     ("hover", "ref, selector, index, or x,y: moves the pointer there and leaves it"),
     ("drag", "from ref, selector, index, or x,y; to: {ref, selector or x,y}, or {dx,dy} from where it starts"),
-    ("input", "ref or index (or selector on a route) + text: REPLACES the field's contents; alias fill"),
+    ("input", "ref, index or selector + text: REPLACES the field's contents; alias fill"),
     ("type", "text, at the caret; with a selector it replaces the field unless append:true; replace:true clears the focused field first"),
     ("key", "key: Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, arrows, F1-F12, one character, or a combination such as shift+Tab or cmd+a"),
     ("scroll", "dy (or amount), dx: scrolls the page, or the pane at ref, selector or x,y, and says how far it moved; ref or selector alone brings that element into view"),
     ("eval", "script: a JavaScript EXPRESSION, its value is returned; aliases evaluate, js; script may also be named expression or code"),
     ("wait", "selector or text"),
     ("extract", "page text and elements"),
+    ("navigate", "url: goes to that address in the same tab; aliases goto, open, go"),
     ("back", ""),
     ("forward", ""),
     ("reload", "loads the page again"),
     ("dialog", "accept: true or false, optional text for a prompt: answers the pop-up (alert, confirm, prompt, leave page) the page is showing"),
+    ("tab", "the page's own windows (a pop-up sign-in, a link that opens a new tab): alone it lists them; tab: an id from the list, new (the latest) or first, goes there and returns that page. A window that closes puts you back on the page that opened it"),
     ("viewport", "width+height, or device=iphone|iphone-se|ipad|desktop"),
     ("files", "selector + files[]: absolute paths for an <input type=file>"),
     ("download", "url (absolute or relative), optional filename: fetched with the page's cookies, saved under ~/.amux/downloads/<session>/, path returned"),
@@ -4357,6 +4389,7 @@ pub(crate) fn normalize_action_body(body: &mut Value) -> String {
         "evaluate" | "js" | "javascript" | "run" => "eval",
         "fill" => "input",
         "press" => "key",
+        "tabs" | "switch_tab" | "select_tab" | "window" => "tab",
         "double_click" | "doubleclick" | "dblclick" => {
             o.insert("count".into(), json!(2));
             "click"
@@ -4503,7 +4536,7 @@ pub(crate) async fn serve_for_route(state: &AppState, session: &str, pass: Optio
             // The driver turns a selector click into the point it is at.
             let selector = body.get("selector").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
             if let (Some("click"), Some(sel)) = (body.get("action").and_then(Value::as_str), selector) {
-                let script = format!("(()=>{{const e=document.querySelector({});if(!e)throw Error('selector missing');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}};}})()", json!(sel));
+                let script = chrome::selector_point_js(&sel);
                 let seen = action(st(), headers.clone(), Some(Json(json!({"action": "eval", "script": script, "session": session})))).await;
                 if !seen.status().is_success() {
                     return Some(seen);
@@ -4513,8 +4546,18 @@ pub(crate) async fn serve_for_route(state: &AppState, session: &str, pass: Optio
                 if v.get("error").is_some_and(|e| !e.is_null()) {
                     return Some(Json(v).into_response());
                 }
+                let what = format!("selector {sel:?}");
+                let at = v.pointer("/data/result").cloned().unwrap_or(Value::Null);
+                if let Some((code, v)) = chrome::ground_refusal(&at, &what) {
+                    return Some(err(StatusCode::from_u16(code).unwrap_or(StatusCode::CONFLICT), v));
+                }
+                let forced = body.get("force") == Some(&json!(true));
+                if let (Some(by), false) = (at.get("obscured_by").and_then(Value::as_str), forced) {
+                    return Some(err(StatusCode::CONFLICT, chrome::obscured_refusal(&what, by)));
+                }
                 let o = body.as_object_mut()?;
-                o.extend(v.pointer("/data/result").and_then(Value::as_object).cloned().unwrap_or_default());
+                o.insert("x".into(), at["x"].clone());
+                o.insert("y".into(), at["y"].clone());
                 o.remove("selector");
             }
             action(st(), headers, Some(Json(body))).await
@@ -4589,10 +4632,11 @@ async fn action_inner(
         }
         "input" => {
             let has_ref = get_str("ref").and_then(|r| chrome::parse_ref(&r)).is_some();
-            if (get_usize("index").is_none() && !has_ref) || get_str("text").is_none() {
+            let named = has_ref || get_usize("index").is_some() || get_str("selector").is_some_and(|s| !s.trim().is_empty());
+            if !named || get_str("text").is_none() {
                 return err(
                     StatusCode::BAD_REQUEST,
-                    json!({ "error": "input needs ref (or index) and text" }),
+                    json!({ "error": "input needs ref, index or selector, and text" }),
                 );
             }
         }
@@ -4649,7 +4693,7 @@ async fn action_inner(
                 return err(StatusCode::BAD_REQUEST, json!({ "error": "dialog needs accept: true (OK) or false (Cancel)" }));
             }
         }
-        "type" | "key" | "scroll" | "back" | "forward" | "reload" | "extract" | "hover" | "drag" => {}
+        "type" | "key" | "scroll" | "back" | "forward" | "reload" | "extract" | "hover" | "drag" | "tab" => {}
         other => return err(StatusCode::BAD_REQUEST, actions_help(other)),
     }
 
@@ -4661,6 +4705,12 @@ async fn action_inner(
         return r;
     }
     action_closed(&session).await;
+    if action == "tab" {
+        // Before connecting: the page it leaves may be stopped by a pop-up.
+        let to = ["tab", "id", "to"].into_iter().find_map(&get_str).unwrap_or_default();
+        return super::browser_tabs::act(&state, actor.as_deref(), &session, &to).await;
+    }
+    let windows_before = crate::integrations::browser_windows::mark();
     let connected = if action == "dialog" {
         connect_session_any(&session, None).await
     } else {
@@ -4744,13 +4794,21 @@ async fn action_inner(
             match dispatched {
                 Ok(Ok(mut v)) => {
                     let verify = chrome::verify_effect(&mut cdp, &pre, expect.as_ref(), grounded_index.or(get_usize("index"))).await;
-                    let effect = verify["observed_effect"].clone();
+                    let mut effect = verify["observed_effect"].clone();
+                    let windows = super::browser_tabs::opened(&page.target_id, windows_before);
+                    if !windows.is_empty() {
+                        effect["none_observed"] = json!(false);
+                        effect["opened_window"] = json!(true);
+                        v["opened_tabs"] = json!(windows);
+                        v["hint"] = json!(super::browser_tabs::HINT);
+                    }
                     let met = verify.pointer("/expect/met").and_then(Value::as_bool);
                     v["observed_effect"] = effect.clone();
                     v["waited_ms"] = verify["waited_ms"].clone();
                     if let Some(e) = verify.get("expect") { v["expect"] = e.clone(); }
                     let kind = if effect["navigated"] == json!(true) { "navigated" }
                         else if effect["url_changed"] == json!(true) { "url_changed" }
+                        else if effect["opened_window"] == json!(true) { "opened_window" }
                         else if effect["none_observed"] == json!(true) { "none_observed" }
                         else if effect["navigating"] == json!(true) { "navigating" }
                         else { "dom_changed" };
@@ -4826,6 +4884,12 @@ async fn action_inner(
                 .and_then(|r| chrome::parse_ref(&r))
                 .or(get_usize("index"))
                 .unwrap_or(0);
+            let by_list = get_str("ref").is_some() || get_usize("index").is_some();
+            let selector = get_str("selector").filter(|_| !by_list);
+            let (field, what) = match &selector {
+                Some(s) => (chrome::query_js(s), format!("selector {s:?}")),
+                None => (format!("(window.__amux_els||[])[{idx}]"), format!("element index {idx}")),
+            };
             let text = get_str("text").unwrap_or_default();
             // Same staleness rule as a grounded click: an observation_id that
             // no longer describes this document's list is refused, not guessed.
@@ -4852,7 +4916,7 @@ async fn action_inner(
             // 2026-10-26). Typing over a selection goes through the browser's
             // own input path, which every framework hears.
             let js = format!(
-                "(function(){{var els=window.__amux_els||[];var e=els[{idx}];\
+                "(function(){{var e={field};\
                  if(!e)return 'NOELEMENT';if(!e.isConnected)return 'STALE';\
                  e.scrollIntoView({{block:'center'}});e.focus();\
                  {sel}return 'FOCUSED';}})()",
@@ -4865,8 +4929,8 @@ async fn action_inner(
             if raw.as_str() != Some("FOCUSED") {
                 let v = chrome::click_outcome(
                     &raw,
-                    &format!("element index {idx}"),
-                    "indexes come from GET /api/browser/state — re-fetch it",
+                    &what,
+                    "refs and selectors come from GET /api/browser/state; fetch it again",
                 );
                 audited_return!(err(StatusCode::BAD_REQUEST, v));
             }
@@ -4880,19 +4944,26 @@ async fn action_inner(
                     // that resets). Read the field back and say whether it holds
                     // the text.
                     let back = cdp
-                        .eval(&format!("(function(){{var e=(window.__amux_els||[])[{idx}];return e&&('value' in e)?String(e.value):(e?String(e.innerText||''):null);}})()"), 10)
+                        .eval(&format!("(function(){{var e={field};return e&&('value' in e)?String(e.value):(e?String(e.innerText||''):null);}})()"), 10)
                         .await
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_string));
                     let holds = back.as_deref().map(|b| b.contains(&text));
                     if holds == Some(false) {
                         tracing::warn!(session = %session, verdict = "browser_input_not_held", measured = true, n_considered = 1,
-                            "typed into e{idx} but the field does not contain the text afterwards");
+                            "typed into {what} but the field does not contain the text afterwards");
                     }
-                    Json(json!({ "ok": true, "index": idx, "ref": format!("e{idx}"), "typed": text.chars().count(),
+                    let mut done = json!({ "ok": true, "typed": text.chars().count(),
                                  "observed_effect": { "value_holds_text": holds,
-                                     "value_chars": back.as_ref().map(|b| b.chars().count()) } }))
-                        .into_response()
+                                     "value_chars": back.as_ref().map(|b| b.chars().count()) } });
+                    match &selector {
+                        Some(s) => done["selector"] = json!(s),
+                        None => {
+                            done["index"] = json!(idx);
+                            done["ref"] = json!(format!("e{idx}"));
+                        }
+                    }
+                    Json(done).into_response()
                 }
                 Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
             }
@@ -5138,16 +5209,7 @@ async fn action_inner(
         }
         "viewport" => {
             let (w, h) = viewport_wh.unwrap_or((1280, 900));
-            let r = cdp
-                .call(
-                    "Emulation.setDeviceMetricsOverride",
-                    // mobile:true under 500px wide — phone-width testing is
-                    // what AF-18 exists for.
-                    json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": w <= 500 }),
-                    ten,
-                )
-                .await;
-            match r {
+            match crate::integrations::browser_keeper::set_size(&page.ws_url, w, h).await {
                 Ok(_) => {
                     let seen = cdp
                         .eval("({w:window.innerWidth,h:window.innerHeight})", 10)
@@ -5156,7 +5218,7 @@ async fn action_inner(
                     Json(json!({ "ok": true, "viewport": { "w": w, "h": h }, "measured": seen }))
                         .into_response()
                 }
-                Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
+                Err(e) => err(StatusCode::BAD_GATEWAY, json!({ "error": e })),
             }
         }
         _ => unreachable!("validated above"),
@@ -6334,12 +6396,23 @@ pub(crate) mod tests {
             "hosts must be presented plainly"
         );
 
+        // Remembered while the jar is unchanged, and read again once Chrome writes it.
+        let first = super::jar_rows(&used).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &super::jar_rows(&used).unwrap()), "an unchanged jar is not read twice");
+        let jar = used.join("Default").join("Cookies");
+        Connection::open(&jar).unwrap().execute("DELETE FROM cookies WHERE host_key LIKE '%google%'", []).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&jar).unwrap().set_modified(later).unwrap();
+        let (count, hosts) = super::profile_contents(&used);
+        assert!(count < Some(8) && !hosts.contains(&"google.com".to_string()), "a changed jar is read again");
+        let left = count.unwrap();
+
         // The source jar is untouched: a listing must never disturb a login.
         let after = Connection::open(used.join("Default").join("Cookies")).unwrap();
         let still: i64 = after
             .query_row("SELECT COUNT(*) FROM cookies", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(still, 8, "reading a profile must not mutate it");
+        assert_eq!(still, left, "reading a profile must not mutate it");
 
         // Unreadable is NOT empty. A corrupt jar must report absence so the
         // caller cannot mistake it for "no logins here".
@@ -7340,7 +7413,7 @@ pub(crate) mod tests {
             (r#"{"action":"eval"}"#, "script required"),
             (
                 r#"{"action":"input","text":"x"}"#,
-                "input needs ref (or index) and text",
+                "input needs ref, index or selector, and text",
             ),
             (r#"{"action":"key","key":"F13"}"#, "unsupported key"),
             (

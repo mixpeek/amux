@@ -90,6 +90,7 @@ pub mod browser_scope;
 pub mod browser_live;
 pub mod browser_batch;
 pub mod browser_next;
+pub mod browser_tabs;
 pub mod browser_takeover;
 pub mod browser_trace;
 pub mod calendar;

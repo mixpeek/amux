@@ -58,6 +58,14 @@ test('with nothing open: profiles to open a page as, and an address that searche
   expect(await url('javascript:alert(1)')).toContain('google.com/search');
 });
 
+test('the picker names the saved profile before the profile list has loaded', async ({ page }) => {
+  await page.route('**/api/browser/control*', (r: any) => r.fulfill({ json: { open: [], control: null } }));
+  await page.route('**/api/browser/profiles', (r: any) => r.fulfill({ json: { chrome_profiles: [], profiles: [] } }));
+  await page.route('**/api/browser/routing/config', (r: any) => r.fulfill({ json: { config: { native_profile: 'late' }, ladder: ['amux', 'cua'], chrome_profiles: [] } }));
+  await go(page);
+  await expect(page.locator('#bw-profile')).toHaveValue('late');
+});
+
 test('an open page is live at once, every open page is a tab, and only your own close', async ({ page }, info) => {
   const phone = info.project.name !== 'desktop';
   const state: any = { open: open() };

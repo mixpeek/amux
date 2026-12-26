@@ -90494,8 +90494,8 @@ async function _bwInit() {
   _bwTabs();
   _bwStart();
   _bwLoadWatch();
+  _bwLoadTargets();   // Simulators take seconds to list, and nothing below needs them.
   await _bwLoadProfiles();
-  await _bwLoadTargets();
   await _bwLoadRouting();
 }
 
@@ -90783,6 +90783,12 @@ function _bwPins(moved) {
 }
 function _bwCommentsClear(n) { _bwComments = n === undefined ? [] : _bwComments.filter(c => c.n !== n); _bwCommentsShow(); }
 
+// A select shows nothing at all for a value it has no option for, which is what the
+// picker did while the profile list was still loading.
+function _bwSelectProfile(sel, name) {
+  if (![...sel.options].some(o => o.value === name)) sel.add(new Option(name, name));
+  sel.value = name;
+}
 async function _bwLoadProfiles() {
   try {
     const r = await fetch('/api/browser/profiles');
@@ -90876,7 +90882,7 @@ async function _bwLoadProfiles() {
       o.title = 'Copies login state into an isolated amux profile; your normal Chrome can stay open';
       sel.appendChild(o);
     });
-    if (cur) sel.value = cur;
+    if (cur) _bwSelectProfile(sel, cur);
     _bwStart();
     // Backend picker only appears where there is a real choice. A hosted
     // container has no Chrome of the user's to drive, so CDP is not offered
@@ -90933,7 +90939,7 @@ async function _bwLoadRouting() {
     // A saved default is an initial choice, never authority to replace the
     // profile the owner selected while discovery was in flight.
     if (choiceGeneration !== _bwProfileChoiceGeneration) _bwRoutingDiscoveryDiscarded('owner_selected_profile_during_load');
-    else if (!profile.value && c.native_profile) profile.value = c.native_profile;
+    else if (!profile.value && c.native_profile) _bwSelectProfile(profile, c.native_profile);
     _bwRoutingProfileChanged(true);
   } catch (e) { document.getElementById('bw-routing-status').textContent = 'Route discovery failed: ' + e.message; }
 }

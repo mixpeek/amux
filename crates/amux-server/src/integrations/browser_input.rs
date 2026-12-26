@@ -326,7 +326,9 @@ pub fn check(action: &str, body: &Value) -> Result<(), String> {
 /// Find both ends in one reading, since bringing the second into view can move
 /// the first.
 fn points_js(els: &[String]) -> String {
+    let hit = crate::integrations::browser::HIT_POINT_JS;
     format!(r#"(async function(){{
+  {hit}
   var els = [{}], out = [];
   els.forEach(function(e, i){{ if (e) e.scrollIntoView({{block: i ? 'nearest' : 'center', inline: 'nearest', behavior: 'instant'}}); }});
   if (els[0] && els.length > 1) els[0].scrollIntoView({{block:'nearest', inline:'nearest', behavior:'instant'}});
@@ -335,7 +337,7 @@ fn points_js(els: &[String]) -> String {
     if (!e) {{ out.push({{code:'NOELEMENT'}}); return; }}
     var r = e.getBoundingClientRect();
     if (!r.width && !r.height) {{ out.push({{code:'NOTVISIBLE'}}); return; }}
-    var x = r.left + r.width / 2, y = r.top + r.height / 2, w = (e.ownerDocument || document).defaultView;
+    var p = amuxPoint(e), x = p.x, y = p.y, w = (e.ownerDocument || document).defaultView;
     while (w && w !== window && w.frameElement) {{
       var f = w.frameElement.getBoundingClientRect();
       x += f.left + w.frameElement.clientLeft; y += f.top + w.frameElement.clientTop; w = w.parent;

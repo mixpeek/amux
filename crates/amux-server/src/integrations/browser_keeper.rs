@@ -64,7 +64,40 @@ impl std::fmt::Display for DialogOpen {
 
 impl std::error::Error for DialogOpen {}
 
-type Answer = (Value, oneshot::Sender<Result<(), String>>);
+/// A command for the standing connection: method, params, and who asked.
+type Reply = oneshot::Sender<Result<(), String>>;
+type Answer = (&'static str, Value, Reply);
+const ANSWER_DIALOG: &str = "Page.handleJavaScriptDialog";
+const SET_SIZE: &str = "Emulation.setDeviceMetricsOverride";
+
+/// The size a worker gave each page. Chrome drops a size when the connection that
+/// set it closes, and a step's connection closes with the step: `viewport`
+/// answered "measured 1280x800" and the next step saw 756 again (2026-12-25).
+static SIZES: LazyLock<Mutex<HashMap<String, (u32, u32)>>> = LazyLock::new(Default::default);
+
+fn size_params((w, h): (u32, u32)) -> Value {
+    // Phone rules under 500 px wide: phone-width testing is what AF-18 is for.
+    json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": w <= 500 })
+}
+
+/// Give this page a size it keeps until the tab goes, whichever step reads it.
+pub async fn set_size(ws_url: &str, w: u32, h: u32) -> Result<(), String> {
+    held(&SIZES).insert(ws_url.to_string(), (w, h));
+    keep(ws_url).await;
+    let t = tab(ws_url).ok_or("the page did not answer, so its size was not set")?;
+    ask(&t, SET_SIZE, size_params((w, h))).await?.map_err(|e| format!("Chrome refused the size: {e}"))
+}
+
+/// Outer error: no answer came. Inner: Chrome's own refusal.
+async fn ask(t: &Tab, method: &'static str, params: Value) -> Result<Result<(), String>, String> {
+    let (tx, rx) = oneshot::channel();
+    t.answers.send((method, params, tx)).await.map_err(|_| "the tab closed".to_string())?;
+    match tokio::time::timeout(Duration::from_secs(5), rx).await {
+        Ok(Ok(how)) => Ok(how),
+        Ok(Err(_)) => Err("the tab closed".into()),
+        Err(_) => Err(format!("Chrome did not answer {method} in 5 s")),
+    }
+}
 
 /// How long a tab is kept after its last verb, as `browser::keep_awake` holds a page.
 const KEEP: Duration = Duration::from_secs(120);
@@ -89,11 +122,11 @@ fn tabs() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Tab>>> {
     held(&TABS)
 }
 
-/// Tells the verb that answered a pop-up how it went.
+/// Tells the verb that asked how it went.
 fn tell(url: &str, reply: oneshot::Sender<Result<(), String>>, how: Result<(), String>) {
     if let Err(how) = reply.send(how) {
-        tracing::warn!(target: "amux::browser", verdict = "browser_dialog_answer_unheard", url, ?how, measured = true, n_considered = 1,
-            "[browser] the verb that answered this pop-up had stopped waiting");
+        tracing::warn!(target: "amux::browser", verdict = "browser_keeper_answer_unheard", url, ?how, measured = true, n_considered = 1,
+            "[browser] the verb that asked this had stopped waiting");
     }
 }
 
@@ -153,12 +186,24 @@ async fn keep_for(ws_url: &str, lease: Duration) {
     if extend(ws_url, lease) {
         return;
     }
+    let size = held(&SIZES).get(ws_url).copied();
     let opening = async {
         let (mut ws, _) = tokio_tungstenite::connect_async(ws_url).await.map_err(|e| e.to_string())?;
         ws.send(Message::Text(json!({ "id": 1, "method": "Page.enable" }).to_string())).await.map_err(|e| e.to_string())?;
+        // The size again, and waited for: the verb that follows reads the page at it.
+        let last = if let Some(size) = size {
+            ws.send(Message::Text(json!({ "id": 2, "method": SET_SIZE, "params": size_params(size) }).to_string())).await.map_err(|e| e.to_string())?;
+            2
+        } else {
+            1
+        };
         while let Some(frame) = ws.next().await {
             if let Message::Text(t) = frame.map_err(|e| e.to_string())? {
-                if serde_json::from_str::<Value>(&t).is_ok_and(|v| v["id"] == 1) {
+                if serde_json::from_str::<Value>(&t).is_ok_and(|v| v["id"] == last) {
+                    // The windows this page opens (browser_windows). Its answer
+                    // is not waited for: a page works without it.
+                    let ask = json!({ "id": 0, "method": "Target.setDiscoverTargets", "params": { "discover": true } });
+                    ws.send(Message::Text(ask.to_string())).await.map_err(|e| e.to_string())?;
                     return Ok(ws);
                 }
             }
@@ -191,25 +236,29 @@ async fn keep_for(ws_url: &str, lease: Duration) {
     }
     let url = ws_url.to_string();
     tokio::spawn(async move {
-        run(&url, ws, dialog_tx, answers_rx, (lease / 4).min(Duration::from_secs(5))).await;
+        let idle = run(&url, ws, dialog_tx, answers_rx, (lease / 4).min(Duration::from_secs(5))).await;
         // Only our own entry: a verb may have opened a new one since.
         let mut tabs = tabs();
         if tabs.get(&url).is_some_and(|t| Arc::ptr_eq(t, &mine)) {
             tabs.remove(&url);
+            if !idle {
+                held(&SIZES).remove(&url);
+            }
         }
     });
 }
 
+/// True when it let an idle tab go; false when the tab itself went.
 async fn run(
     url: &str,
     mut ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     dialog: watch::Sender<Option<Dialog>>,
     mut answers: mpsc::Receiver<Answer>,
     look: Duration,
-) {
+) -> bool {
     let mut look = tokio::time::interval(look);
-    let mut next_id = 1u64;
-    let mut waiting: HashMap<u64, oneshot::Sender<Result<(), String>>> = HashMap::new();
+    let mut next_id = 10u64;
+    let mut waiting: HashMap<u64, (&str, Reply)> = HashMap::new();
     loop {
         tokio::select! {
             _ = look.tick() => {
@@ -221,33 +270,35 @@ async fn run(
                         tracing::info!(target: "amux::browser", verdict = "browser_tab_already_closed", error = %e, measured = true, n_considered = 1,
                             "[browser] the tab had closed first");
                     }
-                    return;
+                    return true;
                 }
             }
             asked = answers.recv() => {
-                let Some((params, reply)) = asked else { return };
+                let Some((method, params, reply)) = asked else { return false };
                 next_id += 1;
-                let msg = json!({ "id": next_id, "method": "Page.handleJavaScriptDialog", "params": params });
+                let msg = json!({ "id": next_id, "method": method, "params": params });
                 if let Err(e) = ws.send(Message::Text(msg.to_string())).await {
                     tell(url, reply, Err(e.to_string()));
-                    return;
+                    return false;
                 }
-                waiting.insert(next_id, reply);
+                waiting.insert(next_id, (method, reply));
             }
             frame = ws.next() => {
                 let t = match frame {
                     Some(Ok(Message::Text(t))) => t,
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return false,
                     Some(Ok(_)) => continue,
                 };
                 let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                if let Some(reply) = v["id"].as_u64().and_then(|id| waiting.remove(&id)) {
+                if let Some((method, reply)) = v["id"].as_u64().and_then(|id| waiting.remove(&id)) {
                     tell(url, reply, match v["error"]["message"].as_str() {
                         Some(e) => Err(e.to_string()),
                         None => {
                             // Not only on javascriptDialogClosed, which can come
                             // after the caller's next verb.
-                            dialog.send_replace(None);
+                            if method == ANSWER_DIALOG {
+                                dialog.send_replace(None);
+                            }
                             Ok(())
                         }
                     });
@@ -267,6 +318,12 @@ async fn run(
                     }
                     // Also when a person closes it in the browser window.
                     Some("Page.javascriptDialogClosed") => { dialog.send_replace(None); }
+                    Some(m @ ("Target.targetCreated" | "Target.targetInfoChanged" | "Target.targetDestroyed"))
+                        if super::browser_windows::with(|w| w.hear(m, &v["params"])) =>
+                    {
+                        tracing::info!(target: "amux::browser", verdict = "browser_window_opened", measured = true, n_considered = 1,
+                            "[browser] a page opened a window");
+                    }
                     _ => {}
                 }
             }
@@ -283,18 +340,10 @@ pub async fn answer(ws_url: &str, accept: bool, text: Option<&str>) -> Result<Di
     if let Some(text) = text {
         params["promptText"] = json!(text);
     }
-    let (tx, rx) = oneshot::channel();
-    t.answers.send((params, tx)).await.map_err(|_| "the tab closed".to_string())?;
-    match tokio::time::timeout(Duration::from_secs(5), rx).await {
-        Ok(Ok(Ok(()))) => {
-            tracing::info!(target: "amux::browser", verdict = "browser_dialog_answered", kind = %d.kind, accept,
-                measured = true, n_considered = 1, "[browser] the pop-up was answered");
-            Ok(d)
-        }
-        Ok(Ok(Err(e))) => Err(e),
-        Ok(Err(_)) => Err("the tab closed".into()),
-        Err(_) => Err("Chrome did not close the pop-up in 5 s".into()),
-    }
+    ask(&t, ANSWER_DIALOG, params).await??;
+    tracing::info!(target: "amux::browser", verdict = "browser_dialog_answered", kind = %d.kind, accept,
+        measured = true, n_considered = 1, "[browser] the pop-up was answered");
+    Ok(d)
 }
 
 #[cfg(test)]
@@ -365,6 +414,41 @@ mod tests {
 
         assert_eq!(answer(&url, false, None).await.unwrap().message, "Delete it?");
         assert!(other.call("Runtime.evaluate", json!({}), wait).await.is_ok(), "the page works again");
+    }
+
+    /// Chrome forgets a size with the connection that set it, so the next
+    /// connection must ask for it again before any verb reads the page.
+    #[tokio::test]
+    async fn a_page_keeps_its_size_across_connections() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (tx, mut sizes) = mpsc::unbounded_channel::<Value>();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(Message::Text(t))) = ws.next().await {
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        if v["method"] == SET_SIZE {
+                            tx.send(v["params"].clone()).unwrap();
+                        }
+                        ws.send(Message::Text(json!({ "id": v["id"], "result": {} }).to_string())).await.unwrap();
+                    }
+                });
+            }
+        });
+        let lease = Duration::from_millis(400);
+        keep_for(&url, lease).await;
+        assert!(sizes.try_recv().is_err(), "no size was asked for");
+        set_size(&url, 375, 812).await.unwrap();
+        while sizes.try_recv().is_ok() {}
+        *held(&tab(&url).unwrap().until) = Instant::now();
+        tokio::time::sleep(lease * 2).await;
+        assert!(tab(&url).is_none(), "idle: let go");
+        keep_for(&url, lease).await;
+        let again = sizes.try_recv().expect("the next connection sets it before the verb runs");
+        assert_eq!((again["width"].as_u64(), again["mobile"].as_bool()), (Some(375), Some(true)));
     }
 
     /// The reaper reads an attached connection as a driver, so a tab nobody

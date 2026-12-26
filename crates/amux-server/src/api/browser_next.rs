@@ -69,6 +69,11 @@ pub fn next_for(f: &Failed) -> String {
     if has("start the browser route first") || has("browser is closed") || has("tab is gone") || has("no amux-launched browser") {
         return start_cmd(f.url, f.profile);
     }
+    // Not the computer: the profile is only missing, and one command makes it.
+    if has("does not exist at") {
+        let profile = if f.profile.is_empty() { "<name>" } else { f.profile };
+        return format!("amux browser create {profile}   makes that profile, then start again. A public page needs none: {}", start_cmd(f.url, ""));
+    }
     if has("is covered") {
         return format!("{READ_AGAIN}  then close what covers it (a banner or a dialog has its own button) and click again");
     }
@@ -159,6 +164,7 @@ mod tests {
             (f("action", 404, "no element matches ref e3", "amux"), "amux browser route state"),
             (f("action", 409, "ref e5 is covered at its centre by div", "amux"), "close what covers it"),
             (f("start", 400, "start requires an HTTP(S) or about: URL", ""), "localhost"),
+            (f("start", 404, "Chrome profile \"shop\" does not exist at /x/shop", ""), "amux browser create shop"),
             (f("start", 503, "all configured browser routes failed", ""), "amux computer status"),
             (f("action", 504, "CDP Runtime.evaluate timed out after 30s", "amux"), "route advance"),
             (f("action", 400, "CUA requires an observed visual action", "cua"), "route shot"),
