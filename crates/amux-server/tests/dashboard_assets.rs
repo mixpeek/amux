@@ -1330,7 +1330,7 @@ fn worker_configurations_are_editable_from_backlog_through_terminal_states() {
         "_workerConfigurationRow('mcp'",
         "_workerConfigurationRow('cross_group'",
         "_workerConfigurationRow('external_email'",
-        "_workerConfigurationRow('advanced_environment'",
+        "_workerConfigurationSection('environment', 'Environment'",
         "_scopeEditOpen(\\'",
         "skin: 'JSON object",
         "connectors: 'JSON object",

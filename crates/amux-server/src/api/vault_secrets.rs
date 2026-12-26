@@ -2249,8 +2249,8 @@ mod tests {
         assert_eq!(r.status(), StatusCode::CREATED);
         let got = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
         assert!(!String::from_utf8_lossy(&got).contains("minted-v1"), "the reply never carries the value");
-        // Another worker's scope, group or global: refused.
-        for (scope, target) in [("worker", "w2"), ("group", "ops"), ("global", "")] {
+        // Another worker's scope, a group it is not in (alone or beside its own) or global: refused.
+        for (scope, target) in [("worker", "w2"), ("group", "finance"), ("group", "ops,finance"), ("global", "")] {
             let r = worker_create(h.path(), true, "w1",
                 &json!({"key": "OTHER", "value": "x", "scope": scope, "target": target}));
             assert_eq!(r.status(), StatusCode::FORBIDDEN, "{scope}:{target}");
@@ -2258,6 +2258,12 @@ mod tests {
         // A key the owner set for this worker (here via its group): refused.
         assert_eq!(code(worker_create(h.path(), true, "w1", &json!({"key": "OWNER_KEY", "value": "mine"}))),
             StatusCode::CONFLICT, "would shadow the owner's value");
+        // Its own group takes a new key, never one the owner set there or one it already has itself.
+        let to_ops = |key: &str| code(worker_create(h.path(), true, "w1",
+            &json!({"key": key, "value": "team-v1", "scope": "group", "target": "ops"})));
+        assert_eq!(to_ops("TEAM_KEY"), StatusCode::CREATED);
+        assert_eq!(to_ops("OWNER_KEY"), StatusCode::CONFLICT, "the owner's group value stays");
+        assert_eq!(to_ops("MINTED"), StatusCode::CONFLICT, "its own value would hide the group's");
         // Its own key again: refused unless it asks to rotate; then version 2.
         assert_eq!(code(worker_create(h.path(), true, "w1", &json!({"key": "MINTED", "value": "minted-v2"}))),
             StatusCode::CONFLICT);
@@ -2273,8 +2279,9 @@ mod tests {
         assert_eq!(v.get("MINTED").map(String::as_str), Some("minted-v2"), "the worker receives its own value at start");
         assert_eq!(v.get("OWNER_KEY").map(String::as_str), Some("owner-v"), "the owner's value still wins");
         assert_eq!(v.get("PINNED").map(String::as_str), Some("owner-pinned"));
-        assert!(!deliver(h.path(), "w2", DeliveryPath::Launch).unwrap().values.iter().any(|(k, _)| k == "MINTED"),
-            "another worker never receives it");
+        assert_eq!(v.get("TEAM_KEY").map(String::as_str), Some("team-v1"));
+        assert!(!deliver(h.path(), "w2", DeliveryPath::Launch).unwrap().values.iter().any(|(k, _)| k == "MINTED" || k == "TEAM_KEY"),
+            "a worker outside the group receives neither");
         let audit = std::fs::read_to_string(h.path().join("logs/vault-audit.jsonl")).unwrap();
         assert!(audit.contains("\"by\":\"worker:w1\"") && audit.contains("secret_added") && audit.contains("secret_replaced"));
         assert!(audit.contains("vault_worker_would_shadow") && audit.contains("vault_worker_create_unverified"));
