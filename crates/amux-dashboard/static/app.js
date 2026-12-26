@@ -80551,12 +80551,14 @@ function openAddPerson(email) {
     if (email) { modal.remove(); showToast('Access changed'); toggleSettings(); loadTeamSection(); } else _personAdded(modal, d);
   });
 }
+// How long it works is the server's to say; one that does not say it is not guessed for.
+function _personDays(d) { const n = Number(d.days); return n > 0 ? ', within ' + n + (n === 1 ? ' day' : ' days') : ''; }
 // The password is in this answer and nowhere else.
 function _personAdded(modal, d) {
   const body = d.one_time_password
-    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once, works for ${Number(d.days) || 3} days and only for one sign-in.</p>
+    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once and works for one sign-in${_personDays(d)}.</p>
        <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
-    : d.how === 'emailed' ? `<p class="person-sub">${esc(d.email)} gets an email with a password that works once, for ${Number(d.days) || 3} days. Nobody here sees it. They choose their own when they sign in, and set up their authenticator app.</p>`
+    : d.how === 'emailed' ? `<p class="person-sub">${esc(d.email)} gets an email with a password that works once${_personDays(d)}. Nobody here sees it. They choose their own when they sign in, and set up their authenticator app.</p>`
     : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
   modal.firstElementChild.innerHTML = `<h3>${d.one_time_password ? 'One-time password' : d.how === 'emailed' ? 'New password sent' : 'Person added'}</h3>${body}
     <p class="person-sub">They open ${esc(location.origin)}</p><div class="amux-modal-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;

@@ -1,9 +1,11 @@
 # ── Cognito: AWS checks who someone is before anything reaches the server ──
 
 locals {
-  site     = "https://${var.domain}"
-  issuer   = "https://cognito-idp.${var.region}.amazonaws.com/${aws_cognito_user_pool.people.id}"
-  callback = ["${local.site}/oauth2/idpresponse", "${local.site}:8443/oauth2/idpresponse"]
+  site = "https://${var.domain}"
+  # How long a password somebody else made works. The pool, its email and amux's own page all say this one.
+  password_days = 3
+  issuer        = "https://cognito-idp.${var.region}.amazonaws.com/${aws_cognito_user_pool.people.id}"
+  callback      = ["${local.site}/oauth2/idpresponse", "${local.site}:8443/oauth2/idpresponse"]
 }
 
 resource "aws_cognito_user_pool" "people" {
@@ -22,7 +24,7 @@ resource "aws_cognito_user_pool" "people" {
     # Sent when somebody's sign-in is made anew (people.py reset). Cognito puts the two in the braces in.
     invite_message_template {
       email_subject = "Your new sign-in for ${var.domain}"
-      email_message = "A new sign-in was made for you at https://${var.domain}, and your old password and authenticator app no longer work there.<br><br>Sign in as {username} with this password: {####}<br><br>It works once, for 3 days. You then choose your own password and set up your authenticator app. If you did not ask for this, tell the person who runs that server."
+      email_message = "A new sign-in was made for you at https://${var.domain}, and your old password and authenticator app no longer work there.<br><br>Sign in as {username} with this password: {####}<br><br>It works once, for ${local.password_days} days. You then choose your own password and set up your authenticator app. If you did not ask for this, tell the person who runs that server."
       sms_message   = "Your username is {username} and your password is {####}"
     }
   }
@@ -37,7 +39,7 @@ resource "aws_cognito_user_pool" "people" {
     require_numbers                  = true
     require_symbols                  = true
     password_history_size            = 5
-    temporary_password_validity_days = 3
+    temporary_password_validity_days = local.password_days
   }
 
   account_recovery_setting {

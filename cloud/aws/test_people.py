@@ -32,7 +32,7 @@ class Tests(unittest.TestCase):
         (self.t / "door/alb.json").write_text(json.dumps({"owners": ["Boss@acme.example"], "company": {"name": "Acme", "domains": ["acme.example"]}}))
         (self.t / "door/front-door-owner").write_text("proof\n"); (self.t / "door/members").write_text("old@other.example tok_of_the_old_person\n"); os.chmod(self.t / "door/members", 0o600)
         self.c, self.scopes, self.n = Cognito(), {}, 0; self.who = {"old@other.example": {"level": "group", "name": "ops"}}
-        self.p = P.People("pool", self.c, self.amux)
+        self.p = P.People("pool", self.c, self.amux, days=3)
 
     def amux(self, m, path, body, h):
         if path == "/api/org/invites":
