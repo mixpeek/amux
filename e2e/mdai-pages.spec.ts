@@ -10,6 +10,7 @@
 // the `mdai_api_base` pref points it at a loopback stand-in for the Messages API
 // started by this spec. That keeps CI deterministic and free; the same journey
 // was run once against a real model locally (see the PR).
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile, mkdir, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,7 +20,7 @@ import { test, expect } from './fixtures';
 import { autoAcceptAppDialogs } from './app-dialogs';
 import { cleanup } from './teardown';
 
-type Mode = { delayMs: number; fail?: string };
+type Mode = { delayMs: number; fail?: string; hold?: Promise<void> };
 
 async function fakeMessagesApi() {
   const mode: Mode = { delayMs: 0 };
@@ -45,7 +46,8 @@ async function fakeMessagesApi() {
       return;
     }
     prompts.push(prompt);
-    const { delayMs, fail } = mode;
+    const { delayMs, fail, hold } = mode;
+    await hold;
     setTimeout(() => {
       if (res.destroyed) return;
       if (fail) {
@@ -70,7 +72,11 @@ const PROMPT = '# Amux Workstream Reconstruction & Resumption\n\nAnalyze my comp
 
 // The MDAI list is a directory view like Files: open the node's folder, then
 // open the node the way Files does (tap on touch, double-click with a mouse).
-async function openNodeFromList(page: Page, folder = 'team') {
+// Runs and their cached answers are kept by the path under the MDAI root, and every attempt shares one
+// server. With a fixed folder a retry found the first try's answer and never called the model: run
+// 51932282713 waited for one call and saw 0. A new worker process runs each retry, so this differs.
+const TEAM = 'team-' + randomUUID().slice(0, 8);
+async function openNodeFromList(page: Page, folder = TEAM) {
   await page.locator('#mdai-fe-body .fe-row.fe-dir', { hasText: folder }).click();
   await expect(page.locator('#mdai-breadcrumb')).toContainText(folder);
   const row = page.locator('#mdai-fe-body .fe-row:not(.fe-dir)');
@@ -89,13 +95,22 @@ async function editInstruction(page: Page) {
 }
 const fileText = (p: string) => readFile(p, 'utf8');
 
+// Run saves the edited instruction, then asks for the run. The banner is drawn after the save, so its
+// 5 s was spent waiting for that save on a busy machine (run 51932282713, first try). Wait for the
+// server's answer to the run itself; what the page then shows is checked against the usual 5 s.
+async function startRun(page: Page, press: () => Promise<void>) {
+  const started = page.waitForResponse((r) => r.url().includes('/api/mdai/run') && r.request().method() === 'POST');
+  await press();
+  expect((await started).ok(), 'the server took the run').toBe(true);
+}
+
 test('MDAI: create and configure a node entirely in the UI, every field round-trips, runs are single-flight, honest and recoverable', async ({ page, request }, info) => {
   test.setTimeout(300_000);
   const narrow = page.viewportSize()!.width <= 600;
   const api = await fakeMessagesApi();
   const dir = await mkdtemp(join(tmpdir(), 'amux-mdai-pages-'));
-  await mkdir(join(dir, 'team'), { recursive: true });
-  await writeFile(join(dir, 'team', 'notes.md'), 'Ship the MDAI pages.\n');
+  await mkdir(join(dir, TEAM), { recursive: true });
+  await writeFile(join(dir, TEAM, 'notes.md'), 'Ship the MDAI pages.\n');
   await autoAcceptAppDialogs(page);
   await page.goto('/');
   const headers = await page.evaluate(() => ({ Authorization: 'Bearer ' + (window as any)._AMUX_AUTH_TOKEN }));
@@ -118,7 +133,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     await expect(page.locator('#mdai-new-error')).toContainText('Write the instruction');
 
     // ---- Create: every field through a control ------------------------------
-    await page.locator('#mdai-new-folder').fill('team');
+    await page.locator('#mdai-new-folder').fill(TEAM);
     await page.locator('#mdai-new-title').fill('Where I left off');
     await page.getByRole('button', { name: '+ Amux message history' }).click();
     await page.locator('#new-days-0').selectOption('all');
@@ -146,7 +161,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     await expect(page.locator('#mdai-title')).toHaveText('Workstreams.mdai');
 
     // The file on disk holds exactly what the form said.
-    const file = join(dir, 'team', 'Workstreams.mdai');
+    const file = join(dir, TEAM, 'Workstreams.mdai');
     let text = await fileText(file);
     for (const want of ['title: Where I left off', 'model: claude-sonnet-4-6', 'refresh: manual', 'timeout: 600',
       'amux:messages?days=all&limit=300&offset=10&kb=200', 'Owner messages, oldest first.', 'notes.md', '"Where I Left Off" dashboard']) {
@@ -159,7 +174,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     await page.evaluate(() => (window as any).switchView('mdai'));
     // The list shows the folder, and inside it the node file, with the same
     // columns as Files.
-    await expect(page.locator('#mdai-fe-body .fe-row.fe-dir', { hasText: 'team' })).toHaveCount(1);
+    await expect(page.locator('#mdai-fe-body .fe-row.fe-dir', { hasText: TEAM })).toHaveCount(1);
     await expect(page.locator('#mdai-view .fe-col-headers')).toContainText('Modified');
     await openNodeFromList(page);
     await expect(page.locator('#mdai-title')).toHaveText('Workstreams.mdai');
@@ -275,9 +290,11 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     expect(afterOpen, 'opening a refresh:open node ran it once').toBe(1);
 
     // ---- Run: double-click starts ONE run; the running state is the server's ---------
-    api.mode.delayMs = 2500;
+    // The answer is held until every look at the running state is done, however slow the machine.
+    let answer: () => void = () => {};
+    api.mode.hold = new Promise<void>((r) => { answer = r; });
     await editInstruction(page);
-    await page.locator('#mdai-run-btn').dblclick();
+    await startRun(page, () => page.locator('#mdai-run-btn').dblclick());
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toBeVisible();
     await expect(page.locator('#mdai-run-btn')).toBeDisabled();
     // A second client asking for the same node joins the run in flight.
@@ -287,6 +304,8 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     expect((await second.json()).joined).toBe(true);
     await tab(page, 'runs');
     await expect(page.locator('#mdai-body .mdai-run-live')).toContainText('Running');
+    api.mode.hold = undefined;
+    answer();
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toHaveCount(0, { timeout: 20_000 });
     expect(api.prompts.length - afterOpen, 'double-click plus a second client = one model call').toBe(1);
     const row = page.locator('#mdai-body .mdai-run:not(.mdai-run-h)').first();
@@ -301,17 +320,17 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     await page.screenshot({ path: info.outputPath('mdai-preview.png') });
 
     // ---- Reload mid-run: the run is found again, then finishes ------------------
-    // Long enough to outlast a reload plus reopening the node on a slow iOS
-    // runner (4 s did not, 2026-10-16 run on 941fd8044); completion is awaited
-    // with a 20 s budget below.
-    api.mode.delayMs = 9000;
+    // Held until the run is seen again: a fixed time was outlasted by the reload on a slow runner.
+    api.mode.hold = new Promise<void>((r) => { answer = r; });
     await editInstruction(page);
-    await page.locator('#mdai-run-btn').click();
+    await startRun(page, () => page.locator('#mdai-run-btn').click());
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toBeVisible();
     await page.reload();
     await page.evaluate(() => (window as any).switchView('mdai'));
     await openNodeFromList(page);
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toBeVisible();
+    api.mode.hold = undefined;
+    answer();
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toHaveCount(0, { timeout: 20_000 });
     await tab(page, 'runs');
     await expect(page.locator('#mdai-body .mdai-run:not(.mdai-run-h)').first()).toContainText('Completed');
@@ -319,7 +338,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     // ---- Stop: the call is abandoned and the run says Cancelled ------------------
     api.mode.delayMs = 30_000;
     await editInstruction(page);
-    await page.locator('#mdai-run-btn').click();
+    await startRun(page, () => page.locator('#mdai-run-btn').click());
     await expect(page.locator('#mdai-stop-btn')).toBeVisible();
     await page.locator('#mdai-stop-btn').click();
     await expect(page.locator('#mdai-runbanner.mdai-runbanner')).toHaveCount(0, { timeout: 10_000 });
@@ -353,7 +372,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
     await page.getByRole('button', { name: 'Delete node' }).click();
     await expect(page.locator('#mdai-overlay')).not.toHaveClass(/active/);
     await expect(page.locator('#mdai-list')).toContainText('No MDAI nodes yet');
-    await expect(access(join(dir, 'team', 'Resume.mdai'))).rejects.toThrow();
+    await expect(access(join(dir, TEAM, 'Resume.mdai'))).rejects.toThrow();
   } finally {
     if (api.foreign.length) {
       console.log(`[mdai-pages] ${api.foreign.length} non-node model call(s) reached the stand-in and were not counted: ${JSON.stringify(api.foreign.map(p => p.slice(0, 80)))}`);
