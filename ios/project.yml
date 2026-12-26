@@ -206,6 +206,8 @@ targets:
       # so a test cannot `@testable import AmuxApp`: list the file here.
       - path: AmuxApp/Sources/PageAppearance.swift
       - path: AmuxApp/Sources/PullRefresh.swift
+      # The whole phone for a computer's picture (ScreensModeTests).
+      - path: AmuxApp/Sources/ScreensMode.swift
       # What a person types as a server address (ServerAddressTests).
       - path: AmuxApp/Sources/ServerAddress.swift
 

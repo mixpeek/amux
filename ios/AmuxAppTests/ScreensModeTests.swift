@@ -1,6 +1,5 @@
 import XCTest
 import WebKit
-@testable import AmuxApp
 
 final class ScreensModeTests: XCTestCase {
     func testAnIPhoneTurnsOnlyWhileAComputerIsOpen() {
