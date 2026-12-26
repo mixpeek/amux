@@ -454,6 +454,7 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-land-batch-consent.sh
+          ./scripts/test-land-no-receipt.sh
       - name: amux review names its worker and counts only the exact version
         run: |
           set -uo pipefail

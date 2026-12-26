@@ -13414,7 +13414,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.85"
+LAND_BEHAVIOR_VERSION="2026-12-26.86"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -16233,6 +16233,27 @@ _land_waiter_exit_note() { # <rc> <last command> <ticket sha> <remote/branch> <l
   [ -n "${5:-}" ] && printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${6:-?}" "$_line" "${7:-}" >> "$5"
   echo "amux land: $_line" >&2
 }
+# _land_no_receipt <remote/branch> <commit>: rc 1 when the push hook would refuse this
+# commit's range for want of a land-gate receipt; its commits on stdout, the hook's own
+# words on stderr. rc 0: covered, not asked for here, or it could not be read (the hook
+# still decides). The rule is land_gate.py's on the remote, the copy the hook runs.
+#
+# 2026-12-26: a lane added two commits while its land was queued. The queue moved its
+# ticket to them, nothing gated them, and at its turn the hook refused the whole batch.
+# It took main again at its place, three times, and nothing landed for over 30 min.
+_land_no_receipt() {
+  local r="$1" c="$2" blob py rc=0
+  blob="$(git rev-parse -q --verify "$r:scripts/land_gate.py" 2>/dev/null)" || return 0
+  py="$HOME/.amux/cache/land-gate-rule/$blob.py"
+  if [ ! -s "$py" ]; then
+    mkdir -p "${py%/*}" && git cat-file blob "$blob" > "$py.$$" 2>/dev/null && mv -f "$py.$$" "$py" || { rm -f "$py.$$"; return 0; }
+  fi
+  grep -q -- '"--receipts"' "$py" || return 0
+  python3 "$py" --receipts "$c" --remote "$r" || rc=$?
+  [ "$rc" = 1 ]  && return 1
+  [ "$rc" = 0 ] || echo "amux land: WARN could not read the receipts of ${c:0:10} (rc $rc); the push hook decides (verdict=land_receipts_unmeasured)" >&2
+  return 0
+}
 # A HOLDER THAT ENDS WITHOUT LANDING PUTS ITS TICKET BACK (mixpeek-meta-worker,
 # 12-04: mvs-infra's priority 8fd49d00498, queued 14:19Z, and ef1b449b5e9
 # vanished with holder 78172 at 15:31Z). A holder takes its ticket out of the
@@ -16257,6 +16278,10 @@ _land_requeue() { # <rc> <lock dir> <queue dir>
   fi
   [ "$(cat "$2/pid" 2>/dev/null)" = "$$" ] || return 0
   [ ! -f "$2/cancelled" ] || return 0
+  if [ -f "$2/no-receipt" ]; then
+    _land_ahead_say "verdict=land_ticket_not_requeued rc=$1 ticket=$t: a commit of its own has no land-gate receipt, and landing it again would be refused again; the lane gates it"
+    return 0
+  fi
   max="${AMUX_LAND_REQUEUE_MAX:-2}"; case "$max" in ''|*[!0-9]*) max=2 ;; esac
   n="$(cat "$3/.requeued-$pre" 2>/dev/null || true)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
   if [ "$n" -ge "$max" ]; then
@@ -17540,6 +17565,15 @@ print(json.dumps(d))' "$_q_sha" "$priority" "$prio_reason" "${AMUX_LAND_ALLOW_RE
   if [ "${AMUX_LAND_PRECHECKED:-}" != 1 ] && [ "$detach" != 1 ]; then
     _land_precheck "$remote" "$branch" "${land_sha:-HEAD}" "$me" "$log" || return 3
   fi
+  # Refused here and not at its turn: a land no hook would let through holds no place.
+  if [ "$detach" != 1 ]; then
+    local _nr
+    if ! _nr="$(_land_no_receipt "$remote/$branch" "${land_sha:-HEAD}")"; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "refused before queueing: $(printf '%s' "$_nr" | head -1 | cut -c1-12) has no land-gate receipt verdict=land_member_no_receipt where=enqueue lane=$me commit=$(printf '%s' "$_nr" | head -1 | cut -c1-12) [$key]" >> "$log"
+      echo "amux land: refused before queueing: a commit has no land-gate receipt (above); nothing queued (verdict=land_member_no_receipt)" >&2
+      return 1
+    fi
+  fi
   if [ "$detach" = 1 ]; then
     local dlog dpid _f _here _there
     # One session landing from several checkouts is legal, but --cancel and
@@ -18473,6 +18507,13 @@ p.communicate(msg.encode())
     if [ "${AMUX_LAND_RECHECK_HEAD:-1}" = 0 ]; then _tk_ok="$_h"; return 0; fi
     [ "$_h" != "$_pc_bad" ] || return 1
     _t0=$(date +%s)
+    # The precheck is not the land gate. A commit nobody gated would be refused at the push, with the batch.
+    local _nr
+    if ! _nr="$(_land_no_receipt "$remote/$branch" "$_h" 2>/dev/null)"; then
+      _nr="$(printf '%s' "$_nr" | head -1 | cut -c1-12)"
+      _land_log "HEAD moved to $(git rev-parse --short "$_h") while queued, and $_nr has no land-gate receipt; the ticket keeps $(git rev-parse --short "${_tk_ok:-$_h}"). The new commits need their own amux land, which gates them verdict=land_member_no_receipt where=head_moved lane=$me commit=$_nr"
+      _pc_bad="$_h"; return 1
+    fi
     if _land_precheck "$remote" "$branch" "$_h" "$me" "$log" waiting; then
       _land_log "HEAD moved to $(git rev-parse --short "$_h") while queued; the land precheck passed it in $(( $(date +%s) - _t0 ))s verdict=land_head_rechecked result=pass"
       _tk_ok="$_h"; _pc_bad=""; return 0
@@ -19214,6 +19255,18 @@ p.communicate(msg.encode())
       # (gs12-restore, 2026-10-01); replaying it again adds an empty duplicate.
       case "$seen" in *" $wsha "*) _sk "$tk" "same commit as a ticket already in the batch"; continue ;; esac
       seen="$seen$wsha "
+      # What the hook would refuse it for, asked before anything is built on it. It keeps its
+      # place: at its own turn it is asked again with its own settings, and told.
+      case "${_LAND_RECEIPT_OK:=" "}" in
+        *" $wsha "*) ;;
+        *) local _nr
+           if _nr="$(_land_no_receipt "$remote/$branch" "$wsha" 2>/dev/null)"; then _LAND_RECEIPT_OK="$_LAND_RECEIPT_OK$wsha "
+           else
+             batch_skip="$batch_skip$tk "; _nr="$(printf '%s' "$_nr" | head -1 | cut -c1-12)"
+             _sk "$tk" "its $_nr has no land-gate receipt, so the push hook would refuse the batch verdict=land_member_no_receipt where=batch lane=$who commit=$_nr"
+             continue
+           fi ;;
+      esac
       base="$(git merge-base "$stack_tip" "$wsha" 2>/dev/null)" || { _sk "$tk" "no merge base with the stack"; continue; }
       [ "$base" != "$wsha" ] || { _sk "$tk" "${wsha:0:10} is already in the stack"; continue; }
       if [ -n "$(git rev-list --merges "$base..$wsha")" ]; then
@@ -19732,6 +19785,18 @@ $f"
       _replay_head="$_tk_ok"
       _land_log "landing $(git rev-parse --short "$_tk_ok"), the last commit the land precheck passed; HEAD's newer commits wait for the next land"
     fi
+    # Its own commits first: one the hook will refuse costs every lane in the batch a regenerate,
+    # a precheck and a push (about 8 min) to find out.
+    local _nr _nr_sha="${land_sha:-${_replay_head:-$(git rev-parse HEAD)}}"
+    case "${_LAND_RECEIPT_OK:=" "}" in
+      *" $_nr_sha "*) ;;
+      *) if _nr="$(_land_no_receipt "$remote/$branch" "$_nr_sha")"; then _LAND_RECEIPT_OK="$_LAND_RECEIPT_OK$_nr_sha "
+         else
+           _nr="$(printf '%s' "$_nr" | head -1 | cut -c1-12)"; : > "$lock/no-receipt"
+           _land_log "refused at its turn, before anything was built: $_nr has no land-gate receipt; nothing pushed, and its place goes to the next land verdict=land_member_no_receipt where=holder lane=$me commit=$_nr"
+           return 1
+         fi ;;
+    esac
     if [ -n "$land_sha$_replay_head" ]; then
       local land_sha_eff="${land_sha:-$_replay_head}"
       # Replay the commit's own range onto the remote tip, no checkout.
@@ -20305,6 +20370,30 @@ $f"
     # ... last written b6bfd70f7e9 ... Reported, not refused." named a waiter's
     # commit and land dropped that waiter for it (gs12-gates, 2026-10-02 10:45Z).
     verdicts="$(printf '%s\n' "$out" | grep -E '✗|FAIL|BLOCKED|REFUSED|refus|^error:|^fatal:' | grep -viE 'not refused|not a refusal' | head -40)"
+    # REFUSED FOR A RECEIPT: the hook lists the commits. A waiter's leaves the batch and is not
+    # taken again; the holder's own ends this land, because a second try is refused the same way.
+    local _rc_shas; _rc_shas="$(printf '%s\n' "$out" | awk '/have no passing land-gate receipt:/ {on=1; next} on && /^  [0-9a-f]+ / {print $1; next} on {exit}')"
+    if [ -n "$_rc_shas" ]; then
+      local _rs _rt _ro="" _rw="" _rn
+      for _rs in $_rc_shas; do
+        _rt="$(printf '%s\n' "$stack_map" | awk -v s="$_rs" '{for (i = 2; i <= NF; i++) if (index($i, s) == 1) {print $1; exit}}')"
+        if [ -z "$_rt" ]; then _ro="${_ro:-$_rs}"
+        else case " $_rw " in *" $_rt "*) ;; *)
+          _rw="$_rw $_rt"; batch_skip="$batch_skip$_rt "
+          _rn="$(printf '%s\n' "$stack_in" | awk -v t="$_rt" '$1==t {print $2; exit}')"
+          echo "excluded: its $_rs has no land-gate receipt; landing on your own turn" > "$rdir/$_rt"; rm -f -- "${q:?}/.inbatch-${_rt:?}"
+          _land_log "the push hook found no receipt for $_rn's $_rs; the batch goes on without it verdict=land_member_no_receipt where=push lane=$_rn commit=$_rs" ;; esac
+        fi
+      done
+      if [ -n "$_ro" ]; then
+        printf '%s\n' "$out" | tail -20; : > "$lock/no-receipt"
+        [ -z "$lanes" ] || { _land_batch_close refused "push hook: the holder's own $_ro has no receipt"; _land_tell "excluded: $me's own commit has no land-gate receipt, so its batch was refused; landing on your own turn"; }
+        _land_log "push refused (attempt $i, rc $rc): this land's own $_ro has no land-gate receipt; not tried again verdict=land_member_no_receipt where=push lane=$me commit=$_ro Full output: $full"
+        return "$rc"
+      fi
+      _land_batch_close refused "push hook: a waiter's commit has no receipt"
+      continue
+    fi
     if [ -n "$lanes" ]; then
       # A ticket that stopped covering its commits since the batch was built
       # (its land ended, or it committed something else) names its waiter too,
