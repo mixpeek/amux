@@ -420,6 +420,14 @@ pub(crate) fn patch_ids(dir: &str, shas: &[String]) -> Result<Vec<(String, Strin
     Ok(String::from_utf8_lossy(&ids.stdout).lines().filter_map(|l| l.split_once(' ').map(|(p, s)| (s.trim().to_string(), p.to_string()))).collect())
 }
 
+/// Learn one commit's patch-id from the folder it is in. A commit that cannot be read is asked
+/// for again next time.
+pub(crate) fn learn_patch(dir: &str, sha: &str) {
+    if let (Ok(got), Ok(mut m)) = (patch_ids(dir, &[sha.to_string()]), PATCHES.lock()) {
+        m.insert(sha.to_string(), got.into_iter().next().map(|(_, p)| p).unwrap_or_default());
+    }
+}
+
 /// Whether to say something again about `key`: once in `every_s` seconds. A fault met on every
 /// pass is one line an hour, not one a pass. Holds 500 keys and then starts over.
 pub(crate) fn say_again(key: &str, every_s: i64) -> bool {

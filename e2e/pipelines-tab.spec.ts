@@ -36,6 +36,15 @@ function seed(home: string, tag: string) {
   // What the owner asked, as the message history keeps it. MSG-900012 is cited and was never kept.
   const ask = [[900011, 'make this one live', now - 7400], [900013, 'start the next thing', now - 60]].map(([id, text, at]) => [id, text, mine, Number(at) * 1000]);
   execFileSync('python3', ['-c', "import sqlite3,json,sys; c=sqlite3.connect(sys.argv[1],timeout=30); c.executemany(\"INSERT OR REPLACE INTO cmd_history (id,text,type,session,ts,origin) VALUES (?,?,'user',?,?,'')\",json.loads(sys.argv[2])); c.commit()", path.join(home, 'amux.db'), JSON.stringify(ask)]);
+  // Reviews of the live one: another worker approved an earlier version, then asked for changes; the owner was asked and has not answered.
+  execFileSync('python3', ['-c', `import sqlite3,sys
+db,repo,sha,mine,other,now=sys.argv[1:6]+[float(sys.argv[6])]
+c=sqlite3.connect(db,timeout=30); t='fix: this one is live'
+n=c.execute("INSERT INTO review_changes (repo,subject,subject_key,author,latest_patch_id,created_at) VALUES (?,?,?,?,?,?)",(repo,t,t,mine,'n'+sha,now)).lastrowid
+for p,s in (('o'+sha,'0'*40),('n'+sha,sha)): c.execute("INSERT INTO review_versions (repo,patch_id,change_id,exact_id,commit_sha,subject,proof,version_at) VALUES (?,?,?,?,?,?,'git',?)",(repo,p,n,p,s,t,now))
+for p,k,w,v,at in (('o'+sha,'worker',other,'approved',now-7900),('n'+sha,'worker',other,'changes_requested',now-7500),('n'+sha,'person','owner','requested',None)):
+  c.execute("INSERT INTO reviews (change_id,repo,patch_id,exact_id,commit_sha,author_kind,author,requester_kind,requester,reviewer_kind,reviewer,verdict,current,reason,requested_at,decided_at) VALUES (?,?,?,?,?,'worker',?,'worker',?,?,?,?,?,?,?,?)",(n,repo,p,p,sha,mine,mine,k,w,v,p[0]=='n','The till rounds twice.' if v=='changes_requested' else '',now-3700 if at is None else now-8000,at))
+c.commit()`, path.join(home, 'amux.db'), slug, live, mine, other, String(now)]);
   put(`sessions/${mine}.env`, `CC_DIR="${repo}"\nCC_TAGS=${group}\n`);
   put(`sessions/${other}.env`, `CC_DIR="${repo}"\n`);
   const key = crypto.createHash('sha1').update(`${url} main`).digest('hex').slice(0, 16);
@@ -164,6 +173,11 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await expect(trail('Task')).toContainText('not recorded');
     await expect(trail('Commit').getByRole('link', { name: s.live.slice(0, 9) })).toHaveAttribute('href', `https://github.com/${s.slug}/commit/${s.live}`);
     await expect(trail('Deploy')).toContainText('3 min 20 s');
+    await expect(trail('Review'), 'what was said of this version').toContainText(`${s.other} asked for changes, owner asked to review`);
+    const reviews = pg.locator('.pipe-reviews');
+    await expect(reviews.locator('.pipe-review.old'), 'an approval of an earlier version is not one of this').toContainText('approved an older version');
+    await expect(reviews).toContainText('The till rounds twice.');
+    await expect(reviews).toContainText(`by ${s.mine}`);
     await shot('release-trail');
     const step = (name: string) => pg.locator('.pipe-steps li', { has: page.locator('.pipe-step-n', { hasText: name }) });
     await expect(step('Queue'), 'no gate log: said, not drawn as zero').toContainText('Not measured');
@@ -227,14 +241,16 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     expect(first.bottom).toBeLessThan(first.h);
     await shot('pipelines-first');
 
-    // Every change counted by phase, who they wait on, and the reviews nobody records yet.
+    // Every change counted by phase, who they wait on, and who owes a review.
     const phase = (n: string) => body.locator('.pipe-phase', { hasText: n });
     await expect(phase('Live').locator('b'), 'one deploy two hours ago took the six older commits live with it').toHaveText('7');
     await expect(phase('Deploying').locator('b')).toHaveText('1');
     await expect(phase('Stopped').locator('b')).toHaveText('1');
     await expect(phase('Written'), 'said, not drawn as zero').toContainText('not recorded');
     await expect(body.locator('[data-part="waits"]')).toContainText(s.mine);
-    await expect(body.locator('[data-part="waits"]')).toContainText('reviews by workers and people are not recorded yet');
+    const owed = body.locator('[data-part="waits"] .pipe-wait-row', { hasText: 'fix: this one is live' });
+    await expect(owed).toContainText('The owner');
+    await expect(owed).toContainText('1 review, oldest 1 h');
     await body.locator('.pipe-by').getByRole('button', { name: 'Worker' }).click();
     await expect(body.locator('[data-part="table"] .pipe-wait-row', { hasText: s.mine })).toContainText('1 stopped in 7 days', { timeout: 20_000 });
 

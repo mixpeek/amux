@@ -127,6 +127,8 @@ async fn every_land_is_listed_with_who_where_and_when() {
     put(&home, &format!("locks/land-gate-ci/wait-{:012}-{me}", now - 30), &format!("{me}\nx\npw-gtm\n"));
 
     let store = std::sync::Arc::new(Store::open(&home.join("t.db")).unwrap());
+    // Reviews of "fix: b": one of an earlier version, two of this one, and one the isolated worker gave.
+    let (rev_b, at) = (b.clone(), now as f64);
     // What the owner asked: one a commit cites, one whose turn made a commit, one nobody has acted on.
     store.write(move |c| {
         // The server adds this at boot, which this test does not do.
@@ -134,6 +136,14 @@ async fn every_land_is_listed_with_who_where_and_when() {
         c.execute("INSERT INTO issues (id,title,desc,status,session,type,creator,owner_type,source,created,updated) VALUES ('W-1','Fix b properly','','doing','pw-gtm','code','command-lifecycle','agent','capture',1,1)", [])?;
         for (id, text, worker, at, trace, card) in [(13, "fix b please", "pw-gtm", now - 7300, "tr-1", "W-1"), (21, "hide it", "pw-iso", now - 700, "tr-9", ""), (22, "start this", "pw-ops", now - 100, "tr-5", "")] {
             c.execute("INSERT INTO cmd_history (id,text,type,session,ts,origin,card_id,trace_id) VALUES (?1,?2,'user',?3,?4,'',NULLIF(?6,''),?5)", rusqlite::params![id, text, worker, at * 1000, trace, card])?;
+        }
+        c.execute("INSERT INTO review_changes (id,repo,subject,subject_key,author,latest_patch_id,created_at) VALUES (1,?1,'fix: b','fix: b','pw-gtm','new',1)", [REPO])?;
+        for (patch, sha) in [("old", "0".repeat(40)), ("new", rev_b.clone())] {
+            c.execute("INSERT INTO review_versions (repo,patch_id,change_id,exact_id,commit_sha,subject,proof,version_at) VALUES (?1,?2,1,?2,?3,'fix: b','git',1)", rusqlite::params![REPO, patch, sha])?;
+        }
+        for (patch, kind, who, verdict, done) in [("old", "worker", "pw-ops", "approved", Some(at - 8000.0)), ("new", "worker", "pw-ops", "changes_requested", Some(at - 7300.0)), ("new", "person", "owner", "requested", None), ("new", "worker", "pw-iso", "approved", Some(at - 7250.0))] {
+            c.execute("INSERT INTO reviews (change_id,repo,patch_id,exact_id,commit_sha,author_kind,author,requester_kind,requester,reviewer_kind,reviewer,verdict,current,why,requested_at,decided_at) VALUES (1,?1,?2,?2,?3,'worker','pw-gtm','worker','pw-gtm',?4,?5,?6,?7,'the totals',?8,?9)",
+                rusqlite::params![REPO, patch, rev_b, kind, who, verdict, patch == "new", at - 9000.0, done])?;
         }
         Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
     }).unwrap();
@@ -168,6 +178,11 @@ async fn every_land_is_listed_with_who_where_and_when() {
     assert_eq!((rc["state"].as_str(), rc["stage"].as_str(), &rc["live_at"]), (Some("active"), Some("build"), &Value::Null), "main has it, the server does not");
     assert_eq!(row(&v, &a)["requests"], json!(["MSG-11", "MSG-12"]));
     // The trail: what was asked, the task made from it, the commit, and on to live.
+    let reviewed = |r: &Value| r["reviews"].as_array().unwrap().iter().map(|v| format!("{} {} {}", v["reviewer"]["name"].as_str().unwrap(), v["verdict"].as_str().unwrap(), v["current"])).collect::<Vec<_>>();
+    assert_eq!(reviewed(&rb), ["pw-ops approved false", "pw-ops changes_requested true", "owner requested true", "pw-iso approved true"], "{rb}");
+    assert_eq!((&rb["reviews_recorded"], &rb["reviews"][1]["waited_s"], &rb["reviews"][1]["asked_by"], reviewed(&rc).len()), (&json!(true), &json!(1700), &json!("pw-gtm"), 0));
+    let (_, peer) = get(&app, &q, Some("pw-gtm")).await;
+    assert!(!reviewed(&row(&peer, &b)).iter().any(|r| r.starts_with("pw-iso")), "a peer does not see what an isolated worker reviewed");
     let trail = |r: &Value| r["trail"].as_array().unwrap().iter().map(|s| format!("{}:{}", s["name"].as_str().unwrap(), s["state"].as_str().unwrap())).collect::<Vec<_>>().join(" ");
     assert_eq!(trail(&rb), "message:done task:done commit:done checks:done review:gap main:done deploy:done live:done", "{rb}");
     assert_eq!((&rb["messages"][0]["how"], &rb["tasks"][0]["title"], &rb["tasks"][0]["kind"], &rb["tasks"][0]["messages"]), (&json!("cited"), &json!("Fix b properly"), &json!("card_amux"), &json!(["MSG-13"])));
@@ -217,7 +232,9 @@ async fn every_land_is_listed_with_who_where_and_when() {
     let o = &o["overview"];
     let count = |p: &str| o["phases"].as_array().unwrap().iter().find(|x| x["name"] == json!(p)).cloned().unwrap_or_default()["count"].clone();
     assert_eq!((count("live"), count("deployed"), count("written")), (json!(2), json!(1), Value::Null), "{o}");
-    assert_eq!(o["reviews_recorded"], json!(false), "an empty review list is said to be unrecorded");
+    assert_eq!((&o["reviews"]["measured"], &o["reviews"]["n_considered"]), (&json!(true), &json!(4)), "{o}");
+    let owed = &o["reviews"]["owed"];
+    assert_eq!((owed.as_array().unwrap().len(), &owed[0]["name"], &owed[0]["count"], &owed[0]["reviews"][0]["subject"]), (1, &json!("owner"), &json!(1), &json!("fix: b")), "{owed}");
     let gtm = o["table"].as_array().unwrap().iter().find(|t| t["name"] == json!("pw-gtm")).cloned().unwrap_or_default();
     assert_eq!(gtm["live_7d"], json!(1), "{o}");
     assert_eq!(get(&app, "/api/pipelines?by=moon", None).await.0, StatusCode::BAD_REQUEST);

@@ -107193,7 +107193,7 @@ function _pipeOverview(p, d, slot) {
     : '<button type="button" class="btn pipe-phase' + (x.name === 'stopped' && x.count ? ' bad' : '') + '" ' + drill('phase', x.name) + '><span>' + (_PIPE_PHASES[x.name] || esc(x.name)) + '</span><b>' + Number(x.count).toLocaleString() + '</b><span class="pipe-dim">' + esc(['landed', 'live', 'stopped'].includes(x.name) ? 'in 7 days' : old(x.oldest_s) || 'none waiting') + '</span></button>').join('') + '</div>');
   const w = o.waiting_on;
   _pipePut(slot('waits'), '<h3>Waiting on</h3>' + (w.length ? w.slice(0, 8).map(x => '<button type="button" class="btn pipe-wait-row" ' + drill('waiting_on', x.name) + '><span class="pipe-grow"><b>' + esc(x.name) + '</b> <span class="pipe-dim">' + esc({ person: 'a person', worker: 'to fix and send again', reviewer: 'reviewing', runner: 'a machine', line: 'a line' }[x.kind] || x.kind) + '</span></span><span>'
-      + esc(_pipeN(x.count, 'change')) + '<span class="pipe-dim">, ' + esc(old(x.oldest_s)) + '</span></span></button>').join('') : '<div class="pol-empty">No change is waiting on anyone.</div>') + (o.reviews_recorded ? '' : '<div class="pol-why">' + esc(o.why_reviews_unmeasured) + '.</div>'));
+      + esc(_pipeN(x.count, 'change')) + '<span class="pipe-dim">, ' + esc(old(x.oldest_s)) + '</span></span></button>').join('') : '<div class="pol-empty">No change is waiting on anyone.</div>') + _pipeOwed(p, o.reviews));
   const by = '<div class="pipe-by" role="group" aria-label="Group by">' + _PIPE_BY.filter(([k]) => p.kind === 'main' || !['worker', 'group'].includes(k)).map(([k, t]) => '<button type="button" class="btn pipe-tab" aria-pressed="' + (o.by === k) + '" onclick="_pipeBy(\'' + p.kind + '\',\'' + k + '\')">' + t + '</button>').join('') + '</div>';
   const key = { group: 'group', repo: 'repo', worker: 'worker', stage: 'phase' }[o.by], none = ['no group', 'no worker named', 'not recorded'];
   _pipePut(slot('table'), '<h3>By ' + _PIPE_BY.find(x => x[0] === o.by)[1].toLowerCase() + ' <span class="pol-count">' + o.groups + '</span></h3>' + by + (o.table.length ? o.table.slice(0, 25).map(x => {
@@ -107203,10 +107203,18 @@ function _pipeOverview(p, d, slot) {
 }
 // Who reviewed it, as chips: a verdict always has its word, and one for an older version says so.
 const _PIPE_VERDICT = { approved: ['ic-ok', 'circle-check', 'approved'], changes_requested: ['ic-err', 'octagon-x', 'asked for changes'], declined: ['ic-dim', 'octagon-x', 'declined'], requested: ['ic-warn', 'circle-alert', 'asked to review'] };
+// Reviews asked of a worker or a person and not answered. A tap finds what that reviewer looked at.
+function _pipeOwed(p, v) {
+  if (!v) return '';
+  if (!v.measured) return '<h3>Reviews owed</h3><div class="pol-why">Not measured: ' + esc(v.why_unmeasured) + '.</div>';
+  if (!v.owed.length) return '<h3>Reviews owed</h3><div class="pol-empty">' + (v.n_considered ? 'Nobody owes a review.' : 'No worker or person has been asked for a review yet. A worker asks with amux review request.') + '</div>';
+  return '<h3>Reviews owed</h3>' + v.owed.slice(0, 8).map(x => '<button type="button" class="btn pipe-wait-row" onclick="_pipeFindGo(\'' + p.kind + '\',\'reviewer:&quot;' + escJs(x.name) + '&quot;\')"><span class="pipe-grow"><b>' + esc(x.name === 'owner' ? 'The owner' : x.name) + '</b><br><span class="pipe-dim">' + esc(x.reviews.map(r => r.subject).join('; ')) + '</span></span><span>'
+    + esc(_pipeN(x.count, 'review')) + '<span class="pipe-dim">, oldest ' + esc(_pipeDur(x.oldest_s)) + '</span></span></button>').join('');
+}
 function _pipeReviews(r, full) {
   const list = r.reviews || [], shown = full ? list : list.slice(-3);
-  const chips = shown.map(v => { const [cls, ic, word] = _PIPE_VERDICT[v.verdict] || ['ic-dim', 'circle-help', v.verdict], stale = v.current === false; return '<span class="pipe-review' + (stale ? ' old' : '') + '">' + _icon(stale ? 'circle-alert' : ic, stale ? 'ic-dim' : cls) + ' <b>' + esc(v.reviewer.name) + '</b> ' + esc(stale ? word + ' an older version' : word) + (v.findings && !stale ? ', ' + _pipeN(v.findings, 'finding') : '') + (full ? '<span class="pipe-dim"> ' + esc([_pipeWhen(v.at), v.waited_s ? _pipeDur(v.waited_s) : '', 'version ' + String(v.version).slice(0, 9)].filter(Boolean).join(', ')) + '</span>' : '') + '</span>'; }).join('');
-  return full ? '<div class="pipe-reviews"><b>Reviews</b>' + (chips || '<span class="pipe-dim">None recorded.</span>') + (r.reviews_recorded === false ? '<span class="pipe-dim">Reviews by workers and people: not recorded.</span>' : '') + '</div>' : chips;
+  const chips = shown.map(v => { const [cls, ic, word] = _PIPE_VERDICT[v.verdict] || ['ic-dim', 'circle-help', v.verdict], stale = v.current === false; return '<span class="pipe-review' + (stale ? ' old' : '') + '">' + _icon(stale ? 'circle-alert' : ic, stale ? 'ic-dim' : cls) + ' <b>' + esc(v.reviewer.name + (v.reviewer.kind === 'account' ? ' on GitHub' : '')) + '</b> ' + esc(stale ? word + ' an older version' : word) + (v.proven === false && !stale ? ' (version not proven)' : '') + (v.findings && !stale ? ', ' + _pipeN(v.findings, 'finding') : '') + (full ? '<span class="pipe-dim"> ' + esc([v.at ? _pipeWhen(v.at) : v.asked_at ? 'asked ' + _pipeWhen(v.asked_at) + (v.asked_by ? ' by ' + v.asked_by : '') : '', v.waited_s ? _pipeDur(v.waited_s) : '', 'version ' + String(v.version).slice(0, 9)].filter(Boolean).join(', ')) + (v.reason || v.why ? '<br>' + esc(v.reason || v.why) : '') + '</span>' : '') + '</span>'; }).join('');
+  return full ? '<div class="pipe-reviews"><b>Reviews</b>' + (chips || '<span class="pipe-dim">None recorded.</span>') + (r.reviews_recorded === false ? '<span class="pipe-dim">Reviews by workers and people: ' + esc(r.reviews_why || 'not recorded') + '.</span>' : '') + '</div>' : chips;
 }
 
 // ── The calendar: a year of lands, one square a day ──
@@ -107432,12 +107440,12 @@ function _pipeTask(t) {
 // The whole trail of one release: every step with its state, its time and what it links to.
 function _pipeTrail(r, full) {
   const how = { cited: 'The commit names it.', turn: 'The commit does not name it; it was made in the turn this message began.', inferred: 'A guess: your last message to this worker before the change.' };
-  const last = (r.reviews || []).slice(-1)[0], in_ = {
+  const now = (r.reviews || []).filter(v => v.current !== false), in_ = {
     message: () => [...new Set((r.messages || []).map(m => m.how))].filter(h => how[h]).map(h => '<div class="pipe-dim">' + how[h] + '</div>').join('') + _pipeMessages(r, full),
     task: () => (r.tasks || []).map(_pipeTask).join('') + (full && r.own_tasks_why ? '<div class="pipe-dim">' + esc(r.own_tasks_why[0].toUpperCase() + r.own_tasks_why.slice(1)) + '.</div>' : ''),
     commit: () => (r.sha ? (r.commit_url ? _pipeOutLink(r.commit_url, r.sha.slice(0, 9)) : '<span class="pipe-mono">' + esc(r.sha.slice(0, 9)) + '</span>') + ' ' + esc(r.subject || '') : ''),
     checks: () => (r.run_url ? _pipeOutLink(r.run_url, 'The check\'s run') : ''),
-    review: () => (last ? esc([last.reviewer?.name, last.verdict].filter(Boolean).join(': ')) : ''),
+    review: () => esc(now.map(v => v.reviewer.name + ' ' + (_PIPE_VERDICT[v.verdict]?.[2] || v.verdict)).join(', ')),
     main: () => (r.landed_at ? esc(_pipeWhen(r.landed_at)) : ''), deploy: () => '', live: () => (r.live_at ? esc(_pipeWhen(r.live_at)) : ''),
   };
   return '<ol class="pipe-trail">' + (r.trail || []).map(t => { const more = in_[t.name](); return '<li class="' + esc(t.state) + '" data-step="' + t.name + '" tabindex="-1"><span class="pipe-step-n">' + _PIPE_TRACK[t.name] + '</span><span class="pipe-step-t">' + esc(_pipeStepWords(t)) + '</span>' + (more ? '<div class="pipe-trail-in">' + more + '</div>' : '') + '</li>'; }).join('') + '</ol>';

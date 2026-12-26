@@ -47,7 +47,7 @@ pub fn routes() -> Router<AppState> {
 
 /// Someone who takes part in a review. `kind` is `worker`, `person` or
 /// `automatic`; a person is `owner` or an email.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Party {
     pub kind: String,
     pub name: String,
@@ -448,7 +448,7 @@ fn put_withdrawal(conn: &Connection, id: i64, by: &Caller, reason: &str, now: f6
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Review {
     pub id: i64,
     pub change: i64,
@@ -523,6 +523,18 @@ pub(crate) enum Sees {
     Only(Vec<String>),
     /// Everything but the reviews of isolated workers, unless `me` is in them.
     Except { hidden: Vec<String>, me: String },
+}
+
+impl Sees {
+    /// The same rule for a reader the caller has already worked out.
+    pub(crate) fn of(scope: Option<&super::org::MemberScope>, worker: Option<&str>) -> Self {
+        match (scope, worker) {
+            (Some(s), _) => Sees::Only(super::org::scoped_worker_names(s)),
+            (None, None) => Sees::Everything,
+            (None, Some(me)) if sv::session_is_isolated(me) => Sees::Only(vec![me.to_string()]),
+            (None, Some(me)) => Sees::Except { hidden: isolated_workers(), me: me.to_string() },
+        }
+    }
 }
 
 fn viewer(headers: &HeaderMap) -> Sees {
@@ -672,6 +684,70 @@ pub(crate) fn page(conn: &Connection, sees: &Sees, q: &HashMap<String, String>) 
     rows.truncate(limit as usize);
     let next = rows.last().filter(|_| more).map(|r| format!("{:x}:{}", r.requested_at.to_bits(), r.id));
     Ok(Ok((rows, next, total)))
+}
+
+// ── For the Pipelines page, which reads this record and never writes it ─────
+
+/// The change a patch-id or a commit belongs to, and which version of it that is.
+#[derive(Debug, Clone)]
+pub(crate) struct InChange {
+    pub repo: String,
+    pub change: i64,
+    pub patch_id: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Found {
+    /// By each patch-id or commit that was asked about.
+    pub changes: HashMap<String, Vec<InChange>>,
+    /// Every review of those changes, oldest first.
+    pub reviews: Vec<Review>,
+}
+
+/// The land gate's review is left out: the page reads it from the receipt, with what it cost.
+const NOT_THE_GATES: &str = "NOT (r.reviewer_kind='automatic' AND r.reviewer='land-review') AND r.verdict<>'withdrawn'";
+
+fn select(conn: &Connection, w: &Where) -> anyhow::Result<Vec<Review>> {
+    let mut st = conn.prepare(&format!("{SELECT}{} ORDER BY r.requested_at, r.id", w.text()))?;
+    let rows = st.query_map(rusqlite::params_from_iter(w.values.iter()), Review::read)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn of_changes(conn: &Connection, sees: &Sees, keys: &[String]) -> anyhow::Result<Found> {
+    let mut out = Found::default();
+    let mut st = conn.prepare("SELECT a.value, v.repo, v.change_id, v.patch_id FROM json_each(?1) a JOIN review_versions v ON v.patch_id=a.value
+        UNION SELECT a.value, v.repo, v.change_id, v.patch_id FROM json_each(?1) a JOIN review_versions v ON v.commit_sha=a.value")?;
+    let rows = st.query_map([json!(keys).to_string()], |r| Ok((r.get::<_, String>(0)?, InChange { repo: r.get(1)?, change: r.get(2)?, patch_id: r.get(3)? })))?;
+    for row in rows {
+        let (key, at) = row?;
+        out.changes.entry(key).or_default().push(at);
+    }
+    let ids: std::collections::BTreeSet<i64> = out.changes.values().flatten().map(|c| c.change).collect();
+    let mut w = Where::default();
+    w.sees(sees);
+    let p = w.value(json!(ids).to_string());
+    w.sql.push(format!("r.change_id IN (SELECT value FROM json_each({p}))"));
+    w.sql.push(NOT_THE_GATES.into());
+    out.reviews = select(conn, &w)?;
+    Ok(out)
+}
+
+/// Whether anybody was ever asked for a review.
+pub(crate) fn any_asked(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM reviews WHERE reviewer_kind<>'automatic')", [], |r| r.get(0))
+}
+
+/// Every review by a worker or a person that was not withdrawn.
+pub(crate) fn by_somebody(conn: &Connection, sees: &Sees) -> anyhow::Result<Vec<Review>> {
+    let mut w = Where::default();
+    w.sees(sees);
+    w.sql.push("r.reviewer_kind<>'automatic' AND r.verdict<>'withdrawn'".into());
+    select(conn, &w)
+}
+
+/// What a view every reader shares may hold: nothing an isolated worker takes part in.
+pub(crate) fn shared() -> Sees {
+    Sees::Except { hidden: isolated_workers(), me: String::new() }
 }
 
 fn sources(conn: &Connection) -> Value {
@@ -1030,6 +1106,25 @@ mod tests {
         assert!(put_decision(&c, id, &by("worker", "sec"), "approved", "totals add up", None, T + 60.0).unwrap().unwrap().is_some());
         let r = load(&c, id).unwrap().unwrap();
         assert_eq!((r.state(), r.json()["counts"].clone(), r.first_response_at, r.decided_at), ("approved", json!(true), Some(T + 60.0), Some(T + 60.0)));
+    }
+
+    #[test]
+    fn a_change_is_found_by_patch_or_commit_with_every_version_s_reviews() {
+        let c = db();
+        let first = requested(&c, ver("a", "ann", T), "ann", Party::new("worker", "sec"));
+        put_decision(&c, first, &by("worker", "sec"), "approved", "ok", None, T + 1.0).unwrap().unwrap();
+        let second = requested(&c, ver("b", "ann", T + 9.0), "ann", Party::new("person", "owner"));
+        let other = ask(Version { subject: "feat: another".into(), ..ver("z", "bob", T) }, "bob", Party::new("worker", "sec"), None);
+        put_request(&c, &other, T).unwrap().unwrap();
+        for key in ["b", "cb"] {
+            let f = of_changes(&c, &Sees::Everything, &[key.to_string(), "nobody".into()]).unwrap();
+            assert_eq!(f.changes[key].iter().map(|x| x.patch_id.as_str()).collect::<Vec<_>>(), ["b"], "{key}");
+            assert_eq!(f.reviews.iter().map(|r| (r.id, r.current)).collect::<Vec<_>>(), [(first, false), (second, true)], "{key}: the older version's review comes with it");
+        }
+        let hidden = Sees::Except { hidden: vec!["sec".into()], me: String::new() };
+        assert_eq!(of_changes(&c, &hidden, &["b".into()]).unwrap().reviews.iter().map(|r| r.id).collect::<Vec<_>>(), [second]);
+        assert_eq!((any_asked(&c).unwrap(), by_somebody(&c, &hidden).unwrap().len(), by_somebody(&c, &Sees::Everything).unwrap().len()), (true, 1, 3));
+        assert!(!any_asked(&db()).unwrap());
     }
 
     #[test]
