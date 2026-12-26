@@ -244,6 +244,7 @@ pub mod pipelines;
 pub(crate) mod pipelines_data;
 pub(crate) mod pipelines_bottleneck;
 pub(crate) mod pipelines_changes;
+pub(crate) mod pipelines_priority;
 pub(crate) mod pipelines_releases;
 pub(crate) mod pipelines_snapshot;
 pub(crate) mod pipelines_spend;
