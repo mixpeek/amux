@@ -230,6 +230,8 @@ pub(crate) mod pane_prompts;
 pub mod pages;
 mod page_admin;
 pub mod page_api;
+mod page_files;
+mod page_parts;
 pub mod photos;
 mod photos_import;
 mod photos_places;
@@ -516,7 +518,7 @@ pub fn router_with_connector_transport(
         .merge(photos::routes())
         // Documents to sign: the sender at /api/signatures, the signer at /pub/sign.
         .merge(signatures::routes(signatures::Parts::live()))
-        // Craft > Scheduling (guests at /pub/book) and Craft > Analytics (events at /pub/t).
+        // Craft > Scheduling (guests at /pub/book) and the Analytics tab (events at /pub/t).
         .merge(bookings::routes())
         .merge(analytics::routes(crate::config::amux_home()))
         .merge(palette::routes())

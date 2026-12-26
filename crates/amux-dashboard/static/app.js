@@ -15739,7 +15739,7 @@ const VIEW_PRESETS = {
   builder: { label: 'Builder', about: 'Also the apps, schedules and messages behind the work', home: 'sessions', tabs: ['sessions', 'board', 'pages', 'files', 'scheduler', 'messages'] },
   everything: { label: 'Everything', about: 'Every tab, for running amux itself', home: '', tabs: 'all' },
 };
-const VIEW_TABS = ['sessions', 'board', 'pages', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
+const VIEW_TABS = ['sessions', 'board', 'pages', 'analytics', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
 let _view = { home: '', darkMode: true, loaded: false, picked: null };
 function _viewFromPrefs(p) {
   _view.home = p.view_home || '';
@@ -41702,7 +41702,6 @@ const _CRAFT_KINDS = [
   { id: 'texturecraft', group: '3D and technical', name: '3D textures', one: 'texture', about: 'Paint the surface of a 3D model', icon: 'brush', tone: 'red' },
   { id: 'blender', group: '3D and technical', name: '3D scenes', one: 'scene', about: 'Model, animate and render in 3D', icon: 'box', tone: 'orange' },
   { id: 'scheduling', builtin: true, group: 'Business', name: 'Scheduling', one: 'event type', about: 'Pages where people book time with you', icon: 'calendar', tone: 'accent' },
-  { id: 'analytics', builtin: true, group: 'Business', name: 'Analytics', one: 'project', about: 'What people do on your site, and feature flags', icon: 'chart-column', tone: 'purple' },
   { id: 'craft-anything', group: 'For workers', name: 'Study any app', one: 'study', about: 'How a program, site or file works', icon: 'search', tone: 'dim' },
 ];
 const _CRAFT_RECENT = 24, _CRAFT_WALK_MAX = 80, _CRAFT_WALK_DEPTH = 3;
@@ -41747,6 +41746,8 @@ async function _craftEnter() {
   if (_craft.edit) { _craftFit(); return; }   // an open editor keeps its unsaved work
   // A link to one kind (#view=craft&open=signatures), and to one document in it.
   const link = window._viewParams || location.hash, open = /[#&]open=([a-z0-9-]{2,40})(?:&|$)/.exec(link), item = /[#&]item=([a-z0-9]{10,40})(?:&|$)/.exec(link);
+  // Analytics was a Craft app until 2026-12-25; its old links open its tab.
+  if (open && open[1] === 'analytics') { window._viewParams = null; switchView('analytics'); return; }
   if (open) { window._viewParams = null; _craft.kind = open[1]; _craft.tab = 'make'; _craft.item = item ? item[1] : ''; }
   const own = _craft.kind === 'signatures' || _CRAFT_BUILTIN[_craft.kind];
   if (!_toolsCache && !own) body.innerHTML = '<div class="craft-note">Loading…</div>';
@@ -41778,9 +41779,9 @@ async function _craftSignatures() {
   const item = _craft.item; _craft.item = '';
   window.AmuxSignatures.mount(body, bar, { open: item, back: () => _craftGo('') });
 }
-// Scheduling and Analytics run in this tab from their own file,
-// loaded the first time one is opened. _craft.path is the section they are on.
-const _CRAFT_BUILTIN = { scheduling: 'AmuxScheduling', analytics: 'AmuxAnalytics' };
+// Scheduling runs in this tab from its own file,
+// loaded the first time it is opened. _craft.path is the section it is on.
+const _CRAFT_BUILTIN = { scheduling: 'AmuxScheduling' };
 const _craftFiles = {};
 function _craftFile(name) {
   if (!_craftFiles[name]) _craftFiles[name] = new Promise((resolve, reject) => {
@@ -41790,6 +41791,41 @@ function _craftFile(name) {
     document.head.appendChild(el);
   });
   return _craftFiles[name];
+}
+function _ckRoot() {
+  const root = document.createElement('div');
+  // Chart colors follow the page's real background, whatever theme made it.
+  const rgb = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+  root.className = 'ck' + (rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 < 128 ? ' ck-dark' : '');
+  return root;
+}
+// Analytics tab (owner 2026-12-25: "Analytics should be a tab not in craft").
+const _analytics = { path: '', gen: 0 };
+async function _analyticsEnter(path) {
+  if (path !== undefined) _analytics.path = path;
+  const body = document.getElementById('analytics-body'), gen = ++_analytics.gen;
+  if (!window.AmuxAnalytics) body.innerHTML = '<div class="craft-note">Loading…</div>';
+  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile('analytics.js'); }
+  catch (e) {
+    console.warn('[analytics] verdict=tab_not_loaded', e);
+    if (gen === _analytics.gen) body.innerHTML = '<div class="craft-note">Analytics could not load. <button type="button" class="btn" onclick="_analyticsEnter()">Try again</button></div>';
+    return;
+  }
+  if (gen !== _analytics.gen || activeView !== 'analytics') return;   // left while it loaded
+  const root = _ckRoot();
+  body.replaceChildren(root);
+  window.AmuxAnalytics.mount(root, _analytics.path, p => { _analytics.path = p; if (typeof _navSoon === 'function') _navSoon(); });
+}
+// One app's numbers, from its Manage view.
+async function _analyticsForApp(name) {
+  const r = await fetch(API + '/api/analytics', { headers: _authHeaders() }), d = await r.json().catch(() => ({}));
+  const p = (d.projects || []).find(x => x.app === name);
+  if (!p) { showToast(r.ok ? 'Visits to this app are not counted' : 'Analytics could not load'); return; }
+  try { localStorage.setItem('amux_analytics_project', p.id); } catch (e) { console.warn('[analytics] project not kept', e); }
+  if (window.AmuxAnalytics) window.AmuxAnalytics.pick(p.id);
+  if (peekSession) closePeek();
+  _analytics.path = '';
+  switchView('analytics');
 }
 function _craftBuiltinLeave() { for (const g of Object.values(_CRAFT_BUILTIN)) if (window[g]) window[g].leave(); }
 async function _craftBuiltin(id) {
@@ -41804,10 +41840,7 @@ async function _craftBuiltin(id) {
     return;
   }
   if (gen !== _craft.gen || _craft.kind !== id) return;   // left while it loaded
-  const root = document.createElement('div');
-  // Chart colors follow the page's real background, whatever theme made it.
-  const rgb = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
-  root.className = 'ck' + (rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 < 128 ? ' ck-dark' : '');
+  const root = _ckRoot();
   body.replaceChildren(root);
   window[_CRAFT_BUILTIN[id]].mount(root, _craft.path, path => { _craft.path = path; if (typeof _navSoon === 'function') _navSoon(); });
 }
@@ -57625,7 +57658,7 @@ function switchView(view) {
     ['email', 'email', 'flex'], ['connectors', 'connectors', 'flex'], ['draw', 'draw', 'flex'], ['vault', 'vault', 'flex'], ['tasks', 'tasks', 'flex'],
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
-    ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['pipelines', 'pipelines', 'flex'], ['craft', 'craft', 'flex'],
+    ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['pipelines', 'pipelines', 'flex'], ['craft', 'craft', 'flex'], ['analytics', 'analytics', 'flex'],
     ['factories', 'factories', 'flex'],
   ];
   _pageTitleSync(view);
@@ -57695,6 +57728,7 @@ function switchView(view) {
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
   if (view === 'pipelines') _pipeEnter('main'); else if (typeof _pipeLeave === 'function') _pipeLeave('main');
   if (view === 'craft') _craftEnter();
+  if (view === 'analytics') _analyticsEnter(); else if (window.AmuxAnalytics) window.AmuxAnalytics.leave();
   if (view === 'photos') _photosEnter(); else if (typeof _photosLeave === 'function') _photosLeave();
   if (view !== 'map' && typeof _mapMeStop === 'function') _mapMeStop();   // live location only while the map is open
   else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();
@@ -78028,6 +78062,11 @@ const _navSubs = {
     folders: true,
     root: () => peekSessionDir || '',
   },
+  analytics: {
+    get: () => (typeof _analytics !== 'undefined' ? _analytics.path : ''),
+    set: s => _analyticsEnter(s || ''),
+    crumbs: s => { const l = s && window.AmuxAnalytics ? window.AmuxAnalytics.crumb(s) : ''; return l ? [{ label: l, sub: s }] : []; },
+  },
   craft: {
     get: () => {
       if (typeof _craft === 'undefined') return '';
@@ -78036,6 +78075,7 @@ const _navSubs = {
     },
     set: async s => {
       const [kind, path, edit] = String(s || '').split('\n');
+      if (kind === 'analytics') { _analytics.path = path || ''; switchView('analytics'); return; }
       if (_craft.edit && edit !== 'new') { await _craftLeaveEditor(); if (_craft.edit) return; }
       if (s === 'apps' || (!s && _craft.tab === 'apps')) { if (_craft.kind) _craftGo(''); _craftSet('tab', s === 'apps' ? 'apps' : 'make'); return; }
       if (!_toolsCache && !_CRAFT_BUILTIN[kind]) { _craft.kind = kind || ''; _craft.path = path || ''; return; }

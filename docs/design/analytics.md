@@ -1,7 +1,7 @@
 # Analytics
 
-What people do on your sites and apps, in Craft > Analytics. The owner asked on 2026-12-24 for
-PostHog's job done inside amux.
+What people do on your sites and apps, in the Analytics tab (in Craft until 2026-12-25). The owner
+asked on 2026-12-24 for PostHog's job done inside amux.
 
 ## What it does
 
@@ -17,6 +17,15 @@ PostHog's job done inside amux.
 `/pub/t/a.js` is a small script with no cookies. PostHog's libraries also work with their host set
 to `<amux address>/pub/t`: the capture, batch and flags calls are answered in their format. Session
 recordings are dropped.
+
+## Apps are counted by themselves
+
+Every HTML app has a project of its own, made when Analytics is opened or the app is first visited
+(`analytics_app_added`). Its public page gets the script as `amuxAnalytics`, because `window.amux` is
+the app's own database there: `amuxAnalytics.capture('photo_sent')`. Events go to the app's own
+address, `<app>/_amux/t/`, so they arrive on its domain and through a server's sign-in, and only for
+that app's key. Views inside amux are not counted. An app's Settings turns counting off. An app that
+runs its own server (`amux publish <port>`) adds the script itself.
 
 ## Rules
 

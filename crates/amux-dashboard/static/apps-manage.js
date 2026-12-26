@@ -10,7 +10,7 @@ window.AmuxApps = (() => {
   // Kept by amux in every app's database, so the app's own tables come first.
   const AMUX_TABLES = ['_amux', 'api_calls', 'api_keys', 'asks', 'response_chunks', 'sessions', 'users'];
   const SECRET_COLUMNS = ['password_hash', 'key_hash'];
-  const HANDLERS = { worker: 'Worker answers', sql: 'SQL', auth: 'Sign-in' };
+  const HANDLERS = { worker: 'Worker answers', sql: 'SQL', auth: 'Sign-in', upload: 'Keeps a file', file: 'Gives a file back' };
   const SIGN_IN = [['POST', '/auth/signup', 'Create an account'], ['POST', '/auth/login', 'Sign in'], ['GET', '/auth/me', 'Who is signed in'], ['GET', '/auth/amux', 'Sign in with an amux account']];
   const views = new Map();   // root element -> its state
 
@@ -179,7 +179,7 @@ window.AmuxApps = (() => {
         + section('Turn off', '<div class="ax-line"><span class="ax-grow ui-help">Nobody can open it any more, here or at its domains. What it serves stays on this machine.</span>' + act('unpublish', 'Turn off', { cls: 'danger', arg: l.id }) + '</div>');
     },
     async overview(v) {
-      const [m, calls, routes, users, asks] = await Promise.all([
+      const [parts, m, calls, routes, users, asks] = await Promise.all([get('/api/page-api/' + enc(v.name) + '/parts'),
         get('/api/page-api/metrics?since_h=24&page=' + enc(v.name)), get('/api/page-api/calls?limit=5&page=' + enc(v.name)),
         get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/users'),
         sql(v.name, "SELECT COUNT(*) AS n FROM asks WHERE status='new'").catch(() => null)]);
@@ -188,6 +188,7 @@ window.AmuxApps = (() => {
         + '<div class="ax-stats">' + stat(t.calls, 'requests, 24 h') + stat(errors(t), 'errors, 24 h') + stat(ms(t.p95_ms), 'p95 response')
         + stat(routes.routes.length, 'API routes') + stat(users.enabled ? users.n_considered : '-', 'users')
         + stat(asks && asks.rows[0] ? asks.rows[0].n : '-', 'asks with the worker') + '</div>'
+        + section('Parts', partsList(v, parts))
         + section('Latest requests', calls.calls.length ? table(CALL_HEADS, calls.calls.map(callRow)) : empty('No requests yet', 'Requests to this app\'s API show here.'), act('tab', 'All logs', { arg: 'logs' }))
         + '<p class="ui-help">HTML changed ' + ago(v.app.updated_at) + ' &middot; data changed ' + ago(v.app.data_updated_at) + '</p>';
     },
@@ -251,26 +252,42 @@ window.AmuxApps = (() => {
     },
     async versions(v) {
       const d = await get('/api/pages/' + enc(v.name) + '/snapshots');
-      const why = { 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit', 'before-restore': 'Before a restore', manual: 'Saved by hand' };
+      const why = { 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit', 'before-restore': 'Before a restore', 'before-part': 'Before a part was added', manual: 'Saved by hand' };
       const at = ts => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(ts); return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : ts; };
       return section('Versions', '<p class="ui-help">Restoring brings back the app\'s HTML and data. The current state is saved first, so a restore can be undone.</p>'
         + (d.snapshots.length ? table(['Saved', 'Why', ''], d.snapshots.map(s => '<tr><td>' + esc(at(s.ts)) + '</td><td>' + esc(why[s.reason] || s.reason) + '</td><td class="ax-end">' + act('restore', 'Restore', { arg: s.id }) + '</td></tr>')) : empty('No versions yet', 'amux saves one before each delivery to the worker.')), act('snapshot', 'Save a version now'));
     },
     async settings(v) {
-      const r = await get('/api/page-api/' + enc(v.name) + '/routes'), l = publicLink(v.name);
+      const [r, site] = await Promise.all([get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/site')]), l = publicLink(v.name);
       const vis = !l ? act('publish', 'Make public') : l.pending ? act('approve', 'Approve', { cls: 'primary', arg: l.id }) + act('unpublish', 'Decline', { cls: 'danger', arg: l.id })
         : act('copy', 'Copy link', { arg: _pubAbs(_pubAddr(l)) }) + act('unpublish', 'Turn off', { cls: 'danger', arg: l.id });
       const field = (k, label, val, help) => '<label class="ui-field">' + label + '<input class="input" data-ax-cfg="' + k + '" value="' + esc(String(val == null ? '' : val)) + '" autocomplete="off"><span class="ui-help">' + help + '</span></label>';
       return section('Who can open it', '<div class="ax-line"><span class="ax-grow">' + audience(l) + '</span>' + vis + '</div>')
         + await domains(l)
+        + section('Embed', (l && !l.pending ? '<p class="ui-help">Paste this where the app should show on another website.</p><pre class="ax-embed">' + esc(embedCode(v, l)) + '</pre>' + act('copy', 'Copy code', { arg: embedCode(v, l) }) : '<p class="ui-help">Make the app public first, then its code is here.</p>')
+          + '<label class="ui-field">Websites that may show it<input class="input" data-ax-embed value="' + esc(site.embed ? site.embed.join(', ') || 'none' : '') + '" autocomplete="off"><span class="ui-help">Comma-separated, such as https://example.com. Empty means any website. Write none to turn embedding off.</span></label>' + act('saveembed', 'Save websites'))
+        + section('Analytics', '<div class="ax-line"><span class="ax-grow ui-help">' + (site.analytics ? 'Visits to the public page are counted, with no cookies.' : 'Visits are not counted.') + '</span>' + (site.analytics ? act('analytics', 'Open analytics') : '') + act('counting', site.analytics ? 'Stop counting' : 'Count visits', { arg: site.analytics ? 'off' : 'on' }) + '</div>')
         + section('Worker', '<div class="ax-line"><span class="ax-grow"><span class="pub-chip">' + esc(v.app.worker) + '</span> builds this app and answers its API.</span>' + act('worker', 'Open worker') + '</div>')
         + section('Repository', '<div class="ax-line"><span class="ax-grow ui-help">Release this app from a git repository, checked on this server.</span>' + act('repo', 'Repository and releases') + '</div>')
-        + section('API limits', '<div class="ax-form">' + field('rate_limit_rpm', 'Requests a minute, per key', r.rate_limit_rpm, 'Empty means no limit.')
+        + section('API limits', '<div class="ax-form">' + field('rate_limit_rpm', 'Requests a minute, per key', r.rate_limit_rpm, 'Empty means 600 for the public. 0 means no limit.')
           + field('timeout_secs', 'Seconds to wait for the worker', r.timeout_secs, 'Empty means 30. The most is 120.') + field('max_body_bytes', 'Largest request, in bytes', r.max_body_bytes, 'Empty means 1048576 (1 MB).')
           + field('cors_origins', 'Websites that may call it', (r.cors_origins || []).join(', '), 'Comma-separated origins, such as https://example.com. Empty means none.') + '</div>' + act('savecfg', 'Save', { cls: 'primary' }))
         + section('Delete this app', '<div class="ax-line"><span class="ax-grow ui-help">Its HTML and data move to the trash folder. Its worker stays.</span>' + act('delapp', 'Delete app', { cls: 'danger' }) + '</div>');
     },
   };
+  // What the app is built from. Each part is added in one press and is ordinary routes and tables after.
+  function partsList(v, p) {
+    const l = publicLink(v.name), row = (icon, name, about, on, button) => '<div class="ax-line ax-part"><span class="ax-part-ico" aria-hidden="true">' + _icon(icon) + '</span><span class="ax-grow"><b>' + name + '</b><span class="ui-help">' + about + '</span></span>'
+      + (on ? '<span class="ax-code is-ok">On</span>' : '') + button + '</div>';
+    const names = p.tables.map(t => esc(t.name) + (t.api ? '' : ' (no API)')).join(', ');
+    return row('table-2', 'Database and API', names || 'Store records, with an API to read and change them', !!p.tables.length, act('addtable', 'Add table'))
+      + row('users', 'Sign-in', 'Accounts for this app, or people\'s amux accounts', p.sign_in, p.sign_in ? act('tab', 'Users', { arg: 'users', label: 'Open users' }) : act('addpart', 'Add', { arg: 'sign-in', label: 'Add sign-in' }))
+      + row('image', 'Files', 'Photos and PDFs people send', p.files, p.files ? '' : act('addpart', 'Add', { arg: 'files', label: 'Add files' }))
+      + row('sparkles', 'AI answers', 'Questions the app\'s worker answers', p.ask, p.ask ? '' : act('addpart', 'Add', { arg: 'ask', label: 'Add AI answers' }))
+      + row('chart-column', 'Analytics', 'Visits to the public page', p.analytics, p.analytics ? act('analytics', 'Open', { label: 'Open analytics' }) : act('tab', 'Settings', { arg: 'settings', label: 'Turn on in Settings' }))
+      + row('globe', 'Public link, domain and embed', audience(l), !!l && !l.pending, act('tab', 'Settings', { arg: 'settings', label: 'Open link settings' }));
+  }
+  const embedCode = (v, l) => '<iframe src="' + _pubAbs(_pubAddr(l)) + '" title="' + esc(v.app.title || v.name) + '" width="100%" height="640" frameborder="0" loading="lazy"></iframe>';
   function grid(d) {
     const rows = d.rows || [], cols = d.columns || Object.keys(rows[0] || {});
     if (!rows.length) return empty('No rows', 'Nothing here yet.');
@@ -303,6 +320,28 @@ window.AmuxApps = (() => {
     launch: v => { if (v.link) { window.open(_pubAbs(_pubAddr(_pubLinks.find(l => l.id === v.link))), '_blank', 'noopener'); return; } if (peekSession) { closePeek(); switchView('pages'); } _pagesOpen(v.name); },
     worker: v => (sessions || []).some(s => s.name === v.app.worker) ? openPeek(v.app.worker) : showToast('No worker named ' + v.app.worker),
     copy: (v, arg) => _copyTextWithToast(arg, 'Copied'),
+    analytics: v => _analyticsForApp(v.name),
+    async addpart(v, part, el, root) {
+      const d = await send('POST', '/api/page-api/' + enc(v.name) + '/parts', { part });
+      showToast('Added: ' + d.routes.length + ' API routes'); return show(root, 'overview');
+    },
+    async addtable(v, arg, el, root) {
+      const p = await get('/api/page-api/' + enc(v.name) + '/parts');
+      const who = (p.sign_in ? [['each', 'Signed-in people, each their own'], ['everyone', 'Signed-in people, all of it']] : []).concat([['key', 'Anyone with an API key']]);
+      if (!await showFormModal('Add a table', '<label class="ui-field">Name<input class="input" id="ax-t-name" placeholder="repairs" autocomplete="off" autocapitalize="none"></label>'
+        + '<label class="ui-field">Fields, one on each line<textarea class="input" id="ax-t-fields" rows="5" placeholder="unit: text&#10;cost: number&#10;done: yes-no" spellcheck="false" autocapitalize="none"></textarea><span class="ui-help">Each is text, number, whole, yes-no or date.</span></label>'
+        + '<label class="ui-field">Who can use it<select class="input" id="ax-t-who">' + options(who, who[0][0]) + '</select>' + (p.sign_in ? '' : '<span class="ui-help">Add sign-in first to give people their own records.</span>') + '</label>', 'Add table')) return;
+      const val = id => document.getElementById(id).value.trim(), fields = {};
+      for (const line of val('ax-t-fields').split('\n').map(x => x.trim()).filter(Boolean)) { const [k, t] = line.split(':'); fields[k.trim()] = (t || 'text').trim(); }
+      const d = await send('POST', '/api/page-api/' + enc(v.name) + '/parts', { part: 'table', table: val('ax-t-name'), fields, who: val('ax-t-who') });
+      showToast('Added, with ' + d.routes.length + ' API routes'); return show(root, 'overview');
+    },
+    async counting(v, arg, el, root) { await send('PUT', '/api/page-api/' + enc(v.name) + '/site', { analytics: arg === 'on' }); showToast(arg === 'on' ? 'Visits are counted' : 'Visits are no longer counted'); return show(root, 'settings'); },
+    async saveembed(v, arg, el, root) {
+      const t = root.querySelector('[data-ax-embed]').value.trim();
+      await send('PUT', '/api/page-api/' + enc(v.name) + '/site', { embed: !t ? null : /^none$/i.test(t) ? [] : t.split(',').map(x => x.trim()).filter(Boolean) });
+      showToast('Saved'); return show(root, 'settings');
+    },
     async call(v, id, el) {
       if (el.nextElementSibling && el.nextElementSibling.classList.contains('ax-call')) { el.nextElementSibling.remove(); return; }
       const c = await get('/api/page-api/calls/' + enc(id)), pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (_) { return s; } };
@@ -338,7 +377,7 @@ window.AmuxApps = (() => {
     revoke: (v, id, el, root) => sure('Revoke this key? Anything using it stops working at once.', 'Revoke', () => send('DELETE', '/api/page-api/' + enc(v.name) + '/api-keys/' + enc(id)), 'Key revoked', root),
     async routes(v, arg, el, root) {
       const r = await get('/api/page-api/' + enc(v.name) + '/routes');
-      if (!await showFormModal('API routes', '<textarea id="ax-routes" class="input ax-sql" rows="16" spellcheck="false" aria-label="Routes as JSON">' + esc(JSON.stringify(r.routes, null, 2)) + '</textarea><p class="ui-help">Each route has a method, path and handler: worker, sql or auth.</p>')) return;
+      if (!await showFormModal('API routes', '<textarea id="ax-routes" class="input ax-sql" rows="16" spellcheck="false" aria-label="Routes as JSON">' + esc(JSON.stringify(r.routes, null, 2)) + '</textarea><p class="ui-help">Each route has a method, path and handler: worker, sql, auth, upload or file.</p>')) return;
       await send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: JSON.parse(document.getElementById('ax-routes').value) });
       showToast('Routes saved'); return show(root, 'api');
     },

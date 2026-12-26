@@ -150,6 +150,79 @@ fn meta(dir: &Path) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
+/// What an app's page says about its visitors and where it may be shown.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Site {
+    /// Visits are not counted.
+    pub uncounted: bool,
+    /// The websites that may show it in a frame; `None` is any, empty is none.
+    pub embed: Option<Vec<String>>,
+}
+
+pub(crate) fn site(dir: &Path) -> Site {
+    let m = meta(dir);
+    Site {
+        uncounted: m["analytics"] == json!(false),
+        embed: m["embed"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()),
+    }
+}
+
+impl Site {
+    /// The `frame-ancestors` rule, or `None` when any website may show it.
+    pub(crate) fn frame_rule(&self) -> Option<String> {
+        self.embed.as_ref().map(|l| format!("frame-ancestors {}", if l.is_empty() { "'none'".into() } else { l.join(" ") }))
+    }
+}
+
+/// `{"analytics": bool, "embed": null | ["https://example.com"]}`, either alone.
+pub(super) fn set_site(dir: &Path, body: &Value) -> Result<Site, String> {
+    let mut m = meta(dir);
+    if let Some(v) = body.get("analytics") {
+        m["analytics"] = json!(v.as_bool().ok_or("analytics is true or false")?);
+    }
+    match body.get("embed") {
+        None => {}
+        Some(Value::Null) => m["embed"] = Value::Null,
+        Some(v) => {
+            let mut out = Vec::new();
+            for raw in v.as_array().ok_or("embed is a list of websites, or null for any")? {
+                let raw = raw.as_str().unwrap_or("").trim();
+                // It goes into a header, so it is rebuilt from what was parsed.
+                let u = url::Url::parse(raw).ok().filter(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some())
+                    .ok_or_else(|| format!("{raw:?} is not a website address, such as https://example.com"))?;
+                out.push(u.origin().ascii_serialization());
+            }
+            m["embed"] = json!(out);
+        }
+    }
+    let (to, part) = (dir.join("page.json"), dir.join(".page.json.part"));
+    std::fs::write(&part, serde_json::to_string_pretty(&m).unwrap_or_default()).and_then(|()| std::fs::rename(&part, &to)).map_err(|e| e.to_string())?;
+    Ok(site(dir))
+}
+
+/// Every app whose visits are counted, with its title.
+pub(crate) fn counted() -> Vec<(String, String)> {
+    let Ok(rd) = std::fs::read_dir(root()) else { return Vec::new() };
+    let mut out: Vec<_> = rd.flatten().filter_map(|e| {
+        let (name, dir) = (e.file_name().to_string_lossy().to_string(), e.path());
+        (valid_name(&name) && dir.join("index.html").is_file() && !site(&dir).uncounted).then(|| {
+            let title = summary(&name, &dir)["title"].as_str().unwrap_or(&name).to_string();
+            (name, title)
+        })
+    }).collect();
+    out.sort();
+    out
+}
+
+/// The page as a visitor gets it: with the line that counts the visit.
+pub(crate) fn with_analytics(html: String, base: &str, key: &str) -> String {
+    let tag = format!("<script async src=\"{base}_amux/t/a.js\" data-key=\"{key}\" data-as=\"amuxAnalytics\"></script>");
+    match html.to_ascii_lowercase().rfind("</body>") {
+        Some(i) => format!("{}{tag}{}", &html[..i], &html[i..]),
+        None => html + &tag,
+    }
+}
+
 pub(crate) fn worker_for(name: &str) -> String {
     page_dir(name)
         .map(|d| meta(&d))
@@ -176,7 +249,7 @@ CREATE TABLE IF NOT EXISTS _amux (key TEXT PRIMARY KEY, value TEXT);
 /// A connection to one page's file and nothing else: `ATTACH` is refused by
 /// SQLite itself (the attached-database limit is zero), so a statement cannot
 /// reach amux.db or another page whatever shape it takes.
-fn open_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
+pub(super) fn open_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let conn = rusqlite::Connection::open(dir.join("page.db"))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -205,7 +278,7 @@ fn cell(v: ValueRef<'_>) -> Value {
     }
 }
 
-fn to_sql(v: &Value) -> SqlValue {
+pub(super) fn to_sql(v: &Value) -> SqlValue {
     match v {
         Value::Null => SqlValue::Null,
         Value::Bool(b) => SqlValue::Integer(*b as i64),
@@ -330,6 +403,13 @@ links and CDNs work; relative files do not (use `amux.file(path)` for those).\n\
 - `page.db` is its SQLite database ({db}). Read and write it with `sqlite3 page.db`.\n  \
 You choose the tables. The page opens instantly from what is stored here, so store\n  \
 what it shows rather than computing it on load.\n\
+- Parts add a backend without writing one. `GET $AMUX_URL/api/page-api/{name}/parts` lists what the\n  \
+app has; POST one there (with your X-Amux-Session header) to add it:\n  \
+  - `{{\"part\":\"sign-in\"}}`: accounts for the app's own users.\n  \
+  - `{{\"part\":\"table\",\"table\":\"repairs\",\"fields\":{{\"unit\":\"text\",\"cost\":\"number\"}},\"who\":\"each\"}}`: a table and its\n    \
+list, add, read, change and delete API. `who` is each (own rows), everyone (signed in) or key.\n  \
+  - `{{\"part\":\"files\"}}`: photos and PDFs. `{{\"part\":\"ask\"}}`: questions you answer.\n  \
+Add sign-in first when people have their own data. Then edit routes.json for anything special.\n\
 - In the page, `window.amux` is ready before any script runs:\n  \
   - `await amux.sql(sql, params)` runs one statement on page.db. A read returns `{{rows, columns}}`\n    \
 (rows are objects); a write returns `{{changes, last_id}}`.\n  \
@@ -366,6 +446,8 @@ Nothing a person outside the company reads is sent from a page without the owner
 }
 
 /// POST /api/pages {name, html?, instructions?, seed_sql?, description?, worker?}
+///
+/// `parts` is a list of parts to start with (page_parts.rs), added in order.
 ///
 /// `worker` names an existing worker to answer for the page; without it a
 /// worker `page-<name>` is created with the page folder as its directory.
@@ -417,6 +499,15 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body): J
             return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not write {}: {e}", p.display()));
         }
     }
+    // One refused part does not lose the app: each says what became of it.
+    let asked = body.get("parts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let parts: Vec<Value> = {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || asked.iter().map(|p| match super::page_parts::add_part(&dir, p) {
+            Ok(routes) => json!({ "part": p["part"], "routes": routes }),
+            Err(e) => json!({ "part": p["part"], "error": e }),
+        }).collect()).await.unwrap_or_default()
+    };
     // The worker is an ordinary amux worker whose folder is the page: same
     // create path as the dashboard's, so every worker capability comes with it.
     let worker_status = if attach.is_empty() {
@@ -435,6 +526,7 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body): J
         verdict = "page_created", "page created");
     let mut out = summary(&name, &dir);
     out["worker_created"] = json!(attach.is_empty() && worker_status.is_success());
+    out["parts"] = json!(parts);
     out["worker_attached"] = json!(!attach.is_empty());
     out["worker_status"] = json!(worker_status.as_u16());
     (StatusCode::CREATED, Json(out)).into_response()
@@ -786,6 +878,11 @@ pub(crate) fn take_snapshot(dir: &Path, reason: &str) -> Result<String, String> 
             .map_err(|e| e.to_string())?;
     }
     let _ = std::fs::copy(dir.join("index.html"), out.join("index.html"));
+    // The API belongs to the tables it reads. An app without one says so, and
+    // a snapshot from before this has no file, which leaves the API alone.
+    if std::fs::copy(dir.join("routes.json"), out.join("routes.json")).is_err() {
+        std::fs::write(out.join("routes.json"), r#"{"routes":[],"typed_params":true}"#).map_err(|e| e.to_string())?;
+    }
     // Keep the newest SNAPSHOT_KEEP.
     if let Ok(rd) = std::fs::read_dir(&snaps) {
         let mut all: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -858,6 +955,9 @@ async fn restore(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Res
         }
         if src.join("index.html").is_file() {
             std::fs::copy(src.join("index.html"), dir.join("index.html")).map_err(|e| e.to_string())?;
+        }
+        if src.join("routes.json").is_file() {
+            std::fs::copy(src.join("routes.json"), dir.join("routes.json")).map_err(|e| e.to_string())?;
         }
         Ok(undo)
     })
@@ -1128,5 +1228,24 @@ mod tests {
         let conn = open_db(&d).unwrap();
         let v: String = conn.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, "before");
+    }
+
+    #[test]
+    fn an_app_is_counted_and_shown_anywhere_until_it_says_otherwise() {
+        let d = tmp();
+        std::fs::write(d.join("page.json"), r#"{"worker":"w"}"#).unwrap();
+        assert_eq!(site(&d), Site::default());
+        assert_eq!(site(&d).frame_rule(), None);
+        let s = set_site(&d, &json!({"analytics": false, "embed": ["https://Shop.example/path?x", "http://localhost:3000"]})).unwrap();
+        assert!(s.uncounted);
+        assert_eq!(s.frame_rule().as_deref(), Some("frame-ancestors https://shop.example http://localhost:3000"));
+        assert_eq!(meta(&d)["worker"], "w", "the rest of page.json is kept");
+        for bad in [json!(["example.com"]), json!(["javascript:alert(1)"]), json!("https://a.test"), json!(["https://a.test; script-src *", 7])] {
+            assert!(set_site(&d, &json!({ "embed": bad })).is_err(), "{bad}");
+        }
+        assert_eq!(set_site(&d, &json!({"embed": []})).unwrap().frame_rule().as_deref(), Some("frame-ancestors 'none'"));
+        assert!(set_site(&d, &json!({"embed": null})).unwrap().uncounted, "one setting leaves the other alone");
+        assert_eq!(with_analytics("<p>hi</p></BODY></html>".into(), "/pub/x/", "amx_k"),
+            "<p>hi</p><script async src=\"/pub/x/_amux/t/a.js\" data-key=\"amx_k\" data-as=\"amuxAnalytics\"></script></BODY></html>");
     }
 }

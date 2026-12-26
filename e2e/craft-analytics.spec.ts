@@ -1,4 +1,4 @@
-// Craft > Analytics end to end (docs/design/analytics.md): a real page with the snippet
+// The Analytics tab end to end (docs/design/analytics.md): a real page with the snippet
 // sends events, and the owner sees them, builds a funnel, saves it to a dashboard and
 // turns on a flag that the page then reads.
 import http from 'node:http';
@@ -6,7 +6,7 @@ import { test, expect } from './fixtures';
 
 async function open(page: any, section = '') {
   await page.goto('/');
-  await page.evaluate((s: string) => { (window as any).switchView('craft'); (window as any)._craftGo('analytics', s); }, section);
+  await page.evaluate((s: string) => { (window as any).switchView('analytics'); return (window as any)._analyticsEnter(s); }, section);
   await expect(page.locator('.ck h1')).toHaveText('Analytics');
 }
 
@@ -50,7 +50,7 @@ test('a site sends events and the owner reads them, saves a funnel and flips a f
   await page.screenshot({ path: info.outputPath('funnel.png'), fullPage: true });
   await page.locator('.ck').getByLabel('Name', { exact: true }).fill('Sign-up funnel');
   await page.locator('.ck').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('#craft-view')).toBeVisible();
+  await expect(page.locator('#analytics-view')).toBeVisible();
   await expect.poll(() => page.evaluate(async (id: string) => (await (window as any).AmuxKit.call('/api/analytics/' + id + '/saved?kind=insight')).saved.length, p.id)).toBe(1);
 
   for (const kind of ['Trends', 'Retention', 'Paths', 'Stickiness', 'Lifecycle']) {

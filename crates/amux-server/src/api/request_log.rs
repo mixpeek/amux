@@ -5480,6 +5480,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/page-api/{name}/api-keys/{key_id}", methods: &["DELETE"] },
     RouteEntry { path: "/api/page-api/{name}/calls", methods: &["GET"] },
     RouteEntry { path: "/api/page-api/{name}/openapi", methods: &["GET"] },
+    RouteEntry { path: "/api/page-api/{name}/site", methods: &["GET", "PUT"] },
+    RouteEntry { path: "/api/page-api/{name}/parts", methods: &["GET", "POST"] },
     RouteEntry {
         path: "/api/dictate",
         methods: &["POST"],

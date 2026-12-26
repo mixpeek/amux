@@ -1,5 +1,5 @@
-// Craft > Analytics: what people do on your sites and apps (api/analytics,
-// docs/design/analytics.md). Mounted by app.js (_craftBuiltin).
+// The Analytics tab: what people do on your sites and apps (api/analytics,
+// docs/design/analytics.md). Mounted by app.js (_analyticsEnter).
 (function () {
   'use strict';
   const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy } = window.AmuxKit;
@@ -189,5 +189,5 @@
   }
 
   const read = path => { const [s, r] = String(path || '').split('/'); at = SECTIONS.some(x => x[0] === s) ? s : ''; try { rec = r ? decodeURIComponent(r) : ''; } catch (e) { console.warn('[analytics] address not read', e); rec = ''; } };
-  window.AmuxAnalytics = { mount(root, path, go_) { el = root; nav = go_; read(path); if (all) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; }, crumb: x => (SECTIONS.find(s => s[0] && s[0] === String(x).split('/')[0]) || [])[1] };
+  window.AmuxAnalytics = { mount(root, path, go_) { el = root; nav = go_; read(path); if (all) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; }, pick(id) { p = { id }; all = null; }, crumb: x => (SECTIONS.find(s => s[0] && s[0] === String(x).split('/')[0]) || [])[1] };
 })();

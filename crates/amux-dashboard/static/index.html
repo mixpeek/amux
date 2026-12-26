@@ -868,6 +868,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico" data-ic="sparkles"></span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span></button>
+  <button id="tab-analytics" title="Analytics: what people do in your apps and on your websites" onclick="switchView('analytics')"><span class="tab-ico" data-ic="chart-column"></span><span class="tab-lbl">Analytics</span></button>
   <button id="tab-craft" title="Craft: make documents, slides, designs, images, video and sound" onclick="switchView('craft')"><span class="tab-ico" data-ic="pen-tool"></span><span class="tab-lbl">Craft</span></button>
   <button id="tab-artifacts" title="Outputs: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Outputs</span></button>
   <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico" data-ic="image"></span><span class="tab-lbl">Photos</span></button>
@@ -1896,6 +1897,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Craft (docs/design/external-tools.md): one tile per kind of asset, and each
      kind's folder. The bar is the view's one row of controls (app.js _craftBar);
      it scrolls sideways on a phone. -->
+<div id="analytics-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div id="analytics-body" class="craft-body"></div>
+</div>
 <div id="craft-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="craft-bar" id="craft-bar"></div>
   <div id="craft-body" class="craft-body"></div>

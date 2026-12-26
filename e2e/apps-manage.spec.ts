@@ -138,6 +138,37 @@ test('one app is managed from the Apps tab and from its worker', async ({ page, 
   }
 });
 
+test('an app is put together from parts: sign-in, a table with its API, files', async ({ page, request }, testInfo) => {
+  await page.goto('/');
+  const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const name = `parts-${testInfo.project.name}-${Date.now() % 100000}`.toLowerCase();
+  // One part from the start, the rest from the screen.
+  const made = await request.post('/api/pages', { headers: auth, data: { name, html: '<title>Repairs</title>', worker: WORKER, parts: [{ part: 'files' }, { part: 'nonsense' }] } });
+  const app = await made.json();
+  expect([app.parts[0].routes, !!app.parts[1].error], 'a refused part is named and the app is still made').toEqual([['POST /files', 'GET /files/:id'], true]);
+  try {
+    await page.goto(`/#view=apps&app=${name}`);
+    const box = page.locator('#apps-detail'), part = (t: string) => box.locator('.ax-part', { hasText: t });
+    await expect(part('Files')).toContainText('On');
+    await part('Sign-in').getByRole('button', { name: 'Add sign-in' }).click();
+    await expect(part('Sign-in')).toContainText('On');
+    await part('Database and API').getByRole('button', { name: 'Add table' }).click();
+    await page.locator('#ax-t-name').fill('repairs');
+    await page.locator('#ax-t-fields').fill('unit: text\ncost: number');
+    await testInfo.attach('add table', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.locator('#modal-btns').getByRole('button', { name: 'Add table' }).click();
+    await expect(part('Database and API')).toContainText('repairs');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll').toBe(true);
+    await testInfo.attach('parts', { body: await page.screenshot(), contentType: 'image/png' });
+    const call = (path: string, init: any = {}) => request.fetch(`/pages/${name}/api/${path}`, init);
+    const { token: user } = await (await call('auth/signup', { method: 'POST', headers: auth, data: { email: 'sam@x.test', password: 'long-enough-1' } })).json();
+    expect(user, 'the new sign-in makes accounts').toBeTruthy();
+  } finally {
+    await cleanup('trash fixture app', () => request.delete(`/api/pages/${name}`, { headers: auth }));
+  }
+});
+
 test('Settings lists who is signed in and sets up single sign-on', async ({ page }, testInfo) => {
   let ended = '';
   const session = { id: 'abc', email: 'dev@x.test', name: 'Dev', via: 'sso', signed_in_at: Math.floor(Date.now() / 1000) - 60, expires_at: null, second_factor: true };

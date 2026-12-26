@@ -1307,7 +1307,11 @@ fn folder_listing(link: &Link, dir: &Path, tail: &str) -> Response {
 /// no referrer to the app, and no cookie set by the app on amux's origin.
 fn sandbox_all(mut r: Response) -> Response {
     let h = r.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(HTML_SANDBOX));
+    // An app's own rule about who may frame it is kept, and only behind this same sandbox.
+    let kept = h.get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()).is_some_and(|v| v.strip_prefix(HTML_SANDBOX).is_some_and(|r| r.starts_with("; frame-ancestors ")));
+    if !kept {
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(HTML_SANDBOX));
+    }
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.remove(header::SET_COOKIE);
@@ -1509,6 +1513,9 @@ pub(crate) async fn serve_page(link: &Link, base: &str, tail: &str, method: Meth
         );
     }
     let tail_path = tail.split('?').next().unwrap_or("/");
+    if let Some(sub) = tail_path.strip_prefix("/_amux/t/") {
+        return crate::api::analytics::at_app(page_name, &method, sub, headers.clone(), body).await;
+    }
     if tail_path.starts_with("/api/") || tail_path == "/api" {
         let api_path = tail_path.strip_prefix("/api/").or_else(|| tail_path.strip_prefix("/api")).unwrap_or("");
         let routes_cfg = crate::api::page_api::load_routes_pub(&page_dir);
@@ -1528,7 +1535,7 @@ pub(crate) async fn serve_page(link: &Link, base: &str, tail: &str, method: Meth
         let key_id = crate::api::page_api::authenticate_api_key(&page_dir, headers, query);
         let caller = key_id.as_deref().map(|k| format!("api_key:{k}")).unwrap_or_else(|| "anonymous".to_string());
         let kid = key_id.as_deref().unwrap_or("");
-        let max_body = routes_cfg.as_ref().map(|c| c.max_body_bytes).unwrap_or(1_048_576);
+        let max_body = routes_cfg.as_ref().map(|c| c.largest_body()).unwrap_or(1_048_576);
         let body_bytes = match axum::body::to_bytes(body, max_body).await {
             Ok(b) => b,
             Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response(),
@@ -1550,12 +1557,27 @@ pub(crate) async fn serve_page(link: &Link, base: &str, tail: &str, method: Meth
         return (StatusCode::INTERNAL_SERVER_ERROR, "server not ready").into_response();
     }
     // Serve the page's HTML for the root and any non-API path.
-    let html = std::fs::read_to_string(page_dir.join("index.html")).unwrap_or_default();
+    let (name, base) = (page_name.clone(), base.to_string());
+    let read = tokio::task::spawn_blocking(move || {
+        let html = std::fs::read_to_string(page_dir.join("index.html")).unwrap_or_default();
+        let site = crate::api::pages::site(&page_dir);
+        if site.uncounted {
+            return (html, site);
+        }
+        // Counting never stops a page from opening.
+        match crate::api::analytics::app_key(crate::api::analytics::shared(), &name, &name) {
+            Ok(key) => (crate::api::pages::with_analytics(html, &base, &key), site),
+            Err(e) => {
+                tracing::warn!(target: "amux::pages", page = %name, error = %e, measured = false, n_considered = 0,
+                    verdict = "page_visit_uncounted", "a page opened without being counted");
+                (html, site)
+            }
+        }
+    }).await;
+    let Ok((html, site)) = read else { return (StatusCode::INTERNAL_SERVER_ERROR, "the page could not be read").into_response() };
     let mut r = axum::response::Html(html).into_response();
-    r.headers_mut().insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox allow-modals allow-downloads"),
-    );
+    let csp = std::iter::once(HTML_SANDBOX.to_string()).chain(site.frame_rule()).collect::<Vec<_>>().join("; ");
+    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(HTML_SANDBOX)));
     r
 }
 

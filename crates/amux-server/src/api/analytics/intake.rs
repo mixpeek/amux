@@ -52,6 +52,35 @@ async fn script() -> Response {
     r
 }
 
+/// The same calls at an app's own address, `<app>/_amux/t/...`. A server behind a
+/// sign-in lets the public reach `/pub/<id>/` and nothing beside it, and an app on
+/// its own domain sends to that domain. Only this app's key is taken here.
+pub async fn at_app(app: &str, method: &axum::http::Method, sub: &str, h: HeaderMap, body: axum::body::Body) -> Response {
+    use axum::http::Method;
+    if method == Method::OPTIONS {
+        return preflight().await;
+    }
+    if method == Method::GET && sub == "a.js" {
+        return script().await;
+    }
+    if method != Method::POST || !["e/", "i/v0/e/", "capture/", "batch/", "flags/", "decide/"].contains(&sub) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else { return cors(StatusCode::PAYLOAD_TOO_LARGE.into_response()) };
+    let sent = decode(&body).ok().map(|v| match events(v.clone(), now_ms()) {
+        Ok((k, _)) if !k.is_empty() => k,
+        _ => first(&v, &["api_key", "token"]).to_string(),
+    });
+    let name = app.to_string();
+    let own = blocking(move || super::app_key(super::shared(), &name, &name)).await;
+    // Two failures are not a match: a key that could not be read lets nobody in.
+    if !matches!((&own, &sent), (Ok(k), Some(s)) if k == s) {
+        return cors(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let db = Extension(super::shared().clone());
+    if sub == "flags/" || sub == "decide/" { decide(db, body).await } else { capture(db, h, body).await }
+}
+
 /// The body as JSON: plain, gzipped, or a base64 form field, as the libraries send it.
 pub fn decode(body: &[u8]) -> Res<Value> {
     let bad = || No::bad("body", "That is not an event.");

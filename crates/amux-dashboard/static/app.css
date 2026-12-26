@@ -14873,6 +14873,10 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .ax-bar .ax-ok { fill:var(--accent); } .ax-bar .is-err { fill:var(--red); }
 .ax-key { display:inline-block; width:var(--space-2); height:var(--space-2); background:var(--accent); } .ax-key.is-err { background:var(--red); }
 .ax-sql { width:100%; font-family:var(--font-mono); font-size:var(--fs-sm); }
+.ax-part { padding:var(--space-2) 0; border-top:1px solid var(--border); }
+.ax-part:first-child { border-top:0; }
+.ax-part-ico { flex:none; display:inline-flex; color:var(--dim); }
+.ax-embed { padding:var(--space-2); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .ax-newkey { display:block; padding:var(--space-2); overflow-wrap:anywhere; user-select:all; }
 .ax-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:var(--space-3); }
 @media (max-width: 600px) {

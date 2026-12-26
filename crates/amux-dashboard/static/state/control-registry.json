@@ -6,6 +6,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_analyticsForApp": {
+      "kind": "command._analyticsForApp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_annMount": {
       "kind": "command._annMount",
       "feedback_required": true,

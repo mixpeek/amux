@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
     revoked_at TEXT,
     last_used_at TEXT,
     routes TEXT,
-    expires_at TEXT
+    expires_at TEXT,
+    params TEXT
 );
 ";
 
@@ -137,12 +138,12 @@ fn ensure_api_tables(dir: &Path) -> rusqlite::Result<()> {
 }
 
 /// The key table, with what a key is good for (`routes`, null: every route of the page) and until when
-/// (`expires_at`, null: no end) on pages made before keys had either.
+/// (`expires_at`, null: no end), and the one record it is held to (`params`), on pages made before keys had them.
 fn ensure_key_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute_batch(API_SCHEMA)?;
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('api_keys')")?;
     let have = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for col in ["routes", "expires_at"] {
+    for col in ["routes", "expires_at", "params"] {
         if !have.iter().any(|h| h == col) {
             if let Err(e) = conn.execute_batch(&format!("ALTER TABLE api_keys ADD COLUMN {col} TEXT")) {
                 // Another request added it first.
@@ -189,6 +190,20 @@ pub struct RouteSpec {
     /// auth_required, which gates page-level API key access.
     #[serde(default)]
     pub user_auth: bool,
+    /// The largest body this route takes, over the page's own `max_body_bytes`.
+    /// An upload route takes 15 MB unless it says otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_body_bytes: Option<usize>,
+    /// This route's own answer to the page's `typed_params`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_params: Option<bool>,
+}
+
+impl RouteSpec {
+    fn max_body(&self, page: usize) -> usize {
+        let own = self.max_body_bytes.or((self.handler == "upload").then_some(15 * 1024 * 1024));
+        own.map_or(page, |n| n.min(super::page_files::MAX_FILE))
+    }
 }
 fn default_true() -> bool { true }
 fn default_handler() -> String { "worker".into() }
@@ -208,6 +223,17 @@ pub struct RoutesConfig {
     /// Allowed CORS origins. Empty = same-origin only. `["*"]` = any origin.
     #[serde(default)]
     pub cors_origins: Vec<String>,
+    /// SQL routes bind JSON numbers as numbers and a missing value as NULL. Off,
+    /// every value is text and a missing one is `''`, which older apps test for.
+    #[serde(default)]
+    pub typed_params: bool,
+}
+
+impl RoutesConfig {
+    /// The most any route of this page takes: what may be read before the route is known.
+    pub(crate) fn largest_body(&self) -> usize {
+        self.routes.iter().map(|r| r.max_body(self.max_body_bytes)).max().unwrap_or(self.max_body_bytes)
+    }
 }
 fn default_max_body() -> usize { 1_048_576 }
 
@@ -742,7 +768,7 @@ fn amux_user(conn: &rusqlite::Connection, email: &str) -> rusqlite::Result<Optio
 // ── SQL direct handler ──
 
 /// Params a request may never set: they come from the user's JWT or not at all.
-const IDENTITY_PARAMS: [&str; 3] = ["user_id", "user_email", "user_role"];
+pub(super) const IDENTITY_PARAMS: [&str; 3] = ["user_id", "user_email", "user_role"];
 
 /// The named params a SQL route binds, lowest precedence first: query string,
 /// then body, then path params, then the JWT claims. The identity params
@@ -753,201 +779,194 @@ fn sql_params(
     query_string: &str,
     path_params: &HashMap<String, String>,
     user_claims: Option<&JwtClaims>,
-) -> (HashMap<String, String>, Vec<String>) {
-    let mut params: HashMap<String, String> = HashMap::new();
+    pins: &super::page_files::Pins,
+    typed: bool,
+) -> (HashMap<String, Value>, Vec<String>) {
+    let mut params: HashMap<String, Value> = HashMap::new();
     let mut refused: Vec<String> = Vec::new();
-    let mut take = |params: &mut HashMap<String, String>, k: &str, v: String| {
+    let mut take = |params: &mut HashMap<String, Value>, k: &str, v: Value| {
         if IDENTITY_PARAMS.contains(&k) {
             if !refused.iter().any(|r| r == k) { refused.push(k.to_string()); }
         } else {
             params.insert(k.to_string(), v);
         }
     };
+    let from_url = |v: String| if typed { url_value(v) } else { Value::String(v) };
     // Decoded before the identity check, so `user%5Fid` is refused like `user_id`.
     for (k, v) in super::fs::parse_qs(query_string) {
-        take(&mut params, &k, v);
+        take(&mut params, &k, from_url(v));
     }
     if let Value::Object(map) = body_val {
         for (k, v) in map {
             let val = match v {
-                Value::String(s) => s.clone(),
-                Value::Null => continue,
-                other => other.to_string(),
+                Value::Null if !typed => continue,
+                v if typed => v.clone(),
+                v => Value::String(super::page_files::text(v)),
             };
             take(&mut params, k, val);
         }
     }
     for (k, v) in path_params {
-        params.insert(k.clone(), v.clone());
+        params.insert(k.clone(), from_url(v.clone()));
+    }
+    for (k, v) in pins {
+        params.insert(k.clone(), if typed { v.clone() } else { Value::String(super::page_files::text(v)) });
     }
     if let Some(claims) = user_claims {
-        params.insert("user_id".into(), claims.sub.clone());
-        params.insert("user_email".into(), claims.email.clone());
-        params.insert("user_role".into(), claims.role.clone());
+        params.insert("user_id".into(), json!(claims.sub));
+        params.insert("user_email".into(), json!(claims.email));
+        params.insert("user_role".into(), json!(claims.role));
     }
     (params, refused)
 }
 
-fn handle_sql_request(
-    dir: &Path,
-    route: &RouteSpec,
-    body: &str,
-    query_string: &str,
-    path_params: &HashMap<String, String>,
-    user_claims: Option<&JwtClaims>,
-) -> Response {
-    let template = match &route.sql_template {
-        Some(t) if !t.is_empty() => t.clone(),
+/// A URL carries only text. One that is exactly how a whole number is written
+/// is that number; `007`, `+1` and `1e3` stay text.
+fn url_value(v: String) -> Value {
+    match v.parse::<i64>() {
+        Ok(n) if n.to_string() == v => json!(n),
+        _ => Value::String(v),
+    }
+}
+
+/// Runs a route's one statement with its named params. A statement with columns
+/// (SELECT, WITH, RETURNING) answers its rows, any other what it changed.
+fn run_template(conn: &rusqlite::Connection, template: &str, params: &HashMap<String, Value>, typed: bool) -> rusqlite::Result<Value> {
+    let mut stmt = conn.prepare(template)?;
+    for i in 1..=stmt.parameter_count() {
+        let given = stmt.parameter_name(i).and_then(|n| params.get(&n[1..])).cloned();
+        let missing = if typed { Value::Null } else { json!("") };
+        stmt.raw_bind_parameter(i, pages::to_sql(&given.unwrap_or(missing)))?;
+    }
+    if stmt.column_count() == 0 {
+        let changes = stmt.raw_execute()?;
+        return Ok(json!({ "changes": changes, "last_insert_id": conn.last_insert_rowid() }));
+    }
+    let cols: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    // A read gives JSON columns back as JSON; what a write returns is as stored.
+    let parse = stmt.readonly();
+    let mut data = Vec::new();
+    let mut rows = stmt.raw_query();
+    while let Some(row) = rows.next()? {
+        let mut obj = serde_json::Map::new();
+        for (i, name) in cols.iter().enumerate() {
+            let val = match row.get_ref(i)? {
+                rusqlite::types::ValueRef::Null => Value::Null,
+                rusqlite::types::ValueRef::Integer(n) => json!(n),
+                rusqlite::types::ValueRef::Real(f) => json!(f),
+                rusqlite::types::ValueRef::Text(t) => {
+                    let s = String::from_utf8_lossy(t);
+                    serde_json::from_str::<Value>(&s).ok().filter(|v| parse && (v.is_object() || v.is_array())).unwrap_or_else(|| json!(s))
+                }
+                rusqlite::types::ValueRef::Blob(b) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
+            };
+            obj.insert(name.clone(), val);
+        }
+        data.push(Value::Object(obj));
+    }
+    let n = data.len();
+    Ok(json!({ "data": data, "count": n }))
+}
+
+/// What a SQL, upload or file route is answered from.
+struct Call<'a> {
+    route: &'a RouteSpec,
+    query: &'a str,
+    path_params: &'a HashMap<String, String>,
+    user: Option<&'a JwtClaims>,
+    pins: &'a super::page_files::Pins,
+    typed: bool,
+}
+
+impl Call<'_> {
+    fn params(&self, body: &Value) -> HashMap<String, Value> {
+        let (params, refused) = sql_params(body, self.query, self.path_params, self.user, self.pins, self.typed);
+        if !refused.is_empty() {
+            tracing::warn!(
+                verdict = "page_sql_identity_param_refused",
+                route = %self.route.path,
+                keys = ?refused,
+                "a request tried to set the signed-in user's identity; the JWT's values were bound"
+            );
+        }
+        params
+    }
+}
+
+fn handle_sql_request(dir: &Path, call: &Call, body: &str) -> Response {
+    let template = match &call.route.sql_template {
+        Some(t) if !t.is_empty() => t,
         _ => return problem(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", "route has no sql_template"),
     };
-
-    let body_val: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-
-    let (params, refused) = sql_params(&body_val, query_string, path_params, user_claims);
-    if !refused.is_empty() {
-        tracing::warn!(
-            verdict = "page_sql_identity_param_refused",
-            route = %route.path,
-            keys = ?refused,
-            "a request tried to set the signed-in user's identity; the JWT's values were bound"
-        );
-    }
-
+    let params = call.params(&serde_json::from_str(body).unwrap_or(Value::Null));
     let conn = match open_page_db(dir) {
         Ok(c) => c,
         Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
     };
     if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
+    match run_template(&conn, template, &params, call.typed) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => bad(StatusCode::BAD_REQUEST, format!("sql error: {e}")),
+    }
+}
 
-    // Find all :param references in the template, bind them in order
-    let param_names: Vec<String> = {
-        let mut names = Vec::new();
-        let mut chars = template.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == ':' {
-                let mut name = String::new();
-                while let Some(&nc) = chars.peek() {
-                    if nc.is_alphanumeric() || nc == '_' {
-                        name.push(nc);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                if !name.is_empty() {
-                    names.push(name);
-                }
-            }
-        }
-        names
+/// Keep the request's bytes as a file, and the row that names it when the route has SQL.
+fn handle_upload(dir: &Path, call: &Call, body: &[u8], by: &str) -> Response {
+    let conn = match open_page_db(dir) {
+        Ok(c) => c,
+        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
     };
-
-    // Build the SQL with ?N placeholders
-    let mut sql = template.clone();
-    for (i, name) in param_names.iter().enumerate() {
-        sql = sql.replacen(&format!(":{name}"), &format!("?{}", i + 1), 1);
-    }
-
-    let param_values: Vec<String> = param_names
-        .iter()
-        .map(|n| params.get(n).cloned().unwrap_or_default())
-        .collect();
-
-    let is_select = sql.trim_start().to_ascii_uppercase().starts_with("SELECT");
-
-    if is_select {
-        let mut stmt = match conn.prepare(&sql) {
-            Ok(s) => s,
-            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("sql error: {e}")),
-        };
-        let col_count = stmt.column_count();
-        let col_names: Vec<String> = (0..col_count)
-            .map(|i| stmt.column_name(i).unwrap_or("?").to_string())
-            .collect();
-
-        let refs: Vec<&dyn rusqlite::types::ToSql> = param_values
-            .iter()
-            .map(|v| v as &dyn rusqlite::types::ToSql)
-            .collect();
-
-        let rows: Result<Vec<Value>, _> = stmt
-            .query_map(refs.as_slice(), |row| {
-                let mut obj = serde_json::Map::new();
-                for (i, name) in col_names.iter().enumerate() {
-                    let val: Value = match row.get_ref(i) {
-                        Ok(rusqlite::types::ValueRef::Null) => Value::Null,
-                        Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
-                        Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
-                        Ok(rusqlite::types::ValueRef::Text(t)) => {
-                            let s = String::from_utf8_lossy(t).to_string();
-                            if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                                if v.is_object() || v.is_array() { v } else { json!(s) }
-                            } else {
-                                json!(s)
-                            }
-                        }
-                        Ok(rusqlite::types::ValueRef::Blob(b)) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
-                        Err(_) => Value::Null,
-                    };
-                    obj.insert(name.clone(), val);
-                }
-                Ok(Value::Object(obj))
-            })
-            .and_then(|r| r.collect());
-
-        match rows {
-            Ok(data) => Json(json!({ "data": data, "count": data.len() })).into_response(),
-            Err(e) => bad(StatusCode::BAD_REQUEST, format!("query error: {e}")),
-        }
-    } else {
-        let refs: Vec<&dyn rusqlite::types::ToSql> = param_values
-            .iter()
-            .map(|v| v as &dyn rusqlite::types::ToSql)
-            .collect();
-
-        // Check for RETURNING clause
-        let has_returning = sql.to_ascii_uppercase().contains("RETURNING");
-        if has_returning {
-            let mut stmt = match conn.prepare(&sql) {
-                Ok(s) => s,
-                Err(e) => return bad(StatusCode::BAD_REQUEST, format!("sql error: {e}")),
-            };
-            let col_count = stmt.column_count();
-            let col_names: Vec<String> = (0..col_count)
-                .map(|i| stmt.column_name(i).unwrap_or("?").to_string())
-                .collect();
-            let rows: Result<Vec<Value>, _> = stmt
-                .query_map(refs.as_slice(), |row| {
-                    let mut obj = serde_json::Map::new();
-                    for (i, name) in col_names.iter().enumerate() {
-                        let val: Value = match row.get_ref(i) {
-                            Ok(rusqlite::types::ValueRef::Null) => Value::Null,
-                            Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
-                            Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
-                            Ok(rusqlite::types::ValueRef::Text(t)) => json!(String::from_utf8_lossy(t).to_string()),
-                            Ok(rusqlite::types::ValueRef::Blob(b)) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
-                            Err(_) => Value::Null,
-                        };
-                        obj.insert(name.clone(), val);
-                    }
-                    Ok(Value::Object(obj))
-                })
-                .and_then(|r| r.collect());
-            match rows {
-                Ok(data) => Json(json!({ "data": data, "count": data.len() })).into_response(),
-                Err(e) => bad(StatusCode::BAD_REQUEST, format!("mutation error: {e}")),
+    let f = match super::page_files::store(&conn, dir, body, call.pins, by) {
+        Ok(Some(f)) => f,
+        Ok(None) => return problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type", "send the bytes of a JPEG, PNG, WebP or HEIC photo, or a PDF"),
+        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("file: {e}")),
+    };
+    let mut out = json!({ "id": f.id, "type": f.kind, "bytes": f.bytes });
+    if let Some(sql) = call.route.sql_template.as_deref().filter(|t| !t.is_empty()) {
+        let mut params = call.params(&Value::Null);
+        params.insert("file_id".into(), json!(f.id));
+        params.insert("file_type".into(), json!(f.kind));
+        params.insert("file_bytes".into(), json!(f.bytes));
+        match run_template(&conn, sql, &params, call.typed) {
+            // Nothing written: the record it was for is not there.
+            Ok(v) if v["changes"] == 0 || v["count"] == 0 => {
+                super::page_files::discard(&conn, &f);
+                return problem(StatusCode::NOT_FOUND, "Not Found", "there is no such record to add a file to");
             }
-        } else {
-            match conn.execute(&sql, refs.as_slice()) {
-                Ok(changes) => Json(json!({
-                    "changes": changes,
-                    "last_insert_id": conn.last_insert_rowid(),
-                }))
-                .into_response(),
-                Err(e) => bad(StatusCode::BAD_REQUEST, format!("mutation error: {e}")),
+            Ok(v) => out["result"] = v,
+            Err(e) => {
+                super::page_files::discard(&conn, &f);
+                return bad(StatusCode::BAD_REQUEST, format!("sql error: {e}"));
             }
         }
     }
+    (StatusCode::CREATED, Json(out)).into_response()
+}
+
+fn handle_file(dir: &Path, call: &Call) -> Response {
+    let id = call.path_params.get("id").map(String::as_str).unwrap_or("");
+    match open_page_db(dir).map_err(anyhow::Error::from).and_then(|c| super::page_files::load(&c, dir, id, call.pins)) {
+        Ok(Some((kind, bytes))) => (
+            [(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()), (header::CACHE_CONTROL, "private, no-store".into())],
+            bytes,
+        ).into_response(),
+        Ok(None) => problem(StatusCode::NOT_FOUND, "Not Found", "no such file"),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("file: {e}")),
+    }
+}
+
+/// The values a key is held to. One that cannot be read is an error, never "none".
+fn key_pins(dir: &Path, key_id: &str) -> anyhow::Result<super::page_files::Pins> {
+    if key_id.is_empty() {
+        return Ok(Default::default());
+    }
+    let conn = open_page_db(dir)?;
+    ensure_key_table(&conn)?;
+    let raw: Option<String> = conn.query_row("SELECT params FROM api_keys WHERE id = ?1", [key_id], |r| r.get(0))?;
+    Ok(match raw {
+        Some(t) => serde_json::from_str(&t)?,
+        None => Default::default(),
+    })
 }
 
 fn extract_path_params(route_path: &str, actual_path: &str) -> HashMap<String, String> {
@@ -1140,6 +1159,8 @@ fn log_central(
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+/// Calls a minute from one key, or from everyone without one, when the page sets no limit.
+const PUBLIC_RPM: u32 = 600;
 /// Sign-in and sign-up calls a minute.
 const SIGN_INS_PER_ADDRESS: u32 = 10;
 const SIGN_INS_PER_APP: u32 = 300;
@@ -1234,19 +1255,6 @@ pub(crate) async fn handle_api_request(
         }
     };
 
-    // Body size enforcement.
-    if body_bytes.len() > routes_cfg.max_body_bytes {
-        return problem(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Payload Too Large",
-            format!(
-                "request body is {} bytes; maximum is {}",
-                body_bytes.len(),
-                routes_cfg.max_body_bytes
-            ),
-        );
-    }
-
     let route = match match_route(&routes_cfg.routes, method.as_str(), api_path) {
         Some(r) => r.clone(),
         None => {
@@ -1260,6 +1268,16 @@ pub(crate) async fn handle_api_request(
             return problem(StatusCode::NOT_FOUND, "Not Found", format!("no route for {method} {api_path}"));
         }
     };
+
+    // Body size enforcement.
+    let max_body = route.max_body(routes_cfg.max_body_bytes);
+    if body_bytes.len() > max_body {
+        return problem(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Payload Too Large",
+            format!("request body is {} bytes; maximum is {max_body}", body_bytes.len()),
+        );
+    }
 
     // Auth enforcement: require a valid API key for public routes.
     // Internal callers (from the dashboard, behind bearer auth) always pass.
@@ -1289,11 +1307,36 @@ pub(crate) async fn handle_api_request(
         return problem(StatusCode::FORBIDDEN, "Forbidden", format!("this key is not for {}", route_name(&route)));
     }
 
-    // Rate limiting.
+    // A key held to one record reaches that record and no other.
+    let path_params = extract_path_params(&route.path, api_path);
+    let pins = match key_pins(page_dir, api_key_id) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(target: "amux::page_api", page = %page_name, key_id = %api_key_id, error = %e, measured = false, n_considered = 0,
+                verdict = "page_api_key_limits_unread", "an API key's record could not be read; refused");
+            return problem(StatusCode::FORBIDDEN, "Forbidden", "this key could not be checked");
+        }
+    };
+    if !pins.is_empty() {
+        let mut given: Vec<(String, String)> = path_params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        given.extend(super::fs::parse_qs(query));
+        if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(body_bytes) {
+            given.extend(m.iter().map(|(k, v)| (k.clone(), super::page_files::text(v))));
+        }
+        let wrong = super::page_files::contradicted(&pins, &given).map(|k| format!("this link is not for that {k}"))
+            .or_else(|| super::page_files::cannot_hold(&route.handler, route.sql_template.as_deref(), &pins));
+        if let Some(why) = wrong {
+            tracing::info!(target: "amux::page_api", page = %page_name, path = %api_path, key_id = %api_key_id, measured = true, n_considered = pins.len(),
+                verdict = "page_key_wrong_record", "a key held to one record was used for another");
+            return problem(StatusCode::FORBIDDEN, "Forbidden", why);
+        }
+    }
+
+    // Rate limiting. A public caller has a limit even when the page sets none; 0 is a deliberate "no limit".
     let rpm = route
         .rate_limit_rpm
         .or(routes_cfg.rate_limit_rpm)
-        .unwrap_or(0);
+        .unwrap_or(if is_internal { 0 } else { PUBLIC_RPM });
     let rate_key = if api_key_id.is_empty() { caller } else { api_key_id };
     if !check_rate_limit(page_name, rate_key, rpm) {
         tracing::info!(
@@ -1322,7 +1365,12 @@ pub(crate) async fn handle_api_request(
     }
 
     let started = Instant::now();
-    let body_str = String::from_utf8_lossy(body_bytes).to_string();
+    let body_str = match std::str::from_utf8(body_bytes) {
+        Ok(t) => t.to_string(),
+        Err(_) if route.handler == "upload" => String::new(),
+        // Read as text, a photo was stored as nothing and answered 200.
+        Err(_) => return problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type", "this route takes text; send a file to a route with handler \"upload\""),
+    };
     // Passwords can be guessed here and each guess costs a slow hash, so these
     // have limits of their own: per address, and for the app as a whole.
     if route.handler == "auth" && *method == Method::POST {
@@ -1375,21 +1423,29 @@ pub(crate) async fn handle_api_request(
             log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, "builtin:auth", "", "", elapsed_ms);
             return resp;
         }
-        "sql" => {
-            let path_params = extract_path_params(&route.path, api_path);
+        kind @ ("sql" | "upload" | "file") => {
             let d = page_dir.to_path_buf();
             let r = route.clone();
-            let bs = body_str.clone();
             let qs = query.to_string();
             let uc = user_claims.clone();
+            let typed = route.typed_params.unwrap_or(routes_cfg.typed_params);
+            // An upload's body is a file: it is kept once, and never in a log.
+            let logged = if kind == "sql" { body_str.clone() } else { String::new() };
+            let bytes = if kind == "upload" { body_bytes.to_vec() } else { Vec::new() };
+            let by = uc.as_ref().map(|c| c.email.clone()).unwrap_or_else(|| caller.to_string());
             let resp = tokio::task::spawn_blocking(move || {
                 if let Err(e) = ensure_api_tables(&d) { tracing::warn!("ensure_api_tables: {e}"); }
-                handle_sql_request(&d, &r, &bs, &qs, &path_params, uc.as_ref())
+                let call = Call { route: &r, query: &qs, path_params: &path_params, user: uc.as_ref(), pins: &pins, typed };
+                match r.handler.as_str() {
+                    "upload" => handle_upload(&d, &call, &bytes, &by),
+                    "file" => handle_file(&d, &call),
+                    _ => handle_sql_request(&d, &call, &body_str),
+                }
             })
             .await
             .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
             let elapsed_ms = started.elapsed().as_millis() as u64;
-            log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, "builtin:sql", &body_str, "", elapsed_ms);
+            log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, &format!("builtin:{kind}"), &logged, "", elapsed_ms);
             return resp;
         }
         _ => {} // "worker" handler falls through to the worker delivery below
@@ -1566,6 +1622,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{name}/calls", get(list_calls))
         .route("/{name}/openapi", get(openapi_spec))
         .merge(super::page_admin::routes())
+        .merge(super::page_parts::routes())
 }
 
 /// GET /api/page-api/{name}/openapi: generate an OpenAPI 3.1 spec from routes.json.
@@ -1582,6 +1639,7 @@ async fn openapi_spec(UrlPath(name): UrlPath<String>) -> Response {
         max_body_bytes: default_max_body(),
         rate_limit_rpm: None,
         cors_origins: vec![],
+        typed_params: false,
     });
     let spec = generate_openapi(&name, &cfg);
     (
@@ -1747,10 +1805,10 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
                 format!("route path must start with /: {}", r.path),
             );
         }
-        if !["worker", "sql", "auth"].contains(&r.handler.as_str()) {
+        if !["worker", "sql", "auth", "upload", "file"].contains(&r.handler.as_str()) {
             return bad(
                 StatusCode::BAD_REQUEST,
-                format!("invalid handler {:?} for route {} (must be worker, sql, or auth)", r.handler, r.path),
+                format!("invalid handler {:?} for route {} (must be worker, sql, auth, upload or file)", r.handler, r.path),
             );
         }
         if r.handler == "sql" && r.sql_template.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
@@ -1758,6 +1816,9 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
                 StatusCode::BAD_REQUEST,
                 format!("route {} has handler=sql but no sql_template", r.path),
             );
+        }
+        if r.handler == "file" && !r.path.split('/').any(|p| p == ":id") {
+            return bad(StatusCode::BAD_REQUEST, format!("route {} has handler=file, so its path needs :id", r.path));
         }
     }
     // A setting the body leaves out keeps its value; null clears it.
@@ -1773,6 +1834,7 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
         rate_limit_rpm: kept("rate_limit_rpm", json!(old.as_ref().and_then(|c| c.rate_limit_rpm)))
             .as_u64()
             .map(|v| v as u32),
+        typed_params: kept("typed_params", json!(old.as_ref().is_some_and(|c| c.typed_params))).as_bool().unwrap_or(false),
         cors_origins: serde_json::from_value(kept("cors_origins", json!(old.as_ref().map(|c| c.cors_origins.clone()))))
             .unwrap_or_default(),
     };
@@ -1805,6 +1867,20 @@ async fn create_key(
         Ok(l) => l,
         Err(e) => return bad(StatusCode::BAD_REQUEST, e),
     };
+    let pins = match super::page_files::pins_asked(&body) {
+        Ok(p) => p,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, e),
+    };
+    if !pins.is_empty() {
+        let Some(named) = &routes else {
+            return bad(StatusCode::BAD_REQUEST, "a key held to one record names its routes too, such as \"routes\": [\"GET /violation\"]");
+        };
+        for r in load_routes(&dir).map(|c| c.routes).unwrap_or_default().iter().filter(|r| named.contains(&route_name(r))) {
+            if let Some(why) = super::page_files::cannot_hold(&r.handler, r.sql_template.as_deref(), &pins) {
+                return bad(StatusCode::BAD_REQUEST, format!("{}: {why}", route_name(r)));
+            }
+        }
+    }
     let Some((key, key_hash)) = mint_api_key() else {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not generate key");
     };
@@ -1819,10 +1895,11 @@ async fn create_key(
     let name2 = key_name.clone();
     let kh = key_hash.clone();
     let limited = routes.as_ref().map(|r| json!(r).to_string());
+    let held = (!pins.is_empty()).then(|| json!(pins).to_string());
     match tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<String>> {
         let conn = open_page_db(&d)?;
         ensure_key_table(&conn)?;
-        insert_key(&conn, &id2, &name2, &kh, limited.as_deref(), days)
+        insert_key(&conn, &id2, &name2, &kh, limited.as_deref(), held.as_deref(), days)
     })
     .await
     {
@@ -1841,6 +1918,7 @@ async fn create_key(
                 "key": key,
                 "created_by": created_by,
                 "routes": routes,
+                "params": pins,
                 "expires_at": expires_at,
                 "note": "Save this key; it will not be shown again."
             }))
@@ -1852,12 +1930,12 @@ async fn create_key(
 }
 
 /// Store a key's hash and limits, and return when it ends.
-fn insert_key(conn: &rusqlite::Connection, id: &str, name: &str, hash: &str, routes: Option<&str>, days: i64) -> rusqlite::Result<Option<String>> {
+fn insert_key(conn: &rusqlite::Connection, id: &str, name: &str, hash: &str, routes: Option<&str>, params: Option<&str>, days: i64) -> rusqlite::Result<Option<String>> {
     let end = (days > 0).then(|| format!("+{days} days"));
     conn.execute(
-        "INSERT INTO api_keys (id, name, key_hash, created_at, routes, expires_at) \
-         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?4, CASE WHEN ?5 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now',?5) END)",
-        rusqlite::params![id, name, hash, routes, end],
+        "INSERT INTO api_keys (id, name, key_hash, created_at, routes, expires_at, params) \
+         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?4, CASE WHEN ?5 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now',?5) END, ?6)",
+        rusqlite::params![id, name, hash, routes, end, params],
     )?;
     conn.query_row("SELECT expires_at FROM api_keys WHERE id = ?1", [id], |r| r.get(0))
 }
@@ -1874,7 +1952,7 @@ async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
         let conn = open_page_db(&d)?;
         ensure_key_table(&conn)?;
         let mut stmt =
-            conn.prepare("SELECT id, name, created_at, revoked_at, last_used_at, routes, expires_at FROM api_keys ORDER BY created_at DESC")?;
+            conn.prepare("SELECT id, name, created_at, revoked_at, last_used_at, routes, expires_at, params FROM api_keys ORDER BY created_at DESC")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(json!({
@@ -1885,6 +1963,7 @@ async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
                     "last_used_at": r.get::<_, Option<String>>(4)?,
                     "routes": r.get::<_, Option<String>>(5)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()),
                     "expires_at": r.get::<_, Option<String>>(6)?,
+                    "params": r.get::<_, Option<String>>(7)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()),
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2057,10 +2136,12 @@ pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str)
 
 pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String {
     let mut s = String::from("\n## API endpoints\n\n\
-        This page exposes API endpoints with three handler types:\n\n\
+        This page exposes API endpoints with five handler types:\n\n\
         - **worker**: requests are delivered to you for AI-powered processing\n\
         - **sql**: queries execute directly against page.db (no worker needed)\n\
-        - **auth**: built-in user management (signup, login, JWT tokens)\n\n\
+        - **auth**: built-in user management (signup, login, JWT tokens)\n\
+        - **upload**: keeps the request's bytes as a file (JPEG, PNG, WebP, HEIC or PDF)\n\
+        - **file**: gives one back; its path has `:id`\n\n\
         ### Worker-handled routes\n\n\
         When you receive an API call message:\n\n\
         1. Read it: `sqlite3 -json page.db \"select * from api_calls where status='pending'\"`\n\
@@ -2085,7 +2166,20 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         request body and query string, in that order of precedence: a path param beats\n\
         the body, the body beats the query. `:user_id`, `:user_email` and `:user_role`\n\
         come only from the signed-in user's JWT; the body or query cannot set them.\n\
-        No worker delivery needed.\n\n\
+        No worker delivery needed.\n\
+        Set `typed_params: true` beside `routes` in a new app: JSON numbers bind as numbers and\n\
+        a missing value is NULL. Without it every value is text and a missing one is `''`.\n\n\
+        ### Files\n\n\
+        POST the raw bytes (not a form) to an `upload` route; it answers `{ id, type, bytes }`.\n\
+        Give the route a `sql_template` to write the row that names the file in the same call:\n\
+        `:file_id`, `:file_type` and `:file_bytes` are bound. If it writes nothing the file is\n\
+        dropped and the answer is 404. `max_body_bytes` on the route raises its 15 MB (up to 40).\n\n\
+        ### A link for one record, with no sign-in\n\n\
+        POST /api/page-api/<name>/api-keys with `routes` and `params`, such as\n\
+        `{ \"routes\": [\"GET /violation\", \"POST /photo\"], \"params\": { \"violation\": \"V-1\" } }`.\n\
+        The key reaches that record only: its values are bound over whatever the caller sends, and\n\
+        another value is refused. Put it after `#` in the link and send it as the Bearer key.\n\
+        Revoke it like any key.\n\n\
         ### Auth routes\n\n\
         Built-in user management. Users table created automatically.\n\
         - POST /auth/signup: { email, password, name } -> { token, user }\n\
@@ -2112,6 +2206,8 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         let handler_note = match r.handler.as_str() {
             "sql" => " [sql]",
             "auth" => " [auth]",
+            "upload" => " [upload]",
+            "file" => " [file]",
             _ => " [worker]",
         };
         s.push_str(&format!(
@@ -2292,7 +2388,7 @@ mod sql_param_tests {
     fn body_and_query_cannot_set_the_signed_in_identity() {
         let body = json!({"user_id": "user-b", "user_role": "admin", "user_email": "b@x.test", "title": "t"});
         let c = claims();
-        let (p, refused) = sql_params(&body, "user_id=user-c&user_role=admin", &HashMap::new(), Some(&c));
+        let (p, refused) = sql_params(&body, "user_id=user-c&user_role=admin", &HashMap::new(), Some(&c), &Default::default(), false);
         assert_eq!(p["user_id"], "user-a");
         assert_eq!(p["user_email"], "a@x.test");
         assert_eq!(p["user_role"], "user");
@@ -2304,7 +2400,7 @@ mod sql_param_tests {
 
     #[test]
     fn an_encoded_identity_key_is_refused_too() {
-        let (p, refused) = sql_params(&Value::Null, "user%5Fid=user-b&q=a%20b", &HashMap::new(), Some(&claims()));
+        let (p, refused) = sql_params(&Value::Null, "user%5Fid=user-b&q=a%20b", &HashMap::new(), Some(&claims()), &Default::default(), false);
         assert_eq!(p["user_id"], "user-a");
         assert_eq!(p["q"], "a b");
         assert_eq!(refused, ["user_id"]);
@@ -2313,7 +2409,7 @@ mod sql_param_tests {
     #[test]
     fn without_a_jwt_the_identity_params_stay_unset() {
         let body = json!({"user_id": "user-b"});
-        let (p, refused) = sql_params(&body, "user_role=admin", &HashMap::new(), None);
+        let (p, refused) = sql_params(&body, "user_role=admin", &HashMap::new(), None, &Default::default(), false);
         assert!(!p.contains_key("user_id"));
         assert!(!p.contains_key("user_role"));
         assert_eq!(refused.len(), 2);
@@ -2323,7 +2419,7 @@ mod sql_param_tests {
     fn a_path_param_beats_the_body_and_the_body_beats_the_query() {
         let path: HashMap<String, String> = [("id".to_string(), "7".to_string())].into();
         let body = json!({"id": 99, "title": "from-body"});
-        let (p, refused) = sql_params(&body, "id=5&title=from-query&limit=3", &path, None);
+        let (p, refused) = sql_params(&body, "id=5&title=from-query&limit=3", &path, None, &Default::default(), false);
         assert_eq!(p["id"], "7");
         assert_eq!(p["title"], "from-body");
         assert_eq!(p["limit"], "3");
@@ -2376,7 +2472,7 @@ mod tests {
         ensure_key_table(&conn).unwrap();
         let (routes, days) = key_limits(&json!({"routes": ["post orders/"], "expires_in_days": 30}), Some(&cfg)).unwrap();
         assert_eq!((routes.as_deref(), days), (Some(&["POST /orders".to_string()][..]), 30));
-        let end = insert_key(&conn, "one", "feed", &hash_key("pgk_one"), Some(&json!(routes).to_string()), days).unwrap().expect("a key has an end");
+        let end = insert_key(&conn, "one", "feed", &hash_key("pgk_one"), Some(&json!(routes).to_string()), None, days).unwrap().expect("a key has an end");
         let left: f64 = conn.query_row("SELECT julianday(?1) - julianday('now')", [&end], |r| r.get(0)).unwrap();
         assert!((29.9..=30.1).contains(&left), "{end}");
 
@@ -2409,7 +2505,7 @@ mod tests {
     #[tokio::test]
     async fn a_query_value_is_decoded_before_the_sql() {
         let d = page("");
-        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :q AS q"), "", "q=caf%C3%A9+au%20lait%26", &HashMap::new(), None)).await;
+        let v = answer(handle_sql_request(d.path(), &Call { route: &sql_route("SELECT :q AS q"), query: "q=caf%C3%A9+au%20lait%26", path_params: &HashMap::new(), user: None, pins: &Default::default(), typed: false }, "")).await;
         assert_eq!(v["data"][0]["q"], "caf\u{e9} au lait&", "{v}");
     }
 
@@ -2420,7 +2516,7 @@ mod tests {
         let route = sql_route("SELECT title FROM t WHERE user_id = :user_id");
         let path = HashMap::from([("user_id".to_string(), "victim".to_string())]);
         for (body, query, path) in [(r#"{"user_id":"victim"}"#, "", HashMap::new()), ("", "user_id=victim", HashMap::new()), ("", "", path)] {
-            let v = answer(handle_sql_request(d.path(), &route, body, query, &path, Some(&me))).await;
+            let v = answer(handle_sql_request(d.path(), &Call { route: &route, query, path_params: &path, user: Some(&me), pins: &Default::default(), typed: false }, body)).await;
             assert_eq!(v["data"], json!([{"title": "mine"}]), "body {body} query {query}: {v}");
         }
     }
@@ -2504,10 +2600,10 @@ mod tests {
     #[tokio::test]
     async fn an_unsigned_caller_cannot_say_who_they_are() {
         let d = page("");
-        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :user_id AS u"), r#"{"user_id":"victim"}"#, "user_id=victim", &HashMap::new(), None)).await;
+        let v = answer(handle_sql_request(d.path(), &Call { route: &sql_route("SELECT :user_id AS u"), query: "user_id=victim", path_params: &HashMap::new(), user: None, pins: &Default::default(), typed: false }, r#"{"user_id":"victim"}"#)).await;
         assert_eq!(v["data"][0]["u"], "", "{v}");
         let path = HashMap::from([("user_id".to_string(), "7".to_string())]);
-        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :user_id AS u"), r#"{"user_id":"victim"}"#, "", &path, None)).await;
+        let v = answer(handle_sql_request(d.path(), &Call { route: &sql_route("SELECT :user_id AS u"), query: "", path_params: &path, user: None, pins: &Default::default(), typed: false }, r#"{"user_id":"victim"}"#)).await;
         assert_eq!(v["data"][0]["u"], "7", "a route that names it in its path: {v}");
     }
 
@@ -2539,5 +2635,81 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert_eq!(logged.as_deref(), Some(""), "the call is logged and its body is not");
+    }
+
+    fn plain(dir: &Path, route: &RouteSpec, body: &str, typed: bool) -> Response {
+        handle_sql_request(dir, &Call { route, query: "n=3&code=007", path_params: &HashMap::new(), user: None, pins: &Default::default(), typed }, body)
+    }
+
+    #[tokio::test]
+    async fn typed_values_are_an_apps_choice_and_older_apps_keep_theirs() {
+        let d = page("");
+        let r = sql_route("WITH x AS (SELECT 5 > :n AS more, :code AS code, :gone = '' AS empty, :gone IS NULL AS absent) SELECT * FROM x");
+        let row = |v: Value| v["data"][0].clone();
+        assert_eq!(row(answer(plain(d.path(), &r, "", true)).await), json!({"more": 1, "code": "007", "empty": null, "absent": 1}));
+        // `:status = ''` is how an app written before this says "no filter".
+        assert_eq!(row(answer(plain(d.path(), &r, "", false)).await), json!({"more": 0, "code": "007", "empty": 1, "absent": 0}));
+        let b = sql_route("SELECT typeof(:a) AS a, typeof(:b) AS b, typeof(:c) AS c");
+        assert_eq!(row(answer(plain(d.path(), &b, r#"{"a":1.5,"b":true,"c":null}"#, true)).await), json!({"a": "real", "b": "integer", "c": "null"}));
+    }
+
+    /// A property manager's violations board: a super opens one violation from a
+    /// link, with no account, and sends a photo of the repair from a phone.
+    #[tokio::test]
+    async fn a_link_for_one_violation_takes_its_photo_and_opens_no_other() {
+        let d = page("CREATE TABLE violations (id TEXT PRIMARY KEY, class TEXT, days INTEGER); INSERT INTO violations VALUES ('V-1','C',21),('V-2','B',90);
+            CREATE TABLE photos (violation TEXT, file_id TEXT, bytes INTEGER); CREATE TABLE notes (violation TEXT, note TEXT);
+            CREATE TRIGGER notes_kept BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT, 'notes are add-only'); END;");
+        std::fs::write(d.path().join("routes.json"), r#"{"typed_params":true,"routes":[
+            {"method":"GET","path":"/violation","handler":"sql","sql_template":"SELECT id, class FROM violations WHERE id = :violation"},
+            {"method":"GET","path":"/all","handler":"sql","sql_template":"SELECT id FROM violations"},
+            {"method":"POST","path":"/note","handler":"sql","sql_template":"INSERT INTO notes SELECT id, :note FROM violations WHERE id = :violation"},
+            {"method":"PUT","path":"/note","handler":"sql","sql_template":"UPDATE notes SET note = :note WHERE violation = :violation"},
+            {"method":"POST","path":"/photo","handler":"upload","sql_template":"INSERT INTO photos SELECT id, :file_id, :file_bytes FROM violations WHERE id = :violation"},
+            {"method":"GET","path":"/photo/:id","handler":"file"}]}"#).unwrap();
+        let conn = open_page_db(d.path()).unwrap();
+        let every = json!(["GET /violation", "POST /note", "PUT /note", "POST /photo", "GET /photo/:id"]).to_string();
+        for (id, v) in [("one", "V-1"), ("two", "V-2"), ("gone", "V-9")] {
+            insert_key(&conn, id, "super", &hash_key(&format!("pgk_{id}")), Some(&every), Some(&json!({"violation": v}).to_string()), 30).unwrap();
+        }
+        let state = super::super::conversations::tests::test_state(d.path());
+        let ask = async |key: &str, method: Method, path: &str, query: &str, body: &[u8]| {
+            let r = handle_api_request(&state, "p", d.path(), &method, path, query, &HeaderMap::new(), body, &format!("api_key:{key}"), key).await;
+            let status = r.status().as_u16();
+            (status, axum::body::to_bytes(r.into_body(), 1 << 24).await.unwrap().to_vec())
+        };
+        let read = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
+        let (s, b) = ask("one", Method::GET, "violation", "", b"").await;
+        assert_eq!((s, read(&b)["data"].clone()), (200, json!([{"id": "V-1", "class": "C"}])));
+        assert_eq!(ask("one", Method::GET, "violation", "violation=V-2", b"").await.0, 403, "another record is refused");
+        assert_eq!(ask("one", Method::POST, "note", "", br#"{"violation":"V-2","note":"x"}"#).await.0, 403);
+        assert_eq!(ask("one", Method::GET, "all", "", b"").await.0, 403, "and so is a route the key does not name");
+        assert_eq!(ask("one", Method::POST, "note", "", br#"{"note":"fixed the leak"}"#).await.0, 200);
+        assert_eq!(ask("one", Method::PUT, "note", "", br#"{"note":"never happened"}"#).await.0, 400, "a note stays as written");
+
+        let mut photo = b"\xFF\xD8\xFF\xE0".to_vec();
+        photo.resize(3 * 1024 * 1024, 0x9C);
+        let (s, b) = ask("one", Method::POST, "photo", "", &photo).await;
+        assert_eq!(s, 201, "{}", String::from_utf8_lossy(&b));
+        let id = read(&b)["id"].as_str().unwrap().to_string();
+        assert!(ask("one", Method::GET, &format!("photo/{id}"), "", b"").await == (200, photo), "the bytes come back as sent");
+        assert_eq!(ask("two", Method::GET, &format!("photo/{id}"), "", b"").await.0, 404, "another super's link does not see it");
+        assert_eq!(ask("one", Method::POST, "photo", "", b"<svg onload=alert(1)>").await.0, 415);
+        assert_eq!(ask("one", Method::POST, "note", "", b"\xFF\xD8\xFF\xE0").await.0, 415, "a photo sent to a text route is refused, not stored as nothing");
+        assert_eq!(ask("gone", Method::POST, "photo", "", b"%PDF-1.7").await.0, 404);
+        let kept: (i64, i64, i64) = conn.query_row("SELECT (SELECT count(*) FROM photos), (SELECT count(*) FROM _files), (SELECT bytes FROM photos)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(kept, (1, 1, 3 * 1024 * 1024));
+        assert_eq!(std::fs::read_dir(d.path().join("files")).unwrap().count(), 1, "a refused upload leaves nothing behind");
+    }
+
+    #[tokio::test]
+    async fn a_public_route_has_a_limit_when_its_page_sets_none() {
+        let d = page("");
+        std::fs::write(d.path().join("routes.json"), r#"{"routes":[{"method":"GET","path":"/open","handler":"sql","sql_template":"SELECT 1 AS ok","auth_required":false}]}"#).unwrap();
+        let state = super::super::conversations::tests::test_state(d.path());
+        let ask = async |who: &str| handle_api_request(&state, "limit-test", d.path(), &Method::GET, "open", "", &HeaderMap::new(), b"", who, "").await.status().as_u16();
+        for _ in 0..PUBLIC_RPM { assert!(check_rate_limit("limit-test", "anonymous", PUBLIC_RPM)); }
+        assert_eq!(ask("anonymous").await, 429);
+        assert_eq!(ask("owner").await, 200, "people inside amux are not counted with the public");
     }
 }

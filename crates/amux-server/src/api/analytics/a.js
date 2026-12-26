@@ -2,7 +2,9 @@
 // <script async src="https://HOST/pub/t/a.js" data-key="amx_..."></script>
 (() => {
   const el = document.currentScript, key = el && el.dataset.key, host = el && new URL('.', el.src).href;
-  if (!key || window.amux) return;
+  // An amux app already has a window.amux of its own (its database), so there this is amuxAnalytics.
+  const as = (el && el.dataset.as) || 'amux';
+  if (!key || window[as]) return;
   const id = () => (crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)));
   const mem = {};
   const get = k => { try { return localStorage.getItem('amux_' + k); } catch (_) { return mem[k] || null; } };
@@ -38,7 +40,7 @@
   let flags = {}, ready = null;
   const loadFlags = () => (ready = fetch(host + 'flags/', { method: 'POST', credentials: 'omit', body: JSON.stringify({ api_key: key, distinct_id: get('id') }) })
     .then(r => r.json()).then(d => (flags = d.featureFlags || {})).catch(() => flags));
-  window.amux = {
+  window[as] = {
     capture,
     identify(who, set) {
       if (!who || who === get('id')) return;

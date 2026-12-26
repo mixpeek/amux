@@ -102,6 +102,8 @@ PY
   # As the amux user: root never writes to a path in a home that AI workers can put a link in.
   as_amux bash -c 'umask 077; cat > ~/.amux/amux.db.restored && rm -f ~/.amux/amux.db-wal ~/.amux/amux.db-shm && mv -fT ~/.amux/amux.db.restored ~/.amux/amux.db' < "$STATE/restore.db"
   rm -f "$STATE"/restore.db*
+  # Then each app's own database. One that can't be brought back is named and keeps what the image had: amux's own is in place.
+  python3 "$HERE/app_copies.py" restore "$REGION" "$BUCKET" "$FROM" "$AT" || say "verdict=some_apps_not_restored from=$FROM: the lines above name them"
   touch "$STATE/restored-$INSTANCE"
   say "verdict=restore_done from=$FROM at=${AT:-newest}"
 fi
@@ -117,19 +119,9 @@ IS=$(git -C "$HERE" rev-parse HEAD)
 # newest one at boot, before anyone could restore it. For the same reason the unit checks it is still on the server it was
 # set up on: on a new one it stays off until this script has run there.
 echo "$INSTANCE" > "$STATE/instance"
-cat > /etc/amux/database-copy.yml <<EOF
-dbs:
-  - path: /home/amux/.amux/amux.db
-    replicas:
-      - type: s3
-        bucket: $BUCKET
-        path: db/$INSTANCE
-        region: $REGION
-        sync-interval: 60s
-        snapshot-interval: 24h
-        # The bucket forgets old files (backup.tf). This server is not allowed to, so it is told never to try.
-        retention: 87600h
-EOF
+# An app keeps its data in a database of its own. The list is made again every minute, so a new app is in it before long.
+install -m 755 "$HERE/app_copies.py" "$LIB/app_copies.py"
+python3 -I "$LIB/app_copies.py" config /etc/amux/database-copy.yml "$REGION" "$BUCKET" "$INSTANCE" || [[ $? == 3 ]]
 cat > "$LIB/same-server" <<'EOF'
 #!/bin/sh
 [ "$(cat /sys/devices/virtual/dmi/id/board_asset_tag)" = "$(cat /var/lib/amux-aws/instance)" ]
@@ -157,6 +149,25 @@ ProtectControlGroups=yes
 CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
 [Install]
 WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/amux-app-copies.service <<EOF
+[Unit]
+Description=amux: apps made since the last minute join the database copy
+[Service]
+Type=oneshot
+ExecCondition=$LIB/same-server
+ExecStart=/bin/sh -c '/usr/bin/python3 -I $LIB/app_copies.py config /etc/amux/database-copy.yml $REGION $BUCKET $INSTANCE; r=\$\$?; [ \$\$r = 3 ] && exit 0; [ \$\$r = 0 ] && exec systemctl restart amux-database-copy.service; exit \$\$r'
+EOF
+cat > /etc/systemd/system/amux-app-copies.timer <<'EOF'
+[Unit]
+Description=amux: apps made since the last minute join the database copy
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
 EOF
 
 # ── the ledger's signed checkpoints, copied where this server can't delete them ──
@@ -259,8 +270,8 @@ MemoryMax=256M
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl enable amux-people.service amux-database-copy.service amux-ledger-copy.timer amux-clock.timer >/dev/null 2>&1
-systemctl restart amux-people.service amux-database-copy.service amux-ledger-copy.timer amux-clock.timer
+systemctl enable amux-people.service amux-database-copy.service amux-app-copies.timer amux-ledger-copy.timer amux-clock.timer >/dev/null 2>&1
+systemctl restart amux-people.service amux-database-copy.service amux-app-copies.timer amux-ledger-copy.timer amux-clock.timer
 sleep 5
 say "verdict=aws_setup_done instance=$INSTANCE commit=$(conf .commit) image=${AMUX_IMAGE#*@} database_copy=$(systemctl is-active amux-database-copy.service || true) cloudwatch_agent=$(systemctl is-active amazon-cloudwatch-agent.service || true)"
 [[ "$(systemctl is-active amux-database-copy.service || true)" == active ]] || { say "FATAL: verdict=database_copy_not_running"; exit 1; }

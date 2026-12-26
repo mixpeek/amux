@@ -1554,6 +1554,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | openPeek(\…\),150)&gt;… | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | workers | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Analytics: what people do in your apps and on yo | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Apps: apps with a backend, and files shared outs | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Bluetooth: connect any Bluetooth device and stre | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Boxes: cloud machines for one goal each, which e | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1766,6 +1767,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | button | `_addConnPreset` | onclick |
 | index.html | button | `_addConnPreset` | onclick |
 | index.html | Add | `_addConnectionSave` | onclick |
+| app.js | Try again | `_analyticsEnter` | onclick |
 | app.js | x | `_annDelete` | addEventListener |
 | index.html | Annotate | `_annToggle` | onclick |
 | index.html | Done | `_annToggle` | onclick |

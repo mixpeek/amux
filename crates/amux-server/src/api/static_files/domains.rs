@@ -397,19 +397,33 @@ async fn serve(links: &[Link], link: &Link, host: &str, req: Request) -> Respons
 const LOCKED_CSP: &str = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; \
     connect-src 'self'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";
 
+/// Which websites may show this app in a frame, when its settings name any.
+fn embed_rule(link: &Link) -> Option<String> {
+    (link.kind == "page").then(|| crate::api::pages::site(&crate::api::pages::root().join(&link.path)).frame_rule()).flatten()
+}
+
 /// Headers for what amux itself serves on an app's hostname.
 fn plain(mut r: Response, link: &Link) -> Response {
     let h = r.headers_mut();
-    let mut set = |k: header::HeaderName, v: &'static str| { h.insert(k, HeaderValue::from_static(v)); };
-    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    set(header::REFERRER_POLICY, "strict-origin-when-cross-origin");
-    set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    let set = |h: &mut HeaderMap, k: header::HeaderName, v: &'static str| { h.insert(k, HeaderValue::from_static(v)); };
+    set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(h, header::REFERRER_POLICY, "strict-origin-when-cross-origin");
+    set(h, header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
     if link.locked {
-        set(header::HeaderName::from_static("x-robots-tag"), "noindex, nofollow");
-        set(header::CONTENT_SECURITY_POLICY, LOCKED_CSP);
-        set(header::HeaderName::from_static("permissions-policy"), "camera=(), microphone=(), geolocation=()");
+        set(h, header::HeaderName::from_static("x-robots-tag"), "noindex, nofollow");
+        set(h, header::CONTENT_SECURITY_POLICY, LOCKED_CSP);
+        // Named websites may show it all the same: the owner listed them.
+        if let Some(rule) = embed_rule(link) {
+            if let Ok(v) = HeaderValue::from_str(&LOCKED_CSP.replace("frame-ancestors 'self'", &rule)) {
+                h.insert(header::CONTENT_SECURITY_POLICY, v);
+            }
+        }
+        set(h, header::HeaderName::from_static("permissions-policy"), "camera=(), microphone=(), geolocation=()");
     } else {
         h.remove(header::CONTENT_SECURITY_POLICY);
+        if let Some(v) = embed_rule(link).and_then(|r| HeaderValue::from_str(&r).ok()) {
+            h.insert(header::CONTENT_SECURITY_POLICY, v);
+        }
     }
     h.remove(header::SET_COOKIE);
     r

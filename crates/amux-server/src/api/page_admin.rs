@@ -26,12 +26,40 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/metrics", get(metrics))
         .route("/calls/{id}", get(call_detail))
+        .route("/{name}/site", get(get_site).put(put_site))
         .route("/{name}/users", get(list_users))
         .route("/{name}/users/{user_id}", axum::routing::patch(patch_user).delete(delete_user))
 }
 
 fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+fn site_json(s: &pages::Site) -> Response {
+    Json(json!({ "analytics": !s.uncounted, "embed": s.embed })).into_response()
+}
+
+async fn get_site(UrlPath(name): UrlPath<String>) -> Response {
+    let dir = pages::root().join(&name);
+    if !pages::valid_name(&name) || !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    site_json(&pages::site(&dir))
+}
+
+async fn put_site(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Response {
+    let dir = pages::root().join(&name);
+    if !pages::valid_name(&name) || !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    match pages::set_site(&dir, &body) {
+        Ok(s) => {
+            tracing::info!(target: "amux::pages", page = %name, uncounted = s.uncounted, embed = ?s.embed, measured = true, n_considered = 1,
+                verdict = "page_site_changed", "an app's visitor and embedding settings changed");
+            site_json(&s)
+        }
+        Err(e) => bad(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 fn open(dir: &Path) -> rusqlite::Result<Connection> {

@@ -11,6 +11,7 @@
 
 mod flags;
 mod intake;
+pub(crate) use intake::at_app;
 pub mod query;
 pub mod store;
 
@@ -56,6 +57,31 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> rusqlite::Result<T> + S
         No(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong. Try again.".into())
     };
     tokio::task::spawn_blocking(f).await.map_err(|x| e(x.to_string()))?.map_err(|x| e(x.to_string()))
+}
+
+/// The database, for an app's page served outside `/api/analytics`.
+pub(crate) fn shared() -> &'static Db {
+    static DB: std::sync::OnceLock<Db> = std::sync::OnceLock::new();
+    DB.get_or_init(|| Db::new(&crate::config::amux_home()))
+}
+
+/// The project key of an app amux hosts, made the first time it is asked for.
+pub(crate) fn app_key(db: &Db, app: &str, title: &str) -> rusqlite::Result<String> {
+    const FIND: &str = "SELECT key FROM projects WHERE json_extract(body,'$.app')=?1";
+    if let Some(k) = db.read()?.query_row(FIND, [app], |r| r.get(0)).optional()? {
+        return Ok(k);
+    }
+    db.write(|c| {
+        // Another request may have made it since.
+        if let Some(k) = c.query_row(FIND, [app], |r| r.get(0)).optional()? {
+            return Ok(k);
+        }
+        let (id, key) = (new_id(12), format!("amx_{}", new_id(32)));
+        let name: String = title.chars().take(100).collect();
+        c.execute("INSERT INTO projects(id,key,body) VALUES(?1,?2,?3)", params![id, key, json!({"name": name, "tz": host_tz(), "keep_days": 730, "app": app}).to_string()])?;
+        tracing::info!(app, project = %id, verdict = "analytics_app_added", measured = true, n_considered = 1, "an app joined analytics");
+        Ok(key)
+    })
 }
 
 pub fn routes(home: std::path::PathBuf) -> Router<AppState> {
@@ -115,7 +141,7 @@ fn human(h: &HeaderMap, what: &str) -> Res<()> {
         None => Ok(()),
         Some(w) => {
             tracing::info!(worker = %w, verdict = "analytics_needs_person", measured = true, n_considered = 1, "a worker's analytics change waits for a person");
-            Err(No(StatusCode::FORBIDDEN, "person_only", format!("{what} is for a person, in Craft > Analytics.")))
+            Err(No(StatusCode::FORBIDDEN, "person_only", format!("{what} is for a person, in the Analytics tab.")))
         }
     }
 }
@@ -124,6 +150,9 @@ async fn projects(Extension(db): Extension<Db>, h: HeaderMap) -> Res<Json<Value>
     let person = worker(&h).is_none();
     let base = super::static_files::public_links::public_url(&crate::config::amux_home()).unwrap_or_default();
     blocking(move || {
+        for (app, title) in super::pages::counted() {
+            app_key(&db, &app, &title)?;
+        }
         let c = db.read()?;
         let list: Vec<Value> = c.prepare("SELECT id,key,body,(SELECT MAX(ts) FROM events WHERE project=projects.id) FROM projects ORDER BY rowid")?.query_map([], |r| {
             let mut b: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
