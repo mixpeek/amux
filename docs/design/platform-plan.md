@@ -85,7 +85,7 @@ column is measured in the same run as its speed.
 | **4. Live Craft** | GridCraft on a table with xlsx as import and export; Craft apps on their own origin; rooms; yrs against Loro for decks and timelines, decided by test | Keystroke to the other screen under 150 ms p95; 100,000 rows open under 1 s | Under 300 MB in the browser at 100,000 rows | xlsx in and out keeps values, formulas and formats on a fixed set of real files; two editors always end identical |
 | **5. Safe apps** | MCP Apps embed; the runner per app; proxy that adds credentials; one origin per app | Sandbox start under 300 ms p95; embed ready under 1 s | Idle app costs no memory; hard CPU, memory and disk limits per app | The 14-attack test plus an escape suite, 0 successes; the same app works in amux and one outside MCP host |
 | **6. App pipeline** | Gradual rollout, previews on a copy of the data, rollback on traffic from `/api/analytics/release`, outside sites | Push to live under 3 min p50; bad release undone under 60 s after the signal | Build cache capped; previews removed when idle | 50 seeded bad releases, at least 48 caught; 50 good ones, at most 1 rolled back by mistake |
-| **7. Scale** | Topics in place of one global revision; one writer per artifact; a directory of where each lives; moving an artifact; workers off one machine; offline-checkable tokens | Same p95 at 10,000 principals as at 100, within 2 times | Cost per active principal falls as numbers grow | Kill any one server at 1,000 principals and lose no confirmed write; two workspaces share one table; the five box tests |
+| **7. Scale** | Topics in place of one global revision; one writer per artifact; a directory of where each lives; moving an artifact; workers off one machine; offline-checkable tokens | Same p95 at 10,000 principals as at 100, within 2 times | Cost per active principal falls as numbers grow | Kill any one server at 1,000 principals and lose no confirmed write; two workspaces share one table; the six box tests |
 | **8. Lineage** | Artifact id, version, actor and parent on every write; "used by" and "came from" on every artifact; content credentials on exported media | Ten steps of history under 100 ms p95 | Under 10% extra storage per write | Lineage from 200 known chains is exact; undoing one app's writes leaves the others |
 | **9. Learning** | Usage and outcomes by artifact version; proposals as forks; replay on held-out use | One proposal cycle under 30 min | A model budget per proposal, stated before it runs | Wins on held-out use with no guardrail worse; planted useless changes are rejected |
 
@@ -160,8 +160,10 @@ be built on workers, a worker splits in two:
   definition and a channel: `stable` follows improvements, a pinned version does not.
 - **One improvement, everywhere.** A new version runs the tests of every app that uses it, starts with a
   small share of uses, and goes on or back by those apps' own results.
-- **Learning flows up with consent.** A run's outcome improves the definition inside its workspace.
-  Nothing leaves the workspace unless its owner publishes it, and private content is never part of that.
+- **What it learned follows the grant it came from.** A definition holds only what everyone allowed to run it
+  may read. Anything narrower stays in a memory for that person or app, read through `authorize` at each run.
+- **Not every run teaches.** Only runs by the definition's owner and named maintainers do. Public, anonymous
+  and app-only runs never do. Nothing leaves the workspace unless its owner publishes it.
 - **Where it lands.** The definition as an artifact: step 2. Runs inside the app runner: step 5. Release by
   channel: step 6. Runs on any machine: step 7. Improvement from use: step 9.
 
@@ -170,7 +172,16 @@ idle definitions (target: none), and the lift one better definition gives across
 improve one worker used by three apps. All three get better on their own tests with no change to their
 code. Then ship a worse version: it stops at the small share, and none of the three stays worse.
 
-`mixpeek-security` has not reviewed this section. It is reviewed before step 2 touches worker definitions.
+**Conditions from `mixpeek-security`, 2026-12-26 (approved with these):**
+
+| Before | Condition |
+|---|---|
+| Step 2 | Each learned item records its source and grant, and losing the grant removes it. Test: Sam's run learns from a row Pat may not read, and Pat's run cannot bring it out |
+| Step 2 | What a run was given is never copied word for word into instructions. Every proposed version passes a fixed attack suite it was not tuned on |
+| Step 2 | `stable` takes a new version only if its tools, network reach, model provider and data reach are the same or narrower. Anything wider waits for each app's owner. A change of model or provider counts as wider. Pinned apps never move |
+| Step 9 | The attack suite runs at every stage of a rollout. Each version has a switch that moves every user of it back at once, and going back removes what that version learned |
+| Step 9 | Each run gets its own token for that person, definition version and app, which ends with the run. A run cannot start another with wider rights, and the author's rights are never used |
+| Step 9 | A fork copies instructions, skills and tests. What was learned is read under the fork rule in "Security conditions" |
 
 ## amux box: the same worker, on another machine
 
@@ -189,9 +200,9 @@ The answers below are design choices made here, not rulings by the owner.
 | Question | Decision |
 |---|---|
 | **Expiry and cost** | Kept as today: time limit enforced by the cloud, idle shutdown, goal check, receipts, per-box grants. New: the worker outlives its box. Its transcript and unlanded commits are copied home as it works, so an ended box leaves a stopped worker that can start again anywhere |
-| **Lost connection** | A command already running finishes, and its result is kept. No new turn starts, and nothing shared changes: no send, land, table write or schedule. Messages to the worker wait at home. On return, the runner sends what happened, once each and in order; home checks each against the rights held **now** and tells the worker what it refused |
-| **Two copies of one worker** | Prevented by a five-minute lease. A runner that cannot renew it stops its worker, and home starts the worker elsewhere only after the lease has ended |
-| **Provider keys** | API keys stay behind the credential proxy (step 5) and never reach the box. A subscription login keeps today's separate sign-in on each box until a test shows that provider's own tool works through the proxy and its terms allow it |
+| **Lost connection** | A command already running finishes, and its result is kept. No new turn starts, and nothing shared changes: no send, land, table write or schedule. Messages to the worker wait at home. On return, the runner sends its own results only (transcript, files, unlanded commits). Shared actions are never queued: the worker sees what happened and asks again, and home decides on the rights held **now** |
+| **Two copies of one worker** | Prevented by a five-minute lease. A runner that cannot renew it stops its worker, and home starts the worker elsewhere only after the lease has ended. Each lease has a number that only rises, and home refuses anything carrying an old one, so a copy that ignores its lease can change nothing |
+| **Provider keys** | API keys stay behind the credential proxy (step 5) and never reach the box. A runner never holds the owner's personal subscription login. Until the proxy covers a provider, a box uses a separate account, or a workspace key behind the proxy, with its own spending cap and revoked when the box ends. Which one is the owner's decision, below |
 | **Setup** | One path for both. amux.io/start and a box use the same bootstrap, the same amux binary, updater and health check, with one setting: `home` or `runner`. A runner starts without the store, dashboard and sign-in door. The proof is that both kinds build from one bootstrap in one test |
 | **Seeing it** | Its workers appear in the normal Workers list, marked with the machine. The box's own dashboard and the tunnel to it are removed. Its desktop view opens through home |
 
@@ -214,13 +225,29 @@ must run through the night needs a home that is always on, such as an amux.io se
    memory and boundaries are identical, apart from a named list of machine facts and box grants. In both it can
    message, be messaged, hold a goal, run on a schedule and land a change, and the records differ only in the machine.
 2. **Cut the connection** in the middle of a turn, for one minute and for ten. Nothing is lost or done twice, and
-   there are never two copies.
-3. **Remove a grant while the box is cut off.** What it queued under that grant is refused on return.
+   there are never two copies. Repeat with the box's clock wrong.
+3. **Remove a grant while the box is cut off.** The worker's fresh request after it returns is refused.
 4. **Kill the box.** The worker starts again at home with its transcript and commits, at most one minute old.
-5. **Search the box's disk, memory and environment** for a planted provider key. It is not there.
+5. **Search the box after real work**: disk, memory, environment, key stores and each provider tool's own folder,
+   for provider keys, sign-in tokens and secrets planted at global, group and worker scope. None are there.
+6. **A runner listens on nothing**, whatever its settings say.
 
 **Order:** needs steps 1 and 2 (proven identity, one permission check) and the proxy from step 5. It is built in
-step 7. Nothing is built from this section before then, and `mixpeek-security` reviews it first.
+step 7. Nothing is built from this section before then.
+
+**Conditions from `mixpeek-security`, 2026-12-26 (approved with these).** Home treats every box as if it could lie:
+
+- **Its own identity.** Each box has a short-lived credential tied to its id, proved at setup where the cloud
+  supports it, and replaced often. Home accepts a message only for a worker whose lease that box holds now.
+- **No replays.** Every message has an id and a sequence number, and a repeated or reordered batch is refused.
+- **Commits.** Home stamps where they came from and for whom; a box cannot write those lines. They pass the
+  normal land gate.
+- **Its transcripts and files are untrusted.** They are scanned for secrets on arrival, never shown as HTML and
+  never given to another worker as instructions.
+- **Its desktop view** is one stream with its own sign-in for each view. The owner's cookie never reaches the
+  box, and the box reaches nothing at home but its runner channel and that stream.
+- **Settings cross by an allowlist** of ones marked not secret, never by judging a name.
+- **A runner has no store, sign-in door or listening port**, by build or mode, not by a setting alone.
 
 ## Security conditions
 
@@ -346,4 +373,7 @@ live, with its own subagents when it needs more hands. No step waits for another
 1. A separate domain for app origins (money). Blocks step 10 of the test in public, nothing before it.
 2. PhotoCraft and AniCraft: keep or remove until Craft has its own origin.
 3. Each switch of live data to a new store, when its copy has been verified.
-4. A paid quiet machine for the 10,000-principal runs, if free runners prove too small. Not needed yet.
+4. How boxes sign in to Claude and other subscriptions. On 2026-12-14 the owner asked for the same accounts and
+   rotation as local. The security review says a runner must not hold personal logins. The choices are a separate
+   account for boxes or an API key with a cap (both cost money). Needed by step 7; today's boxes do not change.
+5. A paid quiet machine for the 10,000-principal runs, if free runners prove too small. Not needed yet.

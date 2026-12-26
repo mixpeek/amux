@@ -322,7 +322,8 @@ Each is built once and used by reference, never copied, so work on one part pays
 - A better worker reaches its users as a release does: its users' own tests, a gradual start, a
   way back (A22). A mistake spreads by the same route as an improvement.
 - A worker's skill travels. Its rights and what it saw do not: each use has the rights of that
-  person, worker and app together, and nothing learned from one customer reaches another.
+  person, worker and app together. What it learned stays behind the grant it was learned under, and
+  nothing learned from one customer reaches another.
 - What can be computed is computed. A worker is for judgment (A2).
 - **Meta calls are the exception** (owner, 2026-12-26), such as Lookup on highlighted text: one quick
   question and answer that helps a person use amux, with no tools, no memory and no action taken.
