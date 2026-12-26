@@ -1026,6 +1026,15 @@ def pool_decides_the_ci_line(tmp):
         reset([{"verdict": "land_unmeasured", "blocked_by": ["owner"]}] * 3)
         v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
         check("pool: an owner-tier refusal is not resubmitted", (v["verdict"], len(dispatches())), ("pool_unmeasured", 1))
+        green = {"rust": {"verdict": "rust_pass"}, "e2e": {"verdict": "e2e_pass"}, "checks": {"verdict": "checks_none"},
+                 "push_hooks": {"verdict": "push_hooks_pass"}, "owner": {"verdict": "owner_unmeasured"}}
+        def owner_only(legs, blocked=("owner",)):
+            reset([{"verdict": "land_unmeasured", "blocked_by": list(blocked), "legs": legs}] * 3)
+            return lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)["verdict"]
+        check("pool: every measured leg passed and only the owner question is open: it passes", owner_only(green), "pool_pass")
+        check("pool: a leg that did not run is not a pass", owner_only({k: v for k, v in green.items() if k != "push_hooks"}), "pool_unmeasured")
+        check("pool: an unmeasured leg is not a pass", owner_only(dict(green, rust={"verdict": "rust_unmeasured"})), "pool_unmeasured")
+        check("pool: a second blocker is not a pass", owner_only(green, ("owner", "revert")), "pool_unmeasured")
         reset([], queued=True)
         v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
         check("pool: a check queued past its bound falls back to the rust.yml legs", v["verdict"], "pool_fallback")
@@ -1042,6 +1051,10 @@ def pool_decides_the_ci_line(tmp):
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         check("pool: a CI-line land with land.yml on main goes to the pool", lg.pool_reason(repo, tiers, ["a"]), "ci_line")
         check("pool: an owner-tier change stays local", lg.pool_reason(repo, tiers, ["scripts/land_gate.py"]), "")
+        for said, where in (("owner_pending", ""), ("owner_unmeasured", ""), ("owner_approved", "ci_line"), ("owner_not_required", "ci_line")):
+            check("pool: an owner-tier change whose own owner leg says %s" % said,
+                  lg.pool_reason(repo, tiers, ["scripts/land_gate.py"], {"verdict": said}), where)
+        check("pool: the gate's own owner leg still blocks a land by itself", {"owner_pending", "owner_unmeasured"} <= set(lg.BLOCKING), True)
         os.environ["AMUX_LAND_GATE_WEIGHT"] = "build"
         check("pool: outside the CI line the pool is not used", lg.pool_reason(repo, tiers, ["a"]), "")
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
