@@ -98,6 +98,22 @@ verdict_ran(){ grep -q 'verdict: .*non-archived workers running' "$TMP/boot.log"
 
 echo "fleet-boot divergence cells (AMUX-3965)"
 
+# 0. EVERY START FAILS AT FIRST (2026-12-25): asked again until they are up, then no more.
+cat > "$TMP/amux-late" <<EOS
+#!/usr/bin/env bash
+case "\$1" in
+  url)       echo "http://127.0.0.1:$PORT" ;;
+  start-all) echo x >> "$TMP/asked"
+             [ "\$(wc -l < "$TMP/asked")" -lt 3 ] && { echo 'start-all: 0 started · 0 already running · 8 failed · 66 archived (skipped)'; exit 1; }
+             echo 'start-all: 8 started · 0 already running · 0 failed · 66 archived (skipped)'; exit 0 ;;
+esac
+EOS
+chmod +x "$TMP/amux-late"; rm -f "$TMP/asked"; sessions 8; : > "$TMP/boot.log"
+AMUX_BIN="$TMP/amux-late" AMUX_FLEET_BOOT_BASE="http://127.0.0.1:$PORT" AMUX_FLEET_BOOT_LOG="$TMP/boot.log" AMUX_FLEET_BOOT_HEALTH_TIMEOUT=10 \
+  AMUX_START_ALL_STAGGER=0 AMUX_FLEET_BOOT_RETRY_S=0 bash "$BOOT" >/dev/null 2>&1
+if [ "$(wc -l < "$TMP/asked" | tr -d ' ')" = 3 ] && grep -q 'trying again' "$TMP/boot.log"; then ok "failed starts are tried again until they are up"
+else bad "failed starts are tried again until they are up (asked $(wc -l < "$TMP/asked") times)"; fi
+
 # A. THE 2026-08-30 SHAPE. Claims 7 up (5 started + 2 already), 3 actually run.
 rc="$(boot 'start-all: 5 started · 2 already running · 0 failed · 66 archived (skipped)' 3)"
 # PRECONDITION. If the stub server never answered, fleet-boot skips its verdict

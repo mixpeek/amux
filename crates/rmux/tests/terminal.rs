@@ -230,3 +230,52 @@ fn many_callers_at_once_while_it_prints() {
     });
     assert!(slowest < Duration::from_secs(8), "{slowest:?}");
 }
+
+/// A CLI under a shell is in a group of its own. One that takes no notice of a hangup
+/// (Codex) ends with its terminal all the same; a job left in the background does not.
+#[test]
+fn what_runs_in_front_ends_with_its_terminal_and_the_background_goes_on() {
+    let t = Set::new("front");
+    let deaf = t.dir.join("deaf");
+    std::fs::write(&deaf, "trap '' HUP TERM\necho $$ > \"$1\"\nwhile :; do sleep 0.2; done\n").unwrap();
+    for (i, how) in [&["kill-session", "-t", "=w0"][..], &["respawn-pane", "-k", "-t", "=w1:"]].iter().enumerate() {
+        let name = format!("w{i}");
+        t.ok(&["new-session", "-d", "-s", &name, "/bin/bash", "--norc", "-i"]);
+        let file = |k: &str| t.dir.join(format!("{k}{i}"));
+        t.ok(&["send-keys", "-t", &format!("={name}:"), "-l", &format!("nohup sh '{0}' '{1}' >/dev/null 2>&1 & sh '{0}' '{2}'", deaf.display(), file("back").display(), file("front").display())]);
+        t.ok(&["send-keys", "-t", &format!("={name}:"), "Enter"]);
+        let pid = |k: &str| { let f = file(k); t.until(k, || std::fs::read_to_string(&f).is_ok_and(|s| s.ends_with('\n'))); std::fs::read_to_string(f).unwrap().trim().to_string() };
+        let (front, back) = (pid("front"), pid("back"));
+        t.ok(how);
+        assert!(gone(&front), "{how:?}: the program in front outlived its terminal");
+        assert!(rmux::alive(back.parse().unwrap()), "{how:?}: a background job was ended");
+        if how[0] == "respawn-pane" {
+            t.ok(&["send-keys", "-t", &format!("={name}:"), "-l", "echo again-$((1+2))"]);
+            t.ok(&["send-keys", "-t", &format!("={name}:"), "Enter"]);
+            t.see(&name, "again-3");
+        }
+        // SAFETY: ends this test's own process.
+        unsafe { libc::kill(back.parse().unwrap(), libc::SIGKILL) };
+    }
+}
+
+/// With no `SHELL` (a service, a container) a terminal uses the account's own, as tmux does:
+/// what is typed in it is the shell's own child, and ending that leaves the shell.
+#[test]
+fn without_a_shell_in_the_environment_the_accounts_own_is_used() {
+    let t = Set::new("noshell");
+    let o = Command::new(&t.tmux).env("TMUX_TMPDIR", &t.dir).env_remove("RMUX_DIR").env_remove("TMUX_PANE").env_remove("SHELL")
+        .args(["new-session", "-d", "-s", "w", "/bin/bash --norc"]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    t.ok(&["send-keys", "-t", "=w:", "-l", "echo shell:$SHELL:; sleep 100"]);
+    t.ok(&["send-keys", "-t", "=w:", "Enter"]);
+    let s = t.see("w", "shell:/");
+    assert!(!s.contains("shell:/bin/sh:") || std::fs::read_to_string("/etc/passwd").is_ok_and(|p| p.contains("/bin/sh")), "{s}");
+    let pid = t.fmt("w", "#{pane_pid}");
+    let kids = || String::from_utf8(Command::new("pgrep").args(["-P", &pid]).output().unwrap().stdout).unwrap();
+    t.until("the program", || !kids().trim().is_empty());
+    Command::new("pkill").args(["-9", "-P", &pid]).status().unwrap();
+    t.ok(&["send-keys", "-t", "=w:", "-l", "echo back-$((2+3))"]);
+    t.ok(&["send-keys", "-t", "=w:", "Enter"]);
+    t.see("w", "back-5");
+}

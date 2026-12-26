@@ -146,6 +146,17 @@ export AMUX_START_ALL_STAGGER="${AMUX_START_ALL_STAGGER:-2}"
 
 summary="$("$AMUX_BIN" start-all 2>&1)"
 rc=$?
+# TRY AGAIN. On 2026-12-25 all 64 starts failed on one server error that was gone minutes
+# later, and nobody was left to ask twice: the fleet stayed down until a person started it.
+# start-all skips what is already up, so another pass only costs what is still down.
+tries=1
+while (( rc != 0 && tries < ${AMUX_FLEET_BOOT_TRIES:-8} )); do
+  log "start-all pass $tries exited rc=$rc; trying again in ${AMUX_FLEET_BOOT_RETRY_S:-60}s: $(printf '%s\n' "$summary" | grep '^start-all:' | tail -1)"
+  sleep "${AMUX_FLEET_BOOT_RETRY_S:-60}"
+  tries=$(( tries + 1 ))
+  summary="$("$AMUX_BIN" start-all 2>&1)"
+  rc=$?
+done
 
 # Strip ANSI so the log is greppable.
 printf '%s\n' "$summary" | sed 's/\x1b\[[0-9;]*m//g' >> "$LOG"

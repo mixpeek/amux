@@ -37,7 +37,19 @@ pub struct Grid {
     pub fill: crate::attrs::Attrs,
 }
 
+crate::state!(Grid { size, pos, saved_pos, rows, scroll_top, scroll_bottom, origin_mode, saved_origin_mode, scrollback, scrollback_len, scrollback_offset, fill });
+
 impl Grid {
+    /// Rows and cells number what the size says. The alternate screen has no rows
+    /// until a program first uses it.
+    pub(crate) fn fits(&self, blank: bool) -> bool {
+        let rows = usize::from(self.size.rows);
+        (self.rows.len() == rows || blank && self.rows.is_empty())
+            && self.rows.iter().all(|r| r.cols() == self.size.cols)
+            && self.scroll_top <= self.scroll_bottom && usize::from(self.scroll_bottom) < rows.max(1)
+            && self.scrollback_offset <= self.scrollback.len()
+    }
+
     pub fn new(size: Size, scrollback_len: usize) -> Self {
         Self {
             size,

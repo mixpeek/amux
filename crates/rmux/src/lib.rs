@@ -7,7 +7,20 @@
 //!
 //! Commands take tmux's own arguments, for the subset in `host::run`. A caller in
 //! Rust uses [`call`], which starts no process.
+/// A command's own line on stderr, or nothing; a terminal's lines go by [`say`]. `eprintln!` panics when stderr cannot be written: on a full
+/// disk the log failed, saying so failed, and the thread that read the program's output was
+/// gone, so the terminal stood still for good (2026-12-25).
+#[macro_export]
+macro_rules! say { ($($t:tt)*) => { $crate::said(format_args!($($t)*)) } }
+
+#[doc(hidden)]
+pub fn said(line: std::fmt::Arguments<'_>) -> bool {
+    use std::io::Write;
+    writeln!(std::io::stderr(), "{line}").is_ok()
+}
+
 pub mod front;
+pub mod handover;
 pub mod host;
 pub mod keys;
 pub mod log;
@@ -105,6 +118,12 @@ pub(crate) fn keep_log(dir: &Path, name: &str) {
     }
 }
 
+/// Put `exe` in place of the program a terminal runs, under its worker. The answer is
+/// the new program's build. A host from before this could is told by "unknown command".
+pub fn update(dir: &Path, name: &str, exe: &Path) -> std::io::Result<Answer> {
+    call(dir, name, &["update-host", &exe.to_string_lossy()], Duration::from_secs(30))
+}
+
 fn records(dir: &Path) -> Vec<(i32, String)> {
     let mut v: Vec<(i32, String)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "run"))
@@ -124,6 +143,16 @@ pub fn alive(pid: i32) -> bool {
     if std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with(['Z', 'X']))) { return false }
     // SAFETY: signal 0 only asks whether the process exists.
     pid > 0 && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+/// Every terminal with a record here, running or not.
+pub fn recorded(dir: &Path) -> Vec<String> {
+    records(dir).into_iter().map(|r| r.1).collect()
+}
+
+/// The terminals whose process runs, whether or not they answer.
+pub fn living(dir: &Path) -> Vec<String> {
+    records(dir).into_iter().filter(|(p, _)| alive(*p)).map(|r| r.1).collect()
 }
 
 /// The terminals here, by name.

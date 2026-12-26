@@ -420,6 +420,7 @@ async fn resources(headers: HeaderMap, Query(q): Query<ResQuery>) -> impl IntoRe
         "top_by_cpu": workers.iter().take(8).map(row).collect::<Vec<_>>(),
         "top_by_memory": by_mem.iter().take(8).map(|w| row(w)).collect::<Vec<_>>(),
         "machine": machine,
+        "terminals": crate::rmux::terminals(),
         "worker": worker,
     }))
 }

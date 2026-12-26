@@ -1,14 +1,14 @@
 //! One terminal: the pty, the screen and its history, the log, and the socket.
-use crate::{keys, log::Log, nap::{Line, Nap}, wire, Answer};
+use crate::{handover::{self, Live}, keys, log::Log, nap::{Line, Nap}, wire, Answer};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::Write;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
 pub struct Spec {
@@ -78,6 +78,10 @@ struct State {
     /// `window-size manual`: a viewer does not change the size.
     manual: bool,
     closing: bool,
+    /// Its program is being ended for another (`respawn-pane -k`): that is not its end.
+    respawning: bool,
+    /// The last bytes printed: they may end inside a sequence (`handover::half`).
+    recent: Vec<u8>,
 }
 
 struct Viewer {
@@ -89,12 +93,23 @@ struct Viewer {
 
 pub struct Host {
     spec: Spec, master: AtomicI32, state: Mutex<State>, typing: Mutex<()>, waiting: Condvar, changed: Condvar,
-    /// Answers to the program's questions, on their way to it.
+    /// Answers to the program's questions, on their way to it, and how many are.
     answers: SyncSender<Vec<u8>>,
+    unanswered: AtomicU64,
     /// Held while the socket and the record are made, renamed or removed.
     files: Mutex<()>,
+    /// The one its socket leads to. Another takes its place when the socket was deleted.
+    listener: Mutex<Arc<UnixListener>>,
+    /// Open connections between two commands. They go on to the next program.
+    callers: Mutex<Vec<RawFd>>,
+    /// Held for one command and its answer, or one piece of output. The program is
+    /// replaced only while nobody holds it.
+    gate: RwLock<()>,
+    build: String,
 }
 
+/// The most of `State::recent`: longer than any sequence worth finishing.
+const RECENT: usize = 4096;
 /// How long keys wait for a program that reads none. Under the 10 s a caller waits, so
 /// it hears of the failure and nothing of a send it gave up on arrives later.
 const TYPING: Duration = Duration::from_secs(8);
@@ -118,6 +133,26 @@ fn ok(b: impl Into<Vec<u8>>) -> Answer { (0, b.into()) }
 fn bad(b: impl Into<Vec<u8>>) -> Answer { (1, b.into()) }
 
 impl Host {
+    fn new(spec: Spec, state: State, master: RawFd, listener: UnixListener) -> Arc<Host> {
+        let (answers, asked) = sync_channel::<Vec<u8>>(64);
+        let h = Arc::new(Host {
+            spec, master: AtomicI32::new(master), state: Mutex::new(state), typing: Mutex::new(()), waiting: Condvar::new(), changed: Condvar::new(),
+            answers, unanswered: AtomicU64::new(0), files: Mutex::new(()),
+            listener: Mutex::new(Arc::new(listener)), callers: Mutex::new(vec![]), gate: RwLock::new(()), build: here(),
+        });
+        let to = h.clone();
+        std::thread::spawn(move || while let Ok(b) = asked.recv() {
+            let one = to.typing.lock().unwrap_or_else(|e| e.into_inner());
+            let read = to.put(to.master.load(Ordering::SeqCst), &b, std::time::Instant::now(), ANSWERING);
+            drop(one);
+            let mut done = 1;
+            // It reads none: the ones behind are as stale, and keys wait for this.
+            if !read { while asked.try_recv().is_ok() { done += 1; } }
+            to.unanswered.fetch_sub(done, Ordering::SeqCst);
+        });
+        h
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -195,18 +230,26 @@ impl Host {
         let (m, pid) = (self.master.load(Ordering::SeqCst), self.lock().child);
         let mut buf = vec![0u8; 65536];
         loop {
+            // Waits before it takes the gate, and reads after: what the program printed is
+            // in the kernel or on the screen, and never only here.
+            wait_to_read(m);
+            let here = self.gate.read().unwrap_or_else(|e| e.into_inner());
             // SAFETY: reads into a buffer of that length.
             let n = unsafe { libc::read(m, buf.as_mut_ptr().cast(), buf.len()) };
             if n < 0 {
                 match std::io::Error::last_os_error().kind() {
                     std::io::ErrorKind::Interrupted => continue,
-                    std::io::ErrorKind::WouldBlock => { ready(m, libc::POLLIN, Duration::from_secs(60)); continue }
+                    // Said to be there and is not. Not waited for under the gate.
+                    std::io::ErrorKind::WouldBlock => { drop(here); std::thread::sleep(Duration::from_millis(1)); continue }
                     _ => {}
                 }
             }
             if n <= 0 { break }
             let got = &buf[..n as usize];
             let mut st = self.lock();
+            let over = (st.recent.len() + got.len()).saturating_sub(RECENT).min(st.recent.len());
+            st.recent.drain(..over);
+            st.recent.extend(&got[got.len().saturating_sub(RECENT)..]);
             // Whatever a program prints, its terminal goes on: a sequence the parser
             // cannot take costs the picture, which the program draws again.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.parser.process(got))).is_err() {
@@ -229,7 +272,14 @@ impl Host {
             drop(st);
             // Never written from here: a program that asks and does not read the answer
             // would stop this thread, then itself, for good. Its unread answers are dropped.
-            if !reply.is_empty() && matches!(self.answers.try_send(reply), Err(TrySendError::Disconnected(_))) { crate::say("verdict=answers_stopped"); }
+            if !reply.is_empty() {
+                self.unanswered.fetch_add(1, Ordering::SeqCst);
+                if let Err(e) = self.answers.try_send(reply) {
+                    self.unanswered.fetch_sub(1, Ordering::SeqCst);
+                    if matches!(e, TrySendError::Disconnected(_)) { crate::say("verdict=answers_stopped"); }
+                }
+            }
+            drop(here);
         }
         let mut status = 0;
         // SAFETY: reaps this process's own child.
@@ -288,10 +338,36 @@ impl Host {
         self.touch(&mut st);
     }
 
-    fn end_child(&self) {
+    /// Hang up on the program and on whatever it has in the foreground: a CLI a shell
+    /// started has a group of its own, and Codex outlived its terminal, holding its
+    /// conversation so that the next one could not open it (2026-12-25). What was put in
+    /// the background is left alone, as tmux leaves it. The foreground group is returned.
+    fn end_child(&self) -> i32 {
         let st = self.lock();
-        // SAFETY: signals the session this process created, only while it lives.
-        if st.dead.is_none() && st.child > 0 { unsafe { libc::kill(-st.child, libc::SIGHUP); libc::kill(st.child, libc::SIGHUP) }; }
+        if st.dead.is_some() || st.child <= 0 { return 0 }
+        // SAFETY: asks the terminal for its foreground group, then signals the session this
+        // process created, only while it lives.
+        unsafe {
+            let front = libc::tcgetpgrp(self.master.load(Ordering::SeqCst));
+            for p in [-st.child, st.child, if front > 1 { -front } else { st.child }] { libc::kill(p, libc::SIGHUP); }
+            front.max(0)
+        }
+    }
+
+    /// Give the program and its foreground group a moment to save, then end what is left.
+    fn finish_child(&self, front: i32) {
+        // SAFETY: signal 0 only asks; the group was this terminal's a moment ago.
+        let up = |g: i32| g > 1 && unsafe { libc::kill(-g, 0) } == 0;
+        for _ in 0..100 {
+            if self.lock().dead.is_some() && !up(front) { return }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let st = self.lock();
+        // SAFETY: signals the session this process created, while it lives, and its foreground.
+        unsafe {
+            if st.dead.is_none() && st.child > 0 { libc::kill(-st.child, libc::SIGKILL); }
+            if up(front) { libc::kill(-front, libc::SIGKILL); }
+        }
     }
 
     fn format(&self, f: &str) -> String {
@@ -321,6 +397,7 @@ impl Host {
                 "window-size" => if st.manual { "manual" } else { "latest" }.into(),
                 "socket_path" => self.spec.dir.to_string_lossy().into_owned(),
                 "version" => crate::front::VERSION.into(),
+                "host_build" => self.build.clone(),
                 "history_limit" => self.spec.history.to_string(),
                 "pane_in_mode" => "0".into(),
                 "pane_tty" => tty_name(self.master.load(Ordering::SeqCst)),
@@ -493,14 +570,20 @@ impl Host {
                 let argv = if free.is_empty() { self.spec.argv.clone() } else { command(free, self.spec.base.iter().find(|(k, _)| k == "SHELL").map(|(_, v)| v)) };
                 if self.lock().dead.is_none() {
                     if !has('k') { return bad("the program is still running") }
-                    let pid = self.lock().child;
-                    // SAFETY: signals the session this process created.
-                    unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    let pid = { let mut st = self.lock(); st.respawning = true; st.child };
+                    // SAFETY: the terminal's foreground group, and the session this process created.
+                    unsafe {
+                        let front = libc::tcgetpgrp(self.master.load(Ordering::SeqCst));
+                        if front > 1 { libc::kill(-front, libc::SIGKILL); }
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
                     for _ in 0..200 { if self.lock().dead.is_some() { break } std::thread::sleep(Duration::from_millis(5)); }
                 }
-                match self.spawn(&argv) {
+                let started = self.spawn(&argv);
+                self.lock().respawning = false;
+                match started {
                     Ok(()) => { self.watch(); ok("") }
-                    Err(e) => bad(e.to_string()),
+                    Err(e) => { if !self.lock().remain { self.close(); } bad(e.to_string()) }
                 }
             }
             "sleep-session" => self.sleep(),
@@ -516,19 +599,9 @@ impl Host {
         crate::say("verdict=terminal_closed");
         self.unlist();
         self.changed.notify_all();
-        self.end_child();
+        let front = self.end_child();
         let h = self.clone();
-        std::thread::spawn(move || {
-            for _ in 0..100 {
-                if h.lock().dead.is_some() { break }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let st = h.lock();
-            // SAFETY: signals the session this process created, while it lives.
-            if st.dead.is_none() && st.child > 0 { unsafe { libc::kill(-st.child, libc::SIGKILL) }; }
-            drop(st);
-            h.exit();
-        });
+        std::thread::spawn(move || { h.finish_child(front); h.exit(); });
     }
 
     fn unlist(&self) {
@@ -597,12 +670,12 @@ impl Host {
             };
             let mut st = h.lock();
             (st.dead, st.ended) = (Some(status), now());
-            if !st.closing {
+            if !st.closing && !st.respawning {
                 if libc::WIFSIGNALED(status) { crate::say(&format!("verdict=program_ended signal={}", libc::WTERMSIG(status))); } else { crate::say(&format!("verdict=program_ended code={}", libc::WEXITSTATUS(status))); }
             }
             h.touch(&mut st);
             if let Some(Err(e)) = st.log.as_mut().map(Log::finish) { crate::say(&format!("verdict=log_write_failed error={e}")); }
-            let (stay, closing) = (st.remain, st.closing);
+            let (stay, closing) = (st.remain || st.respawning, st.closing);
             if !stay { st.viewers.clear(); }
             drop(st);
             if !stay && !closing { h.unlist(); h.exit(); }
@@ -629,6 +702,8 @@ impl Host {
     /// without them it would be started a second time beside itself. A terminal ends for
     /// want of its folder only when the home it belongs to is gone too (a test that is over).
     fn look(self: &Arc<Self>) {
+        // A change of program takes the socket with it, so it waits for this.
+        let _here = self.gate.read().unwrap_or_else(|e| e.into_inner());
         if !self.spec.dir.is_dir() && !(self.spec.fleet && crate::front::home(&self.spec.base.iter().cloned().collect()).is_dir()) { return self.close() }
         let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let (name, closing) = { let st = self.lock(); (st.name.clone(), st.closing) };
@@ -636,7 +711,11 @@ impl Host {
         if closing || (path.exists() && record.exists()) { return }
         use std::os::unix::fs::DirBuilderExt;
         let back = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.spec.dir).and_then(|()| {
-            if !path.exists() { let l = UnixListener::bind(&path)?; let h = self.clone(); std::thread::spawn(move || h.listen(&l)); }
+            if !path.exists() {
+                *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(UnixListener::bind(&path)?);
+                let h = self.clone();
+                std::thread::spawn(move || h.accept());
+            }
             self.note(&record, &name)
         });
         match back { Ok(()) => crate::say("verdict=terminal_files_restored"), Err(e) => crate::say(&format!("verdict=terminal_files_lost error={e}")) }
@@ -646,23 +725,9 @@ impl Host {
         std::fs::write(record, format!("{} {name}\n{}\n", std::process::id(), self.spec.job.as_deref().unwrap_or("")))
     }
 
-    fn listen(self: &Arc<Self>, l: &UnixListener) {
-        for s in l.incoming() {
-            match s {
-                Ok(s) => {
-                    let h = self.clone();
-                    // Out of threads, the caller hears a closed connection; the terminal goes on.
-                    if let Err(e) = std::thread::Builder::new().spawn(move || h.serve(s)) { crate::say(&format!("verdict=caller_refused error={e}")); }
-                }
-                // Out of open files: a moment, not a spin.
-                Err(e) => { crate::say(&format!("verdict=accept_failed error={e}")); std::thread::sleep(Duration::from_millis(500)); }
-            }
-        }
-    }
-
     /// Show the terminal to a person: the screen now, then everything new. Frames
     /// from the viewer are keys (status 0) or a size (status 1).
-    fn view(self: &Arc<Self>, mut s: UnixStream) {
+    fn view(self: &Arc<Self>, mut s: UnixStream, here: std::sync::RwLockReadGuard<'_, ()>) {
         let (tx, rx) = sync_channel::<Vec<u8>>(1024);
         static ID: AtomicU64 = AtomicU64::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
@@ -684,6 +749,8 @@ impl Host {
             st.viewers.push(Viewer { id, out: tx, raw: !fits });
             b
         };
+        // Counted as a viewer: from here the program is not replaced.
+        drop(here);
         let want = Arc::new(Mutex::new((0u16, 0u16)));
         if fits {
             let (h, want) = (self.clone(), want.clone());
@@ -756,12 +823,102 @@ impl Host {
         }
     }
 
+    /// Answer whoever comes by the socket as it is now, for good.
+    fn accept(self: &Arc<Self>) {
+        let l = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        loop {
+            // As in `pump`: a caller waits in the kernel, or is on the list. Taken and not
+            // yet listed, it would be hung up on by a change of program.
+            wait_to_read(l.as_raw_fd());
+            let here = self.gate.read().unwrap_or_else(|e| e.into_inner());
+            match l.accept() {
+                Ok((s, _)) => {
+                    let (h, fd) = (self.clone(), s.as_raw_fd());
+                    let callers = || self.callers.lock().unwrap_or_else(|e| e.into_inner());
+                    callers().push(fd);
+                    // Out of threads, the caller hears a closed connection; the terminal goes on.
+                    if let Err(e) = std::thread::Builder::new().spawn(move || h.serve(s)) {
+                        callers().retain(|f| *f != fd);
+                        crate::say(&format!("verdict=caller_refused error={e}"));
+                    }
+                }
+                // Out of open files, or the caller left: a moment, not a spin.
+                Err(e) => { drop(here); crate::say(&format!("verdict=accept_failed error={e}")); std::thread::sleep(Duration::from_millis(500)); }
+            }
+        }
+    }
+
     fn serve(self: &Arc<Self>, mut s: UnixStream) {
-        while let Ok((_, b)) = wire::recv(&mut s) {
+        let fd = s.as_raw_fd();
+        let listed = |on: bool| { let mut c = self.callers.lock().unwrap_or_else(|e| e.into_inner()); c.retain(|f| *f != fd); if on { c.push(fd); } };
+        listed(true);
+        let mut first = [0u8; 1];
+        // SAFETY: looks at one byte and leaves it there, so a request is either not begun
+        // or answered.
+        while unsafe { libc::recv(fd, first.as_mut_ptr().cast(), 1, libc::MSG_PEEK) } > 0 {
+            let here = self.gate.read().unwrap_or_else(|e| e.into_inner());
+            let Ok((_, b)) = wire::recv(&mut s) else { break };
             let args = wire::split(&b);
-            if args.first().is_some_and(|a| a == "attach-session") { return self.view(s) }
-            let (code, out) = self.run(&args);
-            if wire::send(&mut s, code, &out).is_err() { return }
+            let (code, out) = match args.first().map(String::as_str) {
+                Some("attach-session") => { listed(false); return self.view(s, here) }
+                // Both wait, so they hold nobody up. A watcher is cut off and asks again.
+                Some("wait-change") => { listed(false); drop(here); let a = self.run(&args); listed(true); a }
+                Some("update-host") => { listed(false); drop(here); let a = self.update(args.get(1).map_or("", String::as_str), fd); listed(true); a }
+                _ => self.run(&args),
+            };
+            if wire::send(&mut s, code, &out).is_err() { break }
+        }
+        // Off the list and closed as one step: a change of program finds it open or gone.
+        let _here = self.gate.read().unwrap_or_else(|e| e.into_inner());
+        listed(false);
+        drop(s);
+    }
+
+    /// Everything here that is not in the kernel. The caller holds what may not change.
+    fn live(&self, st: &State, asker: RawFd) -> Live {
+        let s = &self.spec;
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        Live {
+            dir: text(&s.dir), cwd: text(&s.cwd), first_name: s.name.clone(), cols: s.cols, rows: s.rows, history: s.history,
+            base: s.base.clone(), own: s.env.clone(), argv: s.argv.clone(), umask: s.umask, job: s.job.clone(), fleet: s.fleet,
+            screen: st.parser.screen().clone(), half: handover::half(&st.recent).to_vec(),
+            env: st.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), child: st.child, dead: st.dead, ended: st.ended,
+            log: st.log.as_ref().map(Log::part), version: st.version, created: st.created, activity: st.activity,
+            name: st.name.clone(), window: st.window.clone(), remain: st.remain, manual: st.manual,
+            master: self.master.load(Ordering::SeqCst), listener: self.listener.lock().unwrap_or_else(|e| e.into_inner()).as_raw_fd(),
+            callers: self.callers.lock().unwrap_or_else(|e| e.into_inner()).clone(), asker,
+        }
+    }
+
+    /// Go on as the program `exe`. It answers `asker` once it is this terminal; what
+    /// returns here is why it did not happen, with nothing changed.
+    fn update(&self, exe: &str, asker: RawFd) -> Answer {
+        let exe = std::path::Path::new(exe);
+        if handover::build(exe).is_none() { return bad("no such program") }
+        let busy = |st: &State| if st.closing { Some("the terminal is closing") } else if !st.viewers.is_empty() { Some("a viewer is attached") } else if st.pipe.is_some() { Some("its output goes to a program") } else { None };
+        let first = { let st = self.lock(); if let Some(why) = busy(&st) { return bad(why) } self.live(&st, asker) };
+        if let Err(e) = first.save(&self.spec.dir).and_then(|f| handover::proven(exe, &f)) { return bad(e.to_string()) }
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        let _alone = loop {
+            match self.gate.try_write() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(_) if std::time::Instant::now() > end => return bad("the terminal is busy"),
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        };
+        // The program prints and asks nothing new to us now; what it asked is answered first.
+        while self.unanswered.load(Ordering::SeqCst) > 0 {
+            if std::time::Instant::now() > end + Duration::from_secs(1) { return bad("the terminal is busy") }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _keys = self.typing.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self.lock();
+        if let Some(why) = busy(&st) { return bad(why) }
+        let live = self.live(&st, asker);
+        match live.save(&self.spec.dir) {
+            Ok(f) => { let e = handover::become_program(exe, &live, &f); crate::say(&format!("verdict=host_not_updated error={e}")); bad(e.to_string()) }
+            Err(e) => bad(e.to_string()),
         }
     }
 }
@@ -946,6 +1103,13 @@ fn find(prog: &str, path: &str) -> String {
     path.split(':').map(|d| format!("{d}/{prog}")).find(|p| std::path::Path::new(p).is_file()).unwrap_or_else(|| prog.into())
 }
 
+/// Until `fd` has something to read, or has ended. What comes after says which.
+fn wait_to_read(fd: RawFd) {
+    let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: one pollfd, of this frame.
+    while unsafe { libc::poll(&mut p, 1, -1) } < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {}
+}
+
 fn tty_name(master: RawFd) -> String {
     let mut b = [0u8; 128];
     // SAFETY: TIOCPTYGNAME and ptsname_r write a NUL-ended name of at most 128 bytes.
@@ -982,9 +1146,7 @@ fn proc_cwd(pid: i32) -> String { std::fs::read_link(format!("/proc/{pid}/cwd"))
 /// Lines of history a viewer is given to scroll through.
 const VIEW_HISTORY: usize = 5000;
 
-/// Be the terminal until its program ends. The socket exists before the program
-/// starts, so a caller that sees one can send at once.
-pub fn main(spec: Spec) -> std::io::Result<()> {
+fn settle() {
     // SAFETY: a new session, so the caller's terminal cannot stop this one; a
     // closed viewer is an error return, not a signal; programs get the open-file
     // limit a login shell has here, not launchd's 256.
@@ -999,6 +1161,46 @@ pub fn main(spec: Spec) -> std::io::Result<()> {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
+}
+
+fn here() -> String { std::env::current_exe().ok().and_then(|e| handover::build(&e)).unwrap_or_default() }
+
+/// Be a terminal that another program was until now (`handover`).
+pub fn take(live: Live) -> std::io::Result<()> {
+    settle();
+    let log = live.log.as_ref().map(Log::again).transpose().unwrap_or_else(|e| { crate::say(&format!("verdict=log_write_failed error={e}")); None });
+    let state = State {
+        parser: live.parser(), env: live.env.iter().cloned().collect(), size: live.screen.size(), child: live.child, dead: live.dead, ended: live.ended,
+        log, pipe: None, viewers: vec![], version: live.version + 1, created: live.created, activity: live.activity, name: live.name.clone(),
+        window: live.window.clone(), remain: live.remain, manual: live.manual, closing: false, respawning: false, recent: live.half.clone(),
+    };
+    for fd in [live.master, live.listener, live.asker].into_iter().chain(live.callers.iter().copied()).filter(|f| *f >= 0) { handover::keep(fd, false)?; }
+    // SAFETY: these descriptors came with this process and belong to nothing else in it.
+    let (listener, asker) = unsafe { (UnixListener::from_raw_fd(live.listener), (live.asker >= 0).then(|| UnixStream::from_raw_fd(live.asker))) };
+    let h = Host::new(live.spec(), state, live.master, listener);
+    crate::keep_log(&h.spec.dir, &live.name);
+    if live.dead.is_none() { h.watch(); }
+    h.clone().clock();
+    let build = h.build.clone();
+    if let Some(mut s) = asker {
+        if let Err(e) = wire::send(&mut s, 0, build.as_bytes()) { crate::say(&format!("verdict=update_answer_lost error={e}")); }
+        let h = h.clone();
+        std::thread::spawn(move || h.serve(s));
+    }
+    for fd in live.callers {
+        let h = h.clone();
+        // SAFETY: as above.
+        let s = unsafe { UnixStream::from_raw_fd(fd) };
+        std::thread::spawn(move || h.serve(s));
+    }
+    h.accept();
+    Ok(())
+}
+
+/// Be the terminal until its program ends. The socket exists before the program
+/// starts, so a caller that sees one can send at once.
+pub fn main(spec: Spec) -> std::io::Result<()> {
+    settle();
     let (path, record) = (crate::socket(&spec.dir, &spec.name), crate::record(&spec.dir, &spec.name));
     if UnixStream::connect(&path).is_ok() { return Err(std::io::Error::other(format!("duplicate session: {}", spec.name))) }
     crate::remove(&path);
@@ -1006,25 +1208,14 @@ pub fn main(spec: Spec) -> std::io::Result<()> {
         parser: vt100::Parser::new_with_callbacks(spec.rows, spec.cols, spec.history, Asks::default()),
         env: spec.env.iter().cloned().collect(), size: (spec.rows, spec.cols), child: 0, dead: None, ended: 0, log: None, pipe: None,
         viewers: vec![], version: 1, created: now(), activity: now(), name: spec.name.clone(), window: spec.name.clone(),
-        remain: spec.remain, manual: false, closing: false,
+        remain: spec.remain, manual: false, closing: false, respawning: false, recent: vec![],
     };
     let argv = spec.argv.clone();
     let listener = UnixListener::bind(&path)?;
-    let (answers, asked) = sync_channel::<Vec<u8>>(64);
-    let h = Arc::new(Host { spec, master: AtomicI32::new(-1), state: Mutex::new(state), typing: Mutex::new(()), waiting: Condvar::new(), changed: Condvar::new(), answers, files: Mutex::new(()) });
+    let h = Host::new(spec, state, -1, listener);
     h.note(&record, &h.spec.name)?;
     crate::keep_log(&h.spec.dir, &h.spec.name);
     crate::remove(&h.spec.said);
-    {
-        let h = h.clone();
-        std::thread::spawn(move || while let Ok(b) = asked.recv() {
-            let one = h.typing.lock().unwrap_or_else(|e| e.into_inner());
-            let read = h.put(h.master.load(Ordering::SeqCst), &b, std::time::Instant::now(), ANSWERING);
-            drop(one);
-            // It reads none: the ones behind are as stale, and keys wait for this.
-            if !read { while asked.try_recv().is_ok() {} }
-        });
-    }
     // Asleep until now: its text goes back, and the program starts under it.
     if let Ok(n) = Nap::load(&h.spec.dir, &h.spec.name) {
         let mut st = h.lock();
@@ -1040,7 +1231,7 @@ pub fn main(spec: Spec) -> std::io::Result<()> {
     if let Err(e) = h.spawn(&argv) { h.unlist(); return Err(e) }
     h.watch();
     h.clone().clock();
-    h.listen(&listener);
+    h.accept();
     Ok(())
 }
 

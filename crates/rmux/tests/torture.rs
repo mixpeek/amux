@@ -59,3 +59,19 @@ fn nothing_a_program_prints_can_end_its_terminal() {
         }
     }
 }
+
+/// On a full disk stderr cannot be written, and `eprintln!` panics: that ended the thread
+/// that reads the worker, and its terminal stood still for good. `rmux::say!` does not.
+#[test]
+fn nothing_here_can_panic_by_reporting_a_problem() {
+    let mut n = 0;
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().flatten() {
+        let text = std::fs::read_to_string(f.path()).unwrap();
+        let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for (i, l) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+            assert!(!l.contains("eprintln!("), "{}:{}: use say!", f.path().display(), i + 1);
+        }
+        n += 1;
+    }
+    assert!(n > 5, "read {n} files");
+}
