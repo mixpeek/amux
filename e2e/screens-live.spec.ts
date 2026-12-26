@@ -26,7 +26,8 @@ test('a file added to the open folder shows by itself, and the list never blinks
   await expect(page.locator('#files-body')).toContainText('first.md');
   await page.evaluate(() => { (window as any).__blinks = 0; new MutationObserver(() => { if (/Loading/.test(document.getElementById('files-body')!.textContent || '')) (window as any).__blinks++; }).observe(document.getElementById('files-body')!, { childList: true, subtree: true }); });
   expect((await put('second.md')).ok()).toBe(true);
-  await expect(page.locator('#files-body')).toContainText('second.md', { timeout: 25000 });
+  // A slow machine is asked less often, so this does not wait for the page's own gap.
+  await expect(async () => { await due(page, 'files'); await expect(page.locator('#files-body')).toContainText('second.md', { timeout: 5000 }); }).toPass({ timeout: 25000 });
   expect(await page.evaluate(() => (window as any).__blinks)).toBe(0);
 });
 

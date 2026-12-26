@@ -17,7 +17,8 @@ import Foundation
 /// bridges depend on.
 ///
 /// WHAT WORKS INSTEAD. WebKit keeps the dashboard and its scripts in its own
-/// HTTP cache: the shell has no Cache-Control and the assets are `no-cache`
+/// HTTP cache: the shell is `private, no-cache` for this app (static_files.rs
+/// `keeps_own_copy`; `no-store` there leaves nothing to open) and the assets are `no-cache`
 /// with an ETag, which WebKit stores (it revalidates them online). Reloading
 /// with `.returnCacheDataElseLoad` serves the page from that cache, and WebKit
 /// serves the page's scripts and styles from the cache too while that load is

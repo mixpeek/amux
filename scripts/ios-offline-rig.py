@@ -123,16 +123,16 @@ class H(http.server.BaseHTTPRequestHandler):
         self.reply({"error": "no route"})
 
 def seed():
-    """Two workers and two cards, once per home."""
+    """Every tab shown, and two workers, once per home."""
     try:
         os.makedirs(NOTES, exist_ok=True)
         call("PUT", "/api/scratchpad/config", {"dir": NOTES})
+        # Every tab: a new install shows Workers and More, and these tests are not about that.
+        call("POST", "/api/prefs", {"key": "home", "value": "fleet"})
         if any(s.get("name") == "offline-demo" for s in call("GET", "/api/sessions")[1]):
             return
         for name, desc in (("offline-demo", "Stub worker for the iOS offline test"), ("plane-notes", "Second stub worker")):
             call("POST", "/api/sessions", {"name": name, "dir": ROOT, "desc": desc})
-        for t in ("Cached card: review the offline copy", "Cached card: catch up after landing"):
-            call("POST", "/api/board", {"title": t, "status": "todo", "session": "offline-demo"})
     except Exception as e:
         say("seed failed", e)
 

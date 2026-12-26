@@ -523,7 +523,6 @@ async fn owner_shell_with_new_session(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).expect("hex owner-session cookie is a valid header"),
     );
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     tracing::info!(
         target: "amux::auth",
         verdict = "owner_shell_session_established",
@@ -718,15 +717,22 @@ fn serve_index(
     let injected = inject_bootstrap(&html, state, legacy, owner_access, member_verified);
     // The shell can carry the owner bearer, and who gets it depends on the
     // cookie: never stored by a cache, and never served to another cookie.
-    (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::VARY, "Cookie"),
-        ],
-        injected,
-    )
-        .into_response()
+    let html = [(header::CONTENT_TYPE, "text/html; charset=utf-8")];
+    if keeps_own_copy(headers, verdict) {
+        return (html, [(header::CACHE_CONTROL, "private, no-cache")], injected).into_response();
+    }
+    (html, [(header::CACHE_CONTROL, "no-store"), (header::VARY, "Cookie")], injected).into_response()
+}
+
+/// The iPhone app opens offline from WebKit's own cache (ios OfflineCopy.swift): it has no
+/// service worker, so with `no-store` it had nothing to show without a connection (from
+/// 937c56558 on 2026-12-18 to 2026-12-26). Signed in, it may keep this page for itself.
+/// `private` still forbids every shared cache, `no-cache` has it ask again whenever amux can
+/// be reached. No `Vary`: the load that signs the app in sets the cookie, so the copy it
+/// keeps would never match the next launch. The name grants nothing but this header.
+fn keeps_own_copy(headers: &HeaderMap, verdict: &str) -> bool {
+    verdict == "dashboard_bootstrap_authenticated"
+        && headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(|ua| ua.contains(" AmuxApp/"))
 }
 
 /// Replace the marked bootstrap block with live values. The UI token is
@@ -1566,6 +1572,14 @@ mod tests {
             assert_eq!(res.status(), StatusCode::OK, "{uri}");
             assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "{uri}");
             assert_eq!(res.headers()[header::VARY], "Cookie", "{uri}");
+        }
+        // The iPhone app keeps its own copy, signed in; anyone else by that name is not.
+        const APP: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 AmuxApp/412";
+        for (peer, want) in [("127.0.0.1:50000", "private, no-cache"), ("203.0.113.9:50000", "no-store")] {
+            let mut r = axum::http::Request::builder().uri("https://amux.example.com/").header(header::USER_AGENT, APP).body(axum::body::Body::empty()).unwrap();
+            r.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            let res = app.clone().oneshot(r).await.unwrap();
+            assert_eq!(res.headers()[header::CACHE_CONTROL], want, "{peer}");
         }
         for uri in ["https://amux.example.com/x/a.css", "https://amux.example.com/old-icon.png"] {
             let res = get(uri).await.unwrap();
