@@ -65,13 +65,19 @@ test('a message chip opens its card on the Request section, with the commit that
   await expect(box).toBeVisible({ timeout: 15_000 });
   await expect(box.locator('.bd-req-pill')).toHaveText('Landed');
   await expect(box.locator('.bd-req-pill')).toHaveAttribute('data-state', 'landed');
-  await expect(box).toContainText('MSG-' + MSG);
+  await expect(box.locator('.bd-req-why')).toContainText('on origin/main');
   await expect(box).toContainText('implement the complaints feature across the repo');
-  await expect(box).toContainText('also holds 2 other messages');
   const commit = box.locator(`.bd-req-commit[data-sha="${SHA}"]`);
   await expect(commit).toContainText(SHA.slice(0, 9));
   await expect(commit).toContainText('on main');
   await expect(commit.locator('a')).toHaveAttribute('href', 'https://example.test/o/r/commit/' + SHA);
+  // The record behind it is one fold away (owner, 2026-12-25).
+  await expect(box.locator('.bd-req-links')).toBeHidden();
+  await expect(box.locator('.bd-req-timeline')).toBeHidden();
+  await box.locator('.bd-req-more > summary').click();
+  await expect(box.locator('.bd-req-links')).toBeVisible();
+  await expect(box).toContainText('MSG-' + MSG);
+  await expect(box).toContainText('also holds 2 other messages');
   await expect(box.locator('.bd-req-files summary')).toHaveText('2 files changed');
   await expect(box.locator('.bd-req-links')).toContainText('Message');
   await expect(box.locator('.bd-req-links a', { hasText: 'Trace' })).toHaveAttribute('href', /\/api\/trace\/(ab){16}$/);
@@ -98,6 +104,73 @@ test('a message chip opens its card on the Request section, with the commit that
   await expect(page.locator('#bd-request .bd-req-pill')).toHaveText('Landed', { timeout: 15_000 });
   await expect.poll(() => reads, { message: 'the section is read from the server on each open' }).toBeGreaterThanOrEqual(2);
   expect(errors, errors.join('\n')).toEqual([]);
+});
+
+// Owner, 2026-12-25, on a card listing 594 files from its worker's other
+// commits: "its overwhelming idk what's happening too much going on".
+test('a busy card opens on where it stands; guessed links stay out, and the rest is in its own tab', async ({ page, request }) => {
+  await page.goto('/');
+  const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const title = 'Improve the scheduler with this design';
+  const created = await request.post('/api/board', { headers, data: { title, status: 'todo', type: 'chore', desc: '**Prompt:** ' + title } });
+  const card = (await created.json()).id as string;
+  const add = (ref: string, description: string) => request.post(`/api/board/${card}/artifacts`, { headers, data: { kind: 'implementation', state: 'created', ref, description } });
+  for (let i = 0; i < 12; i++) expect((await add(`src/unrelated-${i}.rs`, 'automatically captured by commit-report from w-req; task selected by unique-in-flight')).ok()).toBe(true);
+  expect((await add('src/scheduler.rs', 'the new scheduler')).ok()).toBe(true);
+  const body = answer(card, 'live');
+  Object.assign(body.message, { text: title + ' @/tmp/design.html' });
+  body.progress = [{ day: '2026-12-24', time: '12:44', text: 'commit ' + 'f'.repeat(40) + ' fix(terminal): something else' }];
+  await page.route(`**/api/requests/MSG-${MSG}`, route => route.fulfill({ json: body }));
+  await page.route(/\/api\/requests\?card=/, route => route.fulfill({ json: { measured: true, n_considered: 1, card, messages: [{ id: MSG, sender: 'owner' }] } }));
+  await page.evaluate(card => (window as any).openBoardDetail(card), card);
+  const ov = page.locator('#board-detail-overlay'), box = page.locator('#bd-request');
+  await expect(box.locator('.bd-req-pill')).toHaveText('Live', { timeout: 15_000 });
+  await expect(page.locator('#bd-count-files')).toHaveText('1');
+  await expect(ov, 'the prompt is said once, by the title').toHaveClass(/bd-desc-repeats/);
+  await expect(page.locator('#bd-description-card')).toBeHidden();
+  await expect(box.locator('.bd-req-text')).toBeHidden();
+  await expect(page.locator('#bd-status-banner')).toBeHidden();
+  for (const t of ['Produced output', 'Source message', 'Linked messages', 'Evidence', 'Nothing linked yet', 'fix(terminal)'])
+    expect(await ov.evaluate((e: HTMLElement) => e.innerText), t).not.toContain(t);
+  const tall = await page.locator('#board-detail-overlay .board-detail-body').evaluate(e => e.scrollHeight / innerHeight);
+  expect(tall, 'the whole card is about one screen').toBeLessThan(1.5);
+
+  await page.locator('#bd-tab-files').click();
+  const files = page.locator('#bd-meta');
+  await expect(files).toContainText('src/scheduler.rs');
+  await expect(files).toContainText("12 files and commits are left out");
+  await expect(files).not.toContainText('src/unrelated-');
+  await request.delete(`/api/board/${card}`, { headers });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+// A message split into several cards is linked to their epic.
+test('a card split out of a larger request says the state is the whole request\'s', async ({ page, request }) => {
+  await page.goto('/');
+  const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const make = async (data: object) => {
+    const r = await request.post('/api/board', { headers, data });
+    expect(r.ok(), await r.text()).toBeTruthy();
+    return (await r.json()).id as string;
+  };
+  const epic = await make({ title: 'split request epic e2e', status: 'backlog', type: 'epic' });
+  const child = await make({ title: 'split request child e2e', status: 'backlog', type: 'chore' });
+  // A card joins an epic by an edit; the create form has no such field.
+  const joined = await request.patch(`/api/board/${child}`, { headers, data: { epic } });
+  expect(joined.ok(), await joined.text()).toBeTruthy();
+  await page.route(`**/api/requests/MSG-${MSG}`, route => route.fulfill({ json: answer(epic, 'landed') }));
+  await page.route(/\/api\/requests\?card=/, route => route.fulfill({ json: { measured: true, n_considered: 1, card: child, messages: [{ id: MSG, sender: 'owner' }] } }));
+  const part = page.locator('#bd-request .bd-req-part');
+  await page.evaluate(id => (window as any).openBoardDetail(id), child);
+  await expect(part).toHaveText(`Part of ${epic}. This is where the whole request stands.`, { timeout: 15_000 });
+  await page.evaluate(id => { (window as any).closeBoardDetail(); (window as any).openBoardDetail(id); }, epic);
+  await expect(page.locator('#bd-key')).toHaveText(epic);
+  await expect(page.locator('#bd-request .bd-req-pill')).toHaveText('Landed', { timeout: 15_000 });
+  await expect(part).toHaveCount(0);
+  for (const id of [child, epic]) await request.delete(`/api/board/${id}`, { headers });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a card with no message shows no Request section', async ({ page, request }) => {

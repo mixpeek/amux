@@ -54,7 +54,7 @@ try {
     await page.goto(base+'/#view=board');
     await page.waitForFunction(()=>typeof renderBoard==='function' && sessions.length===3);
     await page.locator('#tab-board').click();
-    await page.evaluate(()=>{boardViewMode='status';boardOwnerFilter='all';renderBoard();});
+    await page.evaluate(()=>{_boardSetTab('all');boardViewMode='status';boardOwnerFilter='all';renderBoard();});
     await page.locator('#board-columns-activity [data-worker="studio-plg"]').waitFor();
     assert.match(await page.locator('#board-columns-activity [data-worker="studio-plg"]').innerText(),/task link missing or out of date/);
     assert.equal(await page.locator('#board-columns-activity [data-worker="paused-worker"]').count(),0);
@@ -65,7 +65,7 @@ try {
     assert.ok((await summary.textContent()).length>1000,'full task text remains accessible');
     assert.equal(await page.evaluate(()=>_uiComponentCheck().issues.filter(i=>i.endsWith(':activity-summary-too-tall')).length),0);
     assert.ok((await page.locator('#board-columns-activity').boundingBox()).height<190,'long task summaries keep the board visible');
-    const tall=await page.addStyleTag({content:'.board-activity-task {-webkit-line-clamp:unset !important;}'});
+    const tall=await page.addStyleTag({content:'#board-columns-activity .board-activity-task {white-space:normal !important;}'});
     assert.ok(await page.evaluate(()=>_uiComponentCheck().issues.some(i=>i.endsWith(':activity-summary-too-tall'))),'diagnostic detects an unbounded legacy title');
     await tall.evaluate(el=>el.remove());
     for (const mode of ['list','worker','status']) {

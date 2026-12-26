@@ -2297,7 +2297,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | save | `async` | addEventListener |
 | app.js | submit | `async` | addEventListener |
 | app.js | submit | `async` | addEventListener |
-| app.js | View all … worker actions | `boardDetailTab` | onclick |
 | index.html | Details | `boardDetailTab` | onclick |
 | index.html | Edit | `boardDetailTab` | onclick |
 | index.html | Files | `boardDetailTab` | onclick |

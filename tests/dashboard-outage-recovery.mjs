@@ -400,7 +400,7 @@ test('a board poll during hydration cannot make stale controls look like user ed
     boardItems:[{id:'TASK-1', title:'Old snapshot', status:'todo'}],
     _bdReadSnapshot:() => new Promise(resolve => {finish = resolve;}),
     _bdDraftHasActiveEdits:() => false, _renderDetailStatusBtns() {}, _bdRenderHistory() {},
-    _bdRenderStatusBanner() {}, _bdRenderMeta() {}, _populateSessionSelect() {}, _bdConfigureGo() {},
+    _bdRenderStatusBanner() {}, _bdRenderMeta() {}, _bdDescFold() {}, _populateSessionSelect() {}, _bdConfigureGo() {},
     _beTagRenderChips() {}, _beTagInputUpdate() {}});
   element('bd-title').value = 'Old snapshot';
   const hydration = ctx._bdHydrate('TASK-1');

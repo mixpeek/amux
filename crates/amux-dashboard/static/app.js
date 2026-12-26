@@ -69148,6 +69148,14 @@ function _bdOpenMessage(id) {
 // One renderer for cached open and authoritative hydration. Keeping relation
 // rendering here prevents the list card and GET detail from growing separate
 // definitions of the task's epic, source message, summary and assets.
+// Files and commits amux once attached by guess: it gave every commit that named
+// no card to the worker's only open card, so AF-1918 listed 594 files that were
+// not its own (owner, 2026-12-25). The rule is gone (commit_report_verb); rows
+// it already wrote are kept on the server and left out here.
+function _bdGuessed(a) { return /task selected by unique-in-flight$/.test(String((a && a.description) || '')); }
+function _bdGuessedShas(item) {
+  return new Set((Array.isArray(item && item.artifacts) ? item.artifacts : []).filter(_bdGuessed).map(a => String(a.ref || '')).filter(x => /^[0-9a-f]{40}$/.test(x)));
+}
 function _bdRenderMeta(item) {
   const meta = document.getElementById('bd-meta');
   if (!meta || !item) return;
@@ -69282,7 +69290,9 @@ function _bdRenderMeta(item) {
       if (key && !artifactSeen.has(key)) { artifactSeen.add(key); artifacts.push(a); }
     });
   const retiredArtifacts = artifacts.filter(a => ['invalid', 'superseded'].includes(String((a && a.state) || '')));
-  const producedArtifacts = artifacts.filter(a => !['invalid', 'superseded'].includes(String((a && a.state) || '')));
+  const linked = artifacts.filter(a => !['invalid', 'superseded'].includes(String((a && a.state) || '')));
+  const producedArtifacts = linked.filter(a => !_bdGuessed(a));
+  const guessed = linked.length - producedArtifacts.length;
   if (producedArtifacts.length) {
     html += '<section class="bd-card-section"><h4>Produced assets (' + producedArtifacts.length + ')</h4>'
       + producedArtifacts.map(a => {
@@ -69298,6 +69308,7 @@ function _bdRenderMeta(item) {
       }).join('');
     html += '</section>';
   }
+  if (guessed) html += '<section class="bd-card-section" data-record-kind="files"><p class="bd-muted">' + guessed + ' files and commits are left out: they came from this worker\'s other work, not from this card.</p></section>';
   if (retiredArtifacts.length) {
     html += '<section class="bd-card-section bd-retired-artifacts"><h4>Retired artifacts ('
       + retiredArtifacts.length + ')</h4>'
@@ -69308,16 +69319,6 @@ function _bdRenderMeta(item) {
         + '</div>').join('') + '</section>';
   }
 
-  const activity = _bdWorkerActivity(item);
-  if (activity.length) {
-    html += '<section class="bd-card-section"><h4>Worker actions</h4>'
-      + activity.slice(-8).reverse().map(e => '<div class="board-detail-meta-row"><span class="bd-hist-ic" style="color:'
-        + (_BD_KIND_COL[e.kind] || 'var(--dim)') + '">' + (_BD_KIND_ICON[e.kind] || '\u00B7') + '</span><span>'
-        + _linkifyUrls(_linkifyCardIds(esc(e.body))) + '</span>'
-        + (e.ts ? '<span class="bd-hist-ts">' + esc(e.ts) + '</span>' : '') + '</div>').join('')
-      + (activity.length > 8 ? '<button class="bd-activity-all" onclick="boardDetailTab(\'history\')">View all '
-        + activity.length + ' worker actions</button>' : '') + '</section>';
-  }
   // Worker tasks that came from this card: task names, kept apart from the
   // card's own facts and filled after the card renders (_bdTasksLoad).
   html += '<section class="bd-card-section" id="bd-worker-tasks" data-card="' + esc(item.id || '') + '" hidden></section>';
@@ -69419,6 +69420,7 @@ async function _bdHydrate(id) {
       if (previewTab && previewTab.classList.contains('active') && preview) {
         preview.innerHTML = d.value.trim() ? renderMarkdown(d.value) : '';
       }
+      _bdDescFold(full);
     }
     const sess = document.getElementById('bd-session');
     if (sess && sess.value === (cached.session || '')) _populateSessionSelect('bd-session', full.session || '');
@@ -69524,6 +69526,7 @@ async function openBoardDetail(id) {
   _bdShowAnswer(item, false);
   _bdSimple(item);
   _bdRenderRequest(item);
+  _bdDescFold(item);
   document.getElementById('bd-comment-text').value = '';
   _bdPosition();
   document.getElementById('board-detail-overlay').classList.add('active');
@@ -69609,6 +69612,15 @@ function _bdReqWhen(sec) {
   if (!sec) return '';
   try { return new Date(sec * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (_) { return ''; }
 }
+// A captured card's description is its prompt again ("**Prompt:** ..."). When the
+// request above it says that already, the copy stays in Edit only.
+function _bdDescFold(item) {
+  const box = document.getElementById('bd-request'), desc = (document.getElementById('bd-desc') || {}).value || '';
+  const shown = !!box && !box.hidden && box.dataset.card === item.id;
+  const ov = document.getElementById('board-detail-overlay');
+  ov.classList.toggle('bd-has-request', shown);
+  ov.classList.toggle('bd-desc-repeats', !desc.trim() || (shown && /^\*\*Prompt:\*\*[^\n]*$/.test(desc.trim())));
+}
 async function _bdRequestPick(item) {
   // A chip's focus is used once: the next open of the card picks again.
   const focus = _bdReqFocus; _bdReqFocus = null;
@@ -69645,12 +69657,11 @@ async function _bdRenderRequest(item, keepMsg) {
   } catch (e) { console.warn('[board] request status not read', e); }
   if (boardDetailId !== id || !document.getElementById('board-detail-overlay').classList.contains('active')) return;
   if (!d || !d.measured) { box.hidden = true; return; }
-  const roll = await _reqRollupOne((d.message || {}).session || '');
-  if (boardDetailId !== id) return;
   box.hidden = false;
   box.dataset.msg = String(d.id);
   box.dataset.state = d.state || '';
-  box.innerHTML = _bdRequestHtml(d, { rollup: roll });
+  box.innerHTML = _bdRequestHtml(d, { title: item.title, epic: item.epic });
+  _bdDescFold(item);
   // Poll until the request is finished; a closed card stops it.
   if (!['live', 'closed'].includes(d.state)) {
     _bdReqTimer = setTimeout(() => {
@@ -69670,27 +69681,33 @@ function _bdRequestHtml(d, opt) {
   const worker = m.session || '';
   const msgId = 'MSG-' + d.id;
   const card = d.card || {};
-  const head = '<div class="bd-req-head"><span class="bd-req-label">Request</span>'
+  // ALWAYS VISIBLE: where it stands and why, what was asked when the title does
+  // not already say it, and what it produced. The record behind that is one
+  // fold away (owner, 2026-12-25: "its overwhelming idk what's happening").
+  const head = '<div class="bd-req-head">'
     + '<span class="bd-req-pill bd-req-' + esc(st) + '" data-state="' + esc(st) + '">' + esc(_BD_REQ_STATES[st] || st) + '</span>'
-    + '<code class="msg-id-badge" title="Message id, click to copy" onclick="_copyMsgId(\'' + escJs(String(d.id)) + '\')">' + esc(msgId) + '</code>'
-    + '<span class="bd-req-meta">' + esc((m.sender || 'owner') + ' \u2192 ' + worker) + ' \u00B7 ' + esc(_bdReqWhen((m.ts || 0) / 1000)) + '</span></div>';
+    + '<span class="bd-req-why">' + esc(d.state_why || '') + '</span></div>';
+  const flat = x => String(x || '').replace(/@\/\S+/g, '').replace(/\u2026|\.\.\.$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const said = flat(m.text), title = flat(opt.title);
+  const inTitle = !!title && said.startsWith(title) && said.length - title.length < 12;
   const text = '<div class="bd-req-text">' + _linkifyUrls(esc(String(m.text || '').slice(0, 2000))) + '</div>';
-  const why = '<div class="bd-req-why">' + esc(d.state_why || '') + '</div>';
-  const others = card.other_messages ? '<div class="bd-req-note">' + esc(card.id + ' also holds ' + card.other_messages + ' other message' + (card.other_messages === 1 ? '' : 's') + '; this section is about ' + msgId + '.') + '</div>' : '';
-  // Timeline: sent, picked up, commits, then the card's newest progress lines.
-  const steps = (d.timeline || []).map(t => '<li class="bd-req-step bd-req-step-' + esc(t.what || '') + '"><span class="bd-req-at">' + esc(_bdReqWhen(t.at)) + '</span><span>' + esc(t.text || t.what || '') + '</span></li>');
-  const prog = (d.progress || []).slice(-4).map(p => '<li class="bd-req-step bd-req-step-progress"><span class="bd-req-at">' + esc((p.day ? p.day.slice(5) + ' ' : '') + (p.time || '')) + '</span><span>' + _linkifyCardIds(esc(p.text || '')) + '</span></li>');
-  if (st === 'live') steps.push('<li class="bd-req-step bd-req-step-live"><span class="bd-req-at"></span><span>In the running build</span></li>');
-  const act = d.activity || {};
-  const actLine = act.on_this_card && act.measured ? '<div class="bd-req-note">' + esc(worker + ' is on this card' + (act.last_event ? ': ' + act.last_event + (act.tool ? ' ' + act.tool : '') + ' at ' + _bdReqWhen(act.at) : '')) + '</div>' : '';
-  const timeline = '<ol class="bd-req-timeline">' + steps.join('') + prog.join('') + '</ol>';
   const commits = d.commits || [];
   const commitsHtml = commits.length
     ? '<ul class="bd-req-commits">' + commits.map(c => '<li class="bd-req-commit" data-sha="' + esc(c.sha) + '">'
       + (c.url ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer"><code>' + esc(c.short) + '</code></a>' : '<code>' + esc(c.short) + '</code>')
       + ' <span class="bd-req-subj">' + esc(c.subject || '') + '</span>'
-      + ' <span class="bd-req-cst">' + esc(c.live === true ? 'live' : 'on main') + '</span></li>').join('') + '</ul>'
-    : '<div class="bd-req-note">' + esc(d.commits_measured === false ? 'Commits not read: ' + (d.commits_why_unmeasured || 'unknown') : 'No commit cites ' + msgId + ' yet.') + '</div>';
+      + ' <span class="bd-req-cst">' + esc(c.live === true ? 'live' : 'on main') + '</span></li>').join('') + '</ul>' : '';
+  // A request split into several cards belongs to their epic, so a child card
+  // says that the state above is the whole request's.
+  const part = card.id && opt.epic === card.id ? '<div class="bd-req-note bd-req-part">Part of ' + _linkifyCardIds(esc(card.id)) + '. This is where the whole request stands.</div>' : '';
+  // FOLDED: the timeline, the files, the logs.
+  const noCommit = commits.length ? '' : '<div class="bd-req-note">' + esc(d.commits_measured === false ? 'Commits not read: ' + (d.commits_why_unmeasured || 'unknown') : 'No commit cites ' + msgId + ' yet.') + '</div>';
+  const others = card.other_messages ? '<div class="bd-req-note">' + esc(card.id + ' also holds ' + card.other_messages + ' other message' + (card.other_messages === 1 ? '' : 's') + '; this section is about ' + msgId + '.') + '</div>' : '';
+  const steps = (d.timeline || []).map(t => '<li class="bd-req-step bd-req-step-' + esc(t.what || '') + '"><span class="bd-req-at">' + esc(_bdReqWhen(t.at)) + '</span><span>' + esc(t.text || t.what || '') + '</span></li>');
+  // A commit that belongs here is listed above. The card's log also holds
+  // commits amux attached by guess, so its commit lines are not repeated.
+  const prog = (d.progress || []).filter(p => !/^commit [0-9a-f]{7,40}\b/.test(p.text || '')).slice(-4).map(p => '<li class="bd-req-step bd-req-step-progress"><span class="bd-req-at">' + esc((p.day ? p.day.slice(5) + ' ' : '') + (p.time || '')) + '</span><span>' + _linkifyCardIds(esc(p.text || '')) + '</span></li>');
+  const timeline = '<ol class="bd-req-timeline">' + steps.join('') + prog.join('') + '</ol>';
   const files = d.files || [];
   const filesHtml = files.length ? '<details class="bd-req-files"><summary>' + files.length + ' file' + (files.length === 1 ? '' : 's') + ' changed</summary><ul>'
     + files.slice(0, 200).map(f => '<li><code>' + esc(f) + '</code></li>').join('') + '</ul></details>' : '';
@@ -69701,15 +69718,18 @@ function _bdRequestHtml(d, opt) {
   if (opt.modal && card.id) links.push(btn('Card', "_modalClose(true);_msgOpenCard('" + escJs(card.id) + "','" + escJs(String(d.id)) + "')", 'Open ' + card.id));
   if (L.trace) links.push('<a class="btn btn-sm" href="' + esc(API + L.trace) + '" target="_blank" rel="noopener noreferrer" title="Everything done under this message\'s trace">Trace</a>');
   if (L.transcript_path) links.push('<a class="btn btn-sm" href="#path=' + encodeURIComponent(L.transcript_path) + '" title="The conversation that wrote the commit">Conversation</a>');
-  const roll = opt.rollup;
+  const from = '<div class="bd-req-meta"><code class="msg-id-badge" title="Message id, click to copy" onclick="_copyMsgId(\'' + escJs(String(d.id)) + '\')">' + esc(msgId) + '</code> '
+    + esc((m.sender || 'owner') + ' \u2192 ' + worker) + ' \u00B7 ' + esc(_bdReqWhen((m.ts || 0) / 1000)) + '</div>';
+  // The worker's other requests belong to the worker: only the message's own
+  // view, which has no card around it, shows them.
+  const roll = opt.modal ? opt.rollup : null;
   const rollLine = _reqRollupLine(roll);
   const rollWait = roll && roll.measured ? (roll.lines || []).filter(l => l.bucket === 'waiting').slice(0, 3) : [];
   const rollHtml = rollLine ? '<div class="bd-req-sub">' + esc(worker) + '\'s requests</div><div class="bd-req-rollup" data-measured-at="' + esc(String(roll.measured_at || '')) + '">' + esc(rollLine) + '</div>'
     + (rollWait.length ? '<ul class="bd-req-commits">' + rollWait.map(l => '<li class="bd-req-step"><span class="bd-req-at">' + esc(l.msg) + '</span><span>Waiting on ' + esc(l.on || '') + '</span></li>').join('') + '</ul>' : '') : '';
-  return head + text + why + others + actLine
-    + '<div class="bd-req-sub">Timeline</div>' + timeline
-    + '<div class="bd-req-sub">Produced</div>' + commitsHtml + filesHtml
-    + '<div class="bd-req-sub">Logs</div><div class="bd-req-links">' + links.join('') + '</div>' + rollHtml;
+  return head + part + (inTitle ? '' : text) + commitsHtml
+    + '<details class="bd-req-more"' + (opt.modal || _bdSectionOpen.get(card.id + ':request') ? ' open' : '') + (opt.modal ? '' : ' ontoggle="_bdSectionOpen.set(\'' + escJs(card.id || '') + ':request\',this.open)"') + '><summary>Message, timeline and logs</summary><div class="bd-req-fold">'
+    + from + (inTitle ? text : '') + others + noCommit + timeline + filesHtml + '<div class="bd-req-links">' + links.join('') + '</div></div></details>' + rollHtml;
 }
 
 // ANSWER IN THE CARD (owner, 2026-10-01). A card waiting on the owner shows an
@@ -69909,8 +69929,11 @@ function _bdParseHistory(log) {
   });
 }
 function _bdWorkerActivity(item) {
+  const guessed = _bdGuessedShas(item);
   return _bdParseHistory((item && item.log) || '').filter(e => {
     const body = String(e.body || '').trim();
+    const sha = (body.match(/^commit ([0-9a-f]{40})\b/) || [])[1];
+    if (sha && guessed.has(sha)) return false;
     // The complete mutation/audit trail remains on the server. This card view
     // is the worker record, so suppress storage plumbing that buried every
     // useful action in the old History screenshot.
@@ -70114,7 +70137,7 @@ function _bdRenderSide(item) {
   if (!el || !item) return;
   const row = (label, html, cls) => '<div class="bd-prop' + (cls || '') + '"><span>' + label + '</span><span class="bd-prop-v">' + html + '</span></div>';
   const when = t => '<span title="' + esc(new Date(t * 1000).toLocaleString()) + '">' + timeAgo(t) + '</span>';
-  const groups = (item.tags || []).filter(t => !/^(needs|owner-ask):/.test(t));
+  const groups = (item.tags || []).filter(t => !/^(needs|owner-ask):|^unreconciled$/.test(t));
   el.innerHTML = row(item.session ? 'Worker' : 'Owner', '<button class="btn" id="bd-worker-pick" data-repeatable title="Assign to a worker (A)" onclick="_boardPick(\'worker\',boardDetailId,this)">'
       + (item.session ? _boardWho(item.session) + esc(item.session) : item.owner_type === 'human' ? _boardWho('You', true) + 'You' : 'Assign') + '</button>'
       + (item.session ? '<button class="btn bd-side-open" onclick="closeBoardDetail();openPeek(\'' + escJs(item.session) + '\',{query:\'' + escJs(item.id) + '\'})" aria-label="Open ' + esc(item.session) + '" title="Open this worker, searched to this card">' + _icon('external-link') + '</button>' : ''))
@@ -84570,7 +84593,8 @@ async function _bdTasksLoad(id) {
     + d.tasks.map(t => '<div class="board-detail-meta-row"><button type="button" class="task-id-chip bd-link-chip" onclick="event.stopPropagation();_tasksReveal(\'' + escJs(t.session || '') + '\',' + t.ts + ')" title="Open this task in Tasks">'
       + esc(t.task || '(untitled)') + '</button> <span>' + esc(t.session || '') + ' · ' + esc(_tasksWhen(t.ts)) + ' · ' + (t.ended ? 'ran ' + esc(_tasksDur(t.ended - t.ts)) : 'current')
       + ' · ' + Number(t.messages || 0) + ' messages</span></div>').join('');
-  cur.hidden = false;
+  cur.dataset.filled = '1';
+  _bdFilterSections(_bdRecordTab);
 }
 function _msgDayKey(ts) {
   if (!ts) return 'unknown';
@@ -90611,7 +90635,10 @@ async function _bdOpenCommit(hash, worker) {
 function _bdFilterSections(tab) {
   document.querySelectorAll('#bd-meta .bd-card-section').forEach(section => {
     const kind = section.dataset.recordKind || 'details';
-    section.hidden = tab !== 'preview' && kind !== tab;
+    // Details holds what someone needs to follow the work. Files, linked
+    // messages and worker actions have their own tab, and only there.
+    section.hidden = tab === 'preview' ? !(kind === 'details' || (kind === 'subtasks' && section.dataset.filled)) : kind !== tab;
+    if (section.id === 'bd-worker-tasks') section.hidden = tab !== 'related' || !section.dataset.filled;
     if (tab !== 'preview' && !section.hidden && section.tagName === 'DETAILS') section.open = true;
   });
 }
@@ -90624,11 +90651,11 @@ function _bdEnhanceRecord(item) {
   if (typeof ac === 'string') { try { ac = JSON.parse(ac); } catch (_) { ac = [ac]; } }
   if (!Array.isArray(ac)) ac = [ac];
   const extra = document.createElement('section'); extra.className = 'bd-card-section bd-evidence-section';
-  extra.innerHTML = '<h4>Evidence & acceptance criteria</h4>'
-    + (ac.length ? '<ul>' + ac.map(c => '<li>' + esc(typeof c === 'string' ? c : JSON.stringify(c)) + '</li>').join('') : '<p class="bd-muted">Transition requirements are listed in the gate section.</p>')
-    + (evidence ? '<div class="bd-evidence-text">' + _linkifyUrls(_linkifyCardIds(esc(evidence))).replace(/\n/g, '<br>') + '</div>' : '<p class="bd-muted">No execution evidence recorded yet.</p>');
-  meta.appendChild(extra);
-  if (item.verification) {
+  extra.innerHTML = '<h4>' + (evidence ? 'Evidence' : 'Acceptance criteria') + '</h4>'
+    + (ac.length ? '<ul>' + ac.map(c => '<li>' + esc(typeof c === 'string' ? c : JSON.stringify(c)) + '</li>').join('') + '</ul>' : '')
+    + (evidence ? '<div class="bd-evidence-text">' + _linkifyUrls(_linkifyCardIds(esc(evidence))).replace(/\n/g, '<br>') + '</div>' : '');
+  if (ac.length || evidence) meta.appendChild(extra);
+  if (item.verification && !(item.verification.state === 'not_verified' && !item.verification.method)) {
     const v = item.verification;
     const record = document.createElement('section'); record.className = 'bd-card-section bd-verification-section';
     const label = {needs_reverification:'Criteria changed — verification needs a fresh check', current:'Verified against recorded criteria', history_unavailable:'Verified — earlier criteria were not recorded', not_verified:'Not currently verified'}[v.state] || 'Verification';
@@ -90665,7 +90692,7 @@ function _bdEnhanceRecord(item) {
     meta.appendChild(deliver);
   }
 
-  const sectionKinds = { 'Linked messages': 'related', 'Linked tasks': 'related', 'Subtasks': 'subtasks', 'Produced output': 'files', 'Retired artifacts': 'files', 'Worker actions': 'history' };
+  const sectionKinds = { 'Linked messages': 'related', 'Linked tasks': 'related', 'Subtasks': 'subtasks', 'Produced output': 'files', 'Retired artifacts': 'files' };
   const titles = { 'Source message': 'Linked messages', 'Source messages': 'Linked messages', 'Task relationships': 'Linked tasks', 'Produced assets': 'Produced output', 'Column gate requirements': 'Gate criteria', 'Work summary': 'Next action & results' };
   const counts = { subtasks: (item.children || []).length, related: (item.messages || []).length + (item.depends_on || []).length + (item.epic ? 1 : 0), files: 0 };
   meta.querySelectorAll(':scope > section.bd-card-section').forEach(section => {
@@ -90679,7 +90706,7 @@ function _bdEnhanceRecord(item) {
     const disclosure = document.createElement('details');
     disclosure.className = section.className; disclosure.dataset.recordKind = kind;
     const key = item.id + ':' + label;
-    disclosure.open = _bdSectionOpen.has(key) ? _bdSectionOpen.get(key) : !['Gate criteria', 'Next action & results', 'Worker actions', 'Retired artifacts'].includes(label);
+    disclosure.open = _bdSectionOpen.has(key) ? _bdSectionOpen.get(key) : !['Gate criteria', 'Next action & results', 'Attempts', 'Human request', 'Retired artifacts'].includes(label);
     const head = document.createElement('summary');
     head.innerHTML = '<span class="bd-section-icon" aria-hidden="true">' + ({related:_icon('external-link'),subtasks:(_icon('square-kanban')),files:_icon('file-text'),history:_icon('clock')}[kind] || '≡') + '</span><h4>' + esc(label + original.slice(base.length)) + '</h4>';
     heading.remove(); disclosure.appendChild(head);
@@ -90693,10 +90720,10 @@ function _bdEnhanceRecord(item) {
       const empty = document.createElement('section'); empty.className = 'bd-card-section'; empty.dataset.recordKind = tab;
       empty.innerHTML = '<div class="bd-section-body"><h4>' + title + '</h4><p class="bd-muted">Nothing linked yet.</p></div>';
       meta.appendChild(empty);
-    }
+    } else if (tab === 'subtasks') meta.querySelectorAll('[data-record-kind="subtasks"]').forEach(x => { x.dataset.filled = '1'; });
   }
   for (const [tab, count] of Object.entries(counts)) {
-    const badge = document.getElementById('bd-count-' + tab); if (badge) badge.textContent = String(count);
+    const badge = document.getElementById('bd-count-' + tab); if (badge) badge.textContent = count ? String(count) : '';
   }
   // Keep every relationship reachable from Related, while Subtasks narrows to
   // the epic/child/dependency section rather than a separate relation store.
