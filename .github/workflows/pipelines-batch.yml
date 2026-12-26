@@ -1,0 +1,46 @@
+name: pipelines-batch
+on:
+  push:
+    branches: ['land-ci/pipelines-batch-*']
+permissions: { contents: read }
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '2' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 5 }
+      - run: sudo fallocate -l 16G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - uses: Swatinem/rust-cache@v2
+        with: { save-if: false, shared-key: server-bin }
+      - name: prep
+        run: |
+          cat > /tmp/fn.sh <<'E'
+          loop() { f=0; k=""; for i in 1 2 3; do (while :; do :; done) & k="$k $!"; done; for i in $(seq 1 "$2"); do timeout 100 "$1" $3 > /tmp/out.txt 2>&1 || { f=$((f+1)); cp /tmp/out.txt /tmp/bad.txt; }; done; kill $k; echo "RESULT $4: $f of $2 failed"; [ $f = 0 ] || grep -m2 -A1 "panicked at" /tmp/bad.txt | cut -c1-300; }
+          bin() { cargo test -p amux-server "$@" --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p' | tail -1; }
+          E
+          cat > /tmp/lock.py <<'E'
+          p='crates/amux-server/src/api/versions.rs'; s=open(p).read()
+          a='    let c = Connection::open(dir.join("versions.db"))?;\n    c.busy_timeout'
+          if 'static OPENING' not in s:
+              assert s.count(a)==1; s=s.replace(a,'    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());\n    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());\n'+a); open(p,'w').write(s)
+          E
+      - name: chat after
+        if: always()
+        run: |
+          . /tmp/fn.sh; b=$(bin --test chat_queue_visible); cp "$b" /tmp/new; cd crates/amux-server; loop /tmp/new 60 "" "chat after the fix"
+      - name: chat before
+        if: always()
+        run: |
+          git show HEAD~3:crates/amux-server/tests/chat_queue_visible.rs > crates/amux-server/tests/chat_queue_visible.rs
+          . /tmp/fn.sh; b=$(bin --test chat_queue_visible); cp "$b" /tmp/old; cd crates/amux-server; loop /tmp/old 60 "" "chat before the fix"
+      - name: versions now
+        if: always()
+        run: |
+          . /tmp/fn.sh; b=$(bin --lib); cp "$b" /tmp/v1; cd crates/amux-server; loop /tmp/v1 400 concurrent_records_of_one_asset "versions on main"
+      - name: versions locked
+        if: always()
+        run: |
+          python3 /tmp/lock.py; grep -c "static OPENING" crates/amux-server/src/api/versions.rs
+          . /tmp/fn.sh; b=$(bin --lib); cp "$b" /tmp/v2; cd crates/amux-server; loop /tmp/v2 400 concurrent_records_of_one_asset "versions with 09a45d0ac"
