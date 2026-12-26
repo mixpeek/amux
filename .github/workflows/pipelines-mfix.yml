@@ -1,0 +1,73 @@
+name: pipelines-mfix
+on:
+  push:
+    branches: ['land-ci/pipelines-mfix-*']
+permissions: { contents: read }
+jobs:
+  mdai:
+    strategy:
+      fail-fast: false
+      matrix: { side: [fixed] }
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo fallocate -l 12G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - uses: Swatinem/rust-cache@v2
+        with: { save-if: false, shared-key: server-bin }
+      - run: cargo build -p amux-server
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.23.5' }
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium && sudo apt-get install -y --no-install-recommends tmux lsof unzip rsync
+      - name: The fault itself, the save before Run taking 6 s, old spec then new
+        shell: bash
+        continue-on-error: true
+        run: |
+          cat > "$RUNNER_TEMP/slow.py" <<'PY'
+          """slow.py <spec>: the save before the first Run takes 6 s, once."""
+          import sys
+          p=sys.argv[1];s=open(p).read()
+          slow="""    let slowed = 0;
+              await page.route('**/api/mdai/doc', async (route) => {
+                if (route.request().method() === 'PUT' && !slowed++) await new Promise((r) => setTimeout(r, 6000));
+                return route.continue();
+              });
+          """
+          for a in ("    api.mode.delayMs = 2500;\n","    // The answer is held until every look"):
+              if a in s: s=s.replace(a,slow+a,1); break
+          else: sys.exit("no place for the delay")
+          open(p,'w').write(s)
+          PY
+          export AMUX_E2E_SERVER_BIN=$PWD/target/debug/amux-server AMUX_E2E_WORKING_TREE=1
+          mkdir -p results-logs; cp e2e/mdai-pages.spec.ts "$RUNNER_TEMP/new.ts"; git show HEAD~2:e2e/mdai-pages.spec.ts > "$RUNNER_TEMP/old.ts"
+          for v in old new; do
+            cp "$RUNNER_TEMP/$v.ts" e2e/mdai-pages.spec.ts; python3 "$RUNNER_TEMP/slow.py" e2e/mdai-pages.spec.ts
+            npx playwright test --config e2e/playwright.config.ts --project=mobile --workers=1 --retries=1 --reporter=line --output=results-slow-$v mdai-pages -g "create and configure a node" > results-logs/slow-$v.log 2>&1 && rc=0 || rc=$?
+            echo "SLOW $v rc=$rc $(sed 's/\x1b\[[0-9;]*m//g' results-logs/slow-$v.log | grep -E '^ +> [0-9]+ \||Received: |^ +[0-9]+ (passed|failed|flaky)' | tr -s ' ' | cut -c1-110 | tr '\n' ';')"
+          done
+          cp "$RUNNER_TEMP/new.ts" e2e/mdai-pages.spec.ts
+      - name: Ten alone, ten beside the Pipelines spec on a busy machine, a fresh server each
+        shell: bash
+        run: |
+          export AMUX_E2E_SERVER_BIN=$PWD/target/debug/amux-server AMUX_E2E_WORKING_TREE=1
+          mkdir -p results-logs; pass=0; lpass=0
+          for i in $(seq 20); do
+            how=alone; hogs=""; g="create and configure a node"; w=1
+            if [ $((i % 2)) = 0 ]; then
+              how=loaded; w=2; g="create and configure a node|Pipelines shows every land|Pipelines finds anything"
+              for h in 1 2 3 4; do (while :; do :; done) & hogs="$hogs $!"; done
+            fi
+            timeout 400 npx playwright test --config e2e/playwright.config.ts --project=mobile --workers=$w --retries=0 --reporter=line --output=results-$i mdai-pages pipelines-tab -g "$g" > results-logs/$i.log 2>&1; rc=$?
+            [ -z "$hogs" ] || kill $hogs
+            # Only the MDAI test is counted; the Pipelines spec is there for its load.
+            if grep -qE '^ +[0-9]+\) \[mobile\] .*mdai-pages' results-logs/$i.log; then r=FAIL
+            elif grep -qE '^ +[0-9]+ passed' results-logs/$i.log; then r=pass; if [ $how = loaded ]; then lpass=$((lpass+1)); else pass=$((pass+1)); fi
+            else r=NO_RESULT; fi
+            echo "RESULT ${{ matrix.side }} run $i $how $r rc=$rc $(grep -oE 'mdai-pages.spec.ts:[0-9]+:[0-9]+$' results-logs/$i.log | sort -u | tr '\n' ' ')"
+          done
+          echo "TOTAL ${{ matrix.side }} alone $pass/10 loaded $lpass/10"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "mdai-${{ matrix.side }}", path: "results-*", if-no-files-found: ignore }
