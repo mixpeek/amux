@@ -14,7 +14,6 @@ async function open(page: any, state: any) {
     state.strict = true;
     return r.fulfill({ json: state });
   });
-  await page.route('**/api/mfa/step-up', (r: any) => r.fulfill({ json: r.request().postDataJSON().code === '123456' ? { ok: true, token: 'fresh' } : { ok: false, error: 'That code is wrong' } }));
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._loadStrict === 'function', { timeout: 20000 });
@@ -23,6 +22,7 @@ async function open(page: any, state: any) {
 }
 
 test('strict says what it changes, asks for a code once, and turns on', async ({ page }) => {
+  await page.route('**/api/mfa/step-up', (r: any) => r.fulfill({ json: r.request().postDataJSON().code === '123456' ? { ok: true, token: 'fresh' } : { ok: false, error: 'That code is wrong' } }));
   const puts = await open(page, { ...base });
   const box = page.locator('#settings-strict');
   await expect(box).toContainText('Strict security is off');
