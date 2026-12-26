@@ -5790,8 +5790,56 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navRailToggle": {
+      "kind": "command._navRailToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navRender": {
+      "kind": "command._navRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navRestore": {
       "kind": "command._navRestore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navSideSync": {
+      "kind": "command._navSideSync",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navTrailRender": {
+      "kind": "command._navTrailRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navTreeClick": {
+      "kind": "command._navTreeClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navTreeModel": {
+      "kind": "command._navTreeModel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navTreeSoon": {
+      "kind": "command._navTreeSoon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navTreeSync": {
+      "kind": "command._navTreeSync",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

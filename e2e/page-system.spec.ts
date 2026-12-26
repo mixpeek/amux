@@ -143,3 +143,65 @@ test('a tab picked in the side nav while a worker is open goes to that tab', asy
   await expect(page.locator('#tab-board')).toHaveClass(/active/);
   await expect(page.locator('#peek-overlay')).toBeHidden();
 });
+
+// Owner, 2026-12-26: "make the left hand sidebar have the nested pages ... collapsible via a carot
+// it kinda acts like breadcrumbs", and "it should apply to all tabs as i navigate the sub pages".
+// The branch under the page you are on lists the view's own sub-pages, follows the one picked
+// there or in the view, folds by its caret and stays folded, and is not drawn in the icon rail.
+const branch = (page: Page) => page.evaluate(() => {
+  const br = document.getElementById('nav-branch');
+  return br ? { after: br.previousElementSibling?.id, rows: [...br.querySelectorAll(':scope > .nav-tree > .nav-node')].map(n => (n.classList.contains('cur') ? '*' : '') + n.querySelector('.nav-sub-lbl')!.textContent) } : null;
+});
+test('the side nav opens the page you are on into its sub-pages, and a caret folds them', async ({ page }) => {
+  await boot(page, 1440);
+  await page.evaluate(() => (window as any).switchView('board'));
+  const want = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.board-quick-filters button[data-tab]')].filter(b => b.getClientRects().length).map(b => b.dataset.tab));
+  expect(want.length).toBeGreaterThan(2);
+  await expect.poll(async () => (await branch(page))?.rows.length).toBe(want.length);
+  expect((await branch(page))!.after).toBe('tab-board');
+  // Picked in the tree: the view follows. Picked in the view: the tree follows.
+  const pick = await page.locator('#nav-branch .nav-sub').nth(2);
+  const name = (await pick.locator('.nav-sub-lbl').textContent())!;
+  await pick.click();
+  await expect.poll(async () => (await branch(page))!.rows).toContain('*' + name);
+  await expect(page.locator('.board-quick-filters button[data-tab="' + want[2] + '"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.board-quick-filters button[data-tab="' + want[0] + '"]').click();
+  await expect.poll(async () => (await branch(page))!.rows[0].startsWith('*')).toBe(true);
+  // The caret folds and does not navigate; the fold survives a reload.
+  await page.locator('#nav-branch .nav-caret-top').click();
+  await expect(page.locator('#nav-branch .nav-tree')).toHaveCount(0);
+  await expect(page.locator('#nav-branch .nav-caret-top')).toHaveAttribute('aria-expanded', 'false');
+  expect(await page.evaluate(() => (window as any).activeView)).toBe('board');
+  await page.reload();
+  await page.waitForFunction(() => typeof (window as any)._navTreeSync === 'function');
+  await page.evaluate(() => { (window as any)._homeSimple(false); (window as any).switchView('board'); });
+  await expect(page.locator('#nav-branch .nav-caret-top')).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('#nav-branch .nav-caret-top').click();
+  await expect.poll(async () => (await branch(page))?.rows.length).toBe(want.length);
+  // Folded to icons there is no room to name a page.
+  await page.locator('#nav-rail-btn').click();
+  await expect(page.locator('#nav-branch')).toBeHidden();
+});
+
+test('an open worker is a page of Workers in the side nav, with its tabs under it', async ({ page }) => {
+  await boot(page, 1440);
+  await page.evaluate(() => {
+    (window as any).switchView('board');
+    (0, eval)("peekSession = 'zz-tree'");
+    const o = document.getElementById('peek-overlay')!; o.hidden = false; o.removeAttribute('inert'); o.classList.add('active');
+    (window as any).setPeekTab('steering');
+    (window as any)._navTreeSync();
+  });
+  const tree = () => page.evaluate(() => {
+    const br = document.getElementById('nav-branch')!, w = br.querySelector(':scope > .nav-tree > .nav-node')!;
+    return { after: br.previousElementSibling!.id, worker: w.querySelector('.nav-sub-lbl')!.textContent, onPath: w.classList.contains('on-path'),
+      cur: [...w.querySelectorAll('.nav-node.cur .nav-sub-lbl')].map(e => e.textContent), tabs: w.querySelectorAll(':scope > .nav-tree > .nav-node').length };
+  });
+  const t = await tree();
+  expect(t).toEqual({ after: 'tab-sessions', worker: 'zz-tree', onPath: true, cur: ['Steering'], tabs: t.tabs });
+  expect(t.tabs).toBeGreaterThan(3);
+  await expect(page.locator('#tab-sessions')).toHaveClass(/nav-owner/);
+  await page.locator('#nav-branch .nav-sub', { hasText: 'Chat' }).first().click();
+  await expect.poll(() => page.evaluate(() => (0, eval)('_peekTab'))).toBe('chat');
+  await expect.poll(async () => (await tree()).cur).toEqual(['Chat']);
+});

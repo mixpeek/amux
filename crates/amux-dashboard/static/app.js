@@ -58727,6 +58727,7 @@ function _navSideSync() {
   document.querySelectorAll('.tab-bar > button').forEach(t => { if (rail) t.setAttribute('aria-label', t.textContent.trim()); else t.removeAttribute('aria-label'); });
   // Views that measured themselves under the old frame measure again.
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+  _navTreeSoon();
 }
 // The side nav stays beside an open worker or card (app.css, .overlay). A tab picked there goes to that
 // tab: it closes the worker or card first, which otherwise stayed on top of the tab it opened.
@@ -58742,6 +58743,201 @@ function _navRailToggle() {
   try { localStorage.setItem('amux_nav', document.body.classList.contains('nav-rail') ? 'full' : 'rail'); } catch (e) { console.warn('[nav] choice not kept', e); }
   _navSideSync();
 }
+// ── The page tree in the side nav ──
+// Owner, 2026-12-26: "make the left hand sidebar have the nested pages ... collapsible via a carot
+// it kinda acts like breadcrumbs", then "it should apply to all tabs as i navigate the sub pages we
+// should have a well defined hierarchy of pages". One branch opens under the page you are on: its
+// sub-pages, then the worker or card open over it with that one's tabs, down to the same crumbs
+// the header trail shows (_navTrail), so the tree and the trail are one hierarchy
+// (docs/ux/navigation-audit.md, "The page tree"). Each branch row is two controls: the label goes
+// there, the caret only folds, and a fold is remembered per branch. Folded to icons the tree hides.
+// The sub-pages are the view's own buttons, read where they are drawn, so the tree cannot list a
+// page the view does not offer; a view not listed here simply has no sub-pages.
+const _NAV_PAGES = {
+  home: '#home-mode-chats, #home-mode-work',
+  board: '.board-quick-filters button[data-tab]',
+  scheduler: '#sched-pills .sx-pill-btn[data-group]',
+  hotkeys: '#hk-pills .hk-pill[data-f]',
+  dictation: '#dict-tabs .hk-pill[data-t]',
+  record: '.rec-seg[data-f]',
+  crm: '#crm-nav .crm-nav-item[data-v]',
+  outbound: '#ob-views .ob-view[data-v]',
+  social: '#sq-sections .sq-nav[data-v]',
+  email: '#email-folders .gm-folder',
+  metrics: 'button[id^="metricsmode-"]',
+  messages: 'button[id^="msgmode-"]',
+  pages: '#apps-kinds button[role="tab"]',
+  map: '#map-tab-pins, #map-tab-history',
+  tasks: '#tasks-mode button',
+  vault: 'button[id^="vault-tab-"]',
+  draw: 'button[id^="draw-libtab-"]',
+  logs: '.lf-btn[data-cat]',
+};
+const _navTree = { go: new Map(), sig: '', timer: 0, late: 0, built: 0, fold: null };
+function _navTreeFolds() {
+  if (!_navTree.fold) { try { _navTree.fold = new Set(JSON.parse(localStorage.getItem('amux_nav_fold') || '[]')); } catch (e) { _navTree.fold = new Set(); } }
+  return _navTree.fold;
+}
+function _navNodeLabel(b) {
+  const l = b.querySelector('.tab-lbl');
+  if (l) return l.textContent.replace(/\s+/g, ' ').trim();
+  const c = b.cloneNode(true);
+  c.querySelectorAll('[class*="count"], [class*="badge"], svg, .ic, .tab-ico').forEach(x => x.remove());
+  // A view's own glyph before its label (CRM's ↗ ◎ ▦) is decoration, not part of the page's name.
+  return (c.textContent || b.getAttribute('aria-label') || b.title || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+/u, '');
+}
+function _navNodeCount(b) {
+  const n = b.querySelector('[class*="count"], [class*="badge"]'), t = n ? n.textContent.trim() : '';
+  return /^[1-9]\d*\+?$/.test(t) ? t : '';
+}
+function _navNodeOn(b) {
+  return b.classList.contains('active') || b.classList.contains('on') || b.getAttribute('aria-current') === 'page'
+    || b.getAttribute('aria-selected') === 'true' || b.getAttribute('aria-pressed') === 'true';
+}
+// The buttons a view shows for its sub-pages, as tree nodes. Hidden ones (a tab the owner hid, a
+// mailbox with nothing in it) are not pages here either.
+function _navBtnNodes(root, sel, pre) {
+  if (!root) return [];
+  return [...root.querySelectorAll(sel)].filter(b => b.getClientRects().length && !b.closest('[hidden]')).map((b, i) => {
+    const d = b.dataset, key = pre + (b.id || d.tab || d.v || d.group || d.f || d.t || d.cat || i);
+    // A count drawn inside the label (Scheduler's "All 4097") goes in the count column.
+    let label = _navNodeLabel(b), count = _navNodeCount(b);
+    const tail = /^(.*\S)\s+(\d[\d,]*\+?)$/.exec(label);
+    if (tail) { label = tail[1]; count = count || (tail[2] === '0' ? '' : tail[2]); }
+    return { key, fold: key, label, count, on: _navNodeOn(b), go: () => b.click() };
+  }).filter(n => n.label);
+}
+function _navTreeModel() {
+  let trail = [];
+  try { trail = _navTrail(); } catch (e) { trail = []; }
+  const crumb = (c, i) => ({ key: 'c' + i + ':' + c.part + ':' + c.label, label: c.label, go: () => _navOpen(c.place, 'tree') });
+  // The trail's crumbs below a page, each under the one before it.
+  const chain = parts => {
+    let head = null, cur = null;
+    trail.forEach((c, i) => {
+      if (!parts.includes(c.part) || c.label === '…') return;
+      const n = crumb(c, i);
+      if (cur) cur.kids = [n]; else head = n;
+      cur = n;
+    });
+    if (cur) cur.on = true;
+    return head;
+  };
+  const extras = [];
+  if (boardDetailId) {
+    const tabs = _navBtnNodes(document.getElementById('board-detail-overlay'), 'button[id^="bd-tab-"]', 'bd:');
+    extras.push({ key: 'card:' + boardDetailId, fold: 'card', label: _navCardLabel(boardDetailId), on: true, go: () => boardDetailTab('preview'), kids: tabs });
+  }
+  const file = trail.find(c => c.part === 'file');
+  if (file) extras.push(Object.assign(crumb(file, trail.indexOf(file)), { on: true }));
+  // Hang the worker's card or file under the deepest place above it.
+  const hang = list => {
+    if (!extras.length) return list;
+    let at = list.find(n => n.on);
+    while (at && at.kids && at.kids.some(k => k.on)) at = at.kids.find(k => k.on);
+    if (at) at.kids = (at.kids || []).concat(extras); else list = list.concat(extras);
+    return list;
+  };
+  let owner, kids;
+  if (peekSession) {
+    owner = 'sessions';
+    const tabs = _navBtnNodes(document.getElementById('peek-overlay'), '.peek-tabs button.peek-tab[id^="peek-tab-"]', 'pt:');
+    const cur = tabs.find(t => t.on), deep = chain(['sub']);
+    if (cur && deep) cur.kids = [deep];
+    const peek = trail.find(c => c.part === 'peek');
+    kids = [{ key: 'w:' + peekSession, fold: 'worker', label: peekSession, on: true,
+      go: () => (peek ? _navOpen(peek.place, 'tree') : setPeekTab('terminal')), kids: hang(tabs) }];
+  } else {
+    owner = activeView || 'sessions';
+    const sel = _NAV_PAGES[owner];
+    const pages = sel ? _navBtnNodes(document.getElementById(owner + '-view') || document, sel, owner + ':') : [];
+    const deep = chain(['sub']), cur = pages.find(p => p.on);
+    if (deep) { if (cur) cur.kids = [deep]; else pages.push(deep); }
+    kids = hang(pages);
+  }
+  // A place with its current place below it is on the path; the deepest one is the page.
+  const norm = n => {
+    (n.kids || []).forEach(norm);
+    if ((n.kids || []).some(k => k.on || k.path)) { n.path = true; n.on = false; }
+  };
+  kids.forEach(norm);
+  return { owner, kids };
+}
+function _navTreeHtml(nodes, folds) {
+  let h = '<div class="nav-tree" role="group">';
+  for (const n of nodes) {
+    const k = n.key, has = !!(n.kids && n.kids.length), shut = has && folds.has(n.fold || k);
+    _navTree.go.set(k, n.go);
+    h += '<div class="nav-node' + (n.on ? ' cur' : '') + (n.path ? ' on-path' : '') + '">'
+      + '<div class="nav-row"><button type="button" class="nav-sub" data-nk="' + esc(k) + '"' + (n.on ? ' aria-current="page"' : '') + ' title="' + esc(n.label) + '">'
+      + '<span class="nav-sub-lbl">' + esc(n.label) + '</span>' + (n.count ? '<span class="nav-sub-count">' + esc(n.count) + '</span>' : '') + '</button>'
+      + (has ? '<button type="button" class="nav-caret" data-nf="' + esc(n.fold || k) + '" aria-expanded="' + !shut + '" aria-label="' + esc((shut ? 'Show the pages under ' : 'Hide the pages under ') + n.label) + '"></button>' : '')
+      + '</div>' + (has && !shut ? _navTreeHtml(n.kids, folds) : '') + '</div>';
+  }
+  return h + '</div>';
+}
+function _navTreeSync() {
+  _navTree.timer = 0;
+  const b = document.body.classList, bar = document.querySelector('.tab-bar-outer .tab-bar');
+  let branch = document.getElementById('nav-branch');
+  const clear = () => {
+    if (branch) branch.remove();
+    document.querySelectorAll('.tab-bar > button.nav-owner').forEach(t => t.classList.remove('nav-owner', 'nav-has-tree'));
+    if (bar) bar.classList.remove('nav-moved');
+    _navTree.sig = '';
+  };
+  if (!bar || !b.contains('nav-side') || b.contains('nav-rail')) return clear();
+  // Usage is a tab of its own that opens Metrics on its Usage page (openUsage): either tab owns Metrics' tree.
+  const m = _navTreeModel(), own = id => { const t = document.getElementById('tab-' + id); return t && t.getClientRects().length ? t : null; };
+  const tab = own(m.owner) || (m.owner === 'metrics' ? own('usage') : null);
+  if (!tab || tab.parentElement !== bar || !tab.getClientRects().length) return clear();
+  const folds = _navTreeFolds(), top = 'v:' + m.owner, shut = folds.has(top), has = m.kids.length > 0;
+  const sig = JSON.stringify([m, [...folds], activeView], (key, v) => (key === 'go' ? undefined : v));
+  document.querySelectorAll('.tab-bar > button.nav-owner').forEach(t => { if (t !== tab) t.classList.remove('nav-owner', 'nav-has-tree'); });
+  tab.classList.add('nav-owner'); tab.classList.toggle('nav-has-tree', has);
+  // A worker open over another tab is a page of Workers: Workers reads as where you are.
+  bar.classList.toggle('nav-moved', tab.id !== 'tab-' + activeView);
+  if (!has) { if (branch) branch.remove(); _navTree.sig = ''; return; }
+  if (!branch) { branch = document.createElement('div'); branch.id = 'nav-branch'; branch.className = 'nav-branch'; branch.addEventListener('click', _navTreeClick); }
+  if (branch.previousElementSibling !== tab) tab.after(branch);
+  if (sig === _navTree.sig) return;
+  _navTree.sig = sig; _navTree.go = new Map(); _navTree.built++;
+  const label = _navTabLabel(m.owner);
+  branch.dataset.owner = m.owner;
+  branch.innerHTML = '<button type="button" class="nav-caret nav-caret-top" data-nf="' + esc(top) + '" aria-expanded="' + !shut + '" aria-label="'
+    + esc((shut ? 'Show the pages under ' : 'Hide the pages under ') + label) + '"></button>' + (shut ? '' : _navTreeHtml(m.kids, folds));
+}
+function _navTreeClick(e) {
+  const f = e.target.closest('.nav-caret[data-nf]');
+  if (f) {
+    e.stopPropagation();
+    const s = _navTreeFolds(), k = f.dataset.nf;
+    if (s.has(k)) s.delete(k); else s.add(k);
+    try { localStorage.setItem('amux_nav_fold', JSON.stringify([...s])); } catch (err) { console.warn('[nav] fold not kept', err); }
+    _navTreeSync();
+    document.querySelector('#nav-branch .nav-caret[data-nf="' + CSS.escape(k) + '"]')?.focus();
+    return;
+  }
+  const n = e.target.closest('.nav-sub[data-nk]');
+  const go = n && _navTree.go.get(n.dataset.nk);
+  if (!go) return;
+  e.stopPropagation();
+  try { go(); } catch (err) { console.warn('[nav] tree place did not open', n.dataset.nk, err); }
+  _navTreeSoon();
+}
+// Redrawn when the place changes (the trail's own render calls this) and after any click, since a
+// view's own tab buttons change its sub-page without telling navigation. A view that draws its
+// buttons after a fetch (Scheduler on a cold load) is read again at 0.7, 2 and 5 s; an unchanged
+// tree costs one comparison (_navTree.sig).
+function _navTreeSoon() {
+  if (!_navTree.timer) _navTree.timer = requestAnimationFrame(_navTreeSync);
+  clearTimeout(_navTree.late);
+  const again = [700, 1300, 3000];
+  const next = () => { const d = again.shift(); if (d) _navTree.late = setTimeout(() => { _navTreeSync(); next(); }, d); };
+  next();
+}
+document.addEventListener('click', () => { if (document.body.classList.contains('nav-side')) _navTreeSoon(); }, true);
+addEventListener('hashchange', _navTreeSoon);
 // ── The workspace switcher ──
 // Top of the side nav (owner, 2026-12-25): which server or workspace this window is on, whether it is
 // connected, who is signed in, and the way to another one. Everything it does already existed in Settings.
@@ -79653,6 +79849,7 @@ function _navTrailRender(trail) {
   }
   const st = document.getElementById('settings-trail');
   if (st) { st._trail = trail; const si = trail.findIndex(c => c.part === 'settings'); st.innerHTML = si >= 0 ? _navCrumbsHtml(trail, si, trail.length) : ''; }
+  _navTreeSoon();
 }
 // A crumb opens its place. When that is where Back would go, it IS Back, so the
 // history does not grow a loop of the same two places.

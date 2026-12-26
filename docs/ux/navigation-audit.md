@@ -102,6 +102,45 @@ One history, extended rather than duplicated:
 9. **On a phone the trail folds into the ‹**: no trail row, and the ‹ carries the name of where it
    goes (`‹ Files`), in the same row it already had.
 
+## The page tree (desktop side nav)
+
+Owner, 2026-12-26: "make the left hand sidebar have the nested pages ... collapsible via a
+carot it kinda acts like breadcrumbs", and "it should apply to all tabs as i navigate the sub
+pages we should have a well defined hierarchy of pages".
+
+What the pattern looks like elsewhere, and what we took from it:
+
+- Local navigation shows the current node and its branch, never the whole tree (Nielsen
+  Norman, local navigation). So only the page you are on opens; every other tab stays one row.
+- The active item's parents expand on their own, and the parent and the page both read as
+  active, so the path is visible (Vaadin side nav, Singapore design system). Here the path is
+  bright and the page is the highlighted row.
+- The label and the caret are two controls: the label goes there, the caret only folds
+  (Vaadin, Primer tree view). A fold is remembered per branch (`amux_nav_fold`).
+- The breadcrumb and the side nav follow one hierarchy (Cloudscape). The tree's lower levels
+  are the header trail's own crumbs (`_navTrail`), so they cannot disagree.
+- Three levels at most (Singapore, SAP): page, open record, its sub-page. Beyond that a tree
+  stops being readable at 208 px.
+- The icon rail names nothing, so the tree is not drawn there.
+
+The hierarchy:
+
+| Level | What | Source |
+|---|---|---|
+| 1 | Tab | `.tab-bar > button#tab-<view>` |
+| 2 | The view's sub-pages | `_NAV_PAGES[view]`: the view's own buttons, read where they are drawn |
+| 2 | An open worker (under Workers, from any tab) | `peekSession`, as the trail places it |
+| 3 | The worker's tabs | `.peek-tabs button.peek-tab`, the hidden ones left out |
+| 3+ | Crumbs below the current page, an open card and its tabs, an open file | `_navTrail()` |
+
+Reading the sub-pages from the view's own buttons is deliberate: the tree cannot list a page the
+view does not offer, a tab the owner hid stays hidden, and a view with no buttons has no
+sub-pages. A view whose sub-pages should be in the tree adds one selector to `_NAV_PAGES`.
+Its tests are the two page-tree tests in `e2e/page-system.spec.ts`.
+
+Still open: board, scheduler, CRM and the other variable-only sub-pages are in the tree but not
+in the address (`_navSubs`), so a reload lands on the view's default sub-page.
+
 ## Still open
 
 - Rows 20 and 21: Messages conversation, an open app, a CRM drawer and a task each need one

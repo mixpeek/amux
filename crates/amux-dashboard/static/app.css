@@ -14755,6 +14755,42 @@ body.nav-side .tab-bar button.active { background: color-mix(in srgb, var(--text
 body.nav-side .tab-bar .tab-ico { display: inline-flex; margin: 0; flex: none; }
 body.nav-side .tab-bar .tab-ico .ic { width: 16px; height: 16px; }
 body.nav-side .tab-bar .tab-lbl { display: inline; overflow: hidden; text-overflow: ellipsis; }
+/* The page tree (owner, 2026-12-26 "make the left hand sidebar have the nested pages ... collapsible
+   via a carot"): the branch under the page you are on, as in Linear, Notion and Vercel. Labels go
+   there, the caret folds. A thin rule ties each level to its parent; the path is bright, the page
+   is the highlighted row. Not in the icon rail, where there is no room to name a page. */
+#nav-branch { display: none; }
+body.nav-side:not(.nav-rail) #nav-branch { display: block; position: relative; margin: 0 0 var(--space-1); }
+body.nav-side .tab-bar > button.nav-has-tree { padding-right: 30px; }
+body.nav-side .tab-bar.nav-moved > button.active:not(.nav-owner) { background: none; color: var(--dim); font-weight: 400; }
+body.nav-side .tab-bar.nav-moved > button.nav-owner { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); font-weight: 600; }
+body.nav-side .tab-bar .nav-caret {
+  flex: none; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+body.nav-side .tab-bar .nav-caret::before {
+  content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1px) rotate(45deg); transition: transform .12s ease;
+}
+body.nav-side .tab-bar .nav-caret[aria-expanded="false"]::before { transform: rotate(-45deg); }
+body.nav-side .tab-bar .nav-caret:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+body.nav-side .tab-bar .nav-caret-top { position: absolute; right: 4px; top: -28px; }
+body.nav-side .nav-tree { display: flex; flex-direction: column; gap: 1px; margin-left: 17px; padding-left: var(--space-2); border-left: 1px solid var(--border); }
+body.nav-side .nav-tree .nav-tree { margin-left: 10px; }
+body.nav-side .nav-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+body.nav-side .tab-bar button.nav-sub {
+  flex: 1; min-width: 0; min-height: 28px; padding: 0 var(--space-2); gap: var(--space-2); font-size: var(--fs-sm);
+  color: var(--dim); font-weight: 400;
+}
+body.nav-side .nav-sub-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.nav-side .nav-sub-count { flex: none; font-size: var(--fs-xs); color: var(--dim); font-variant-numeric: tabular-nums; }
+body.nav-side .nav-node.on-path > .nav-row > .nav-sub { color: var(--text); }
+body.nav-side .tab-bar .nav-node.cur > .nav-row > button.nav-sub { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font-weight: 600; }
+@media (pointer: coarse) {
+  body.nav-side .tab-bar button.nav-sub { min-height: 40px; }
+  body.nav-side .tab-bar .nav-caret { width: 36px; min-width: 36px; height: 36px; min-height: 36px; }
+  body.nav-side .tab-bar .nav-caret-top { top: -40px; }
+}
 body.nav-side .tab-customize-wrap { gap: var(--space-1); padding: var(--space-2); border-left: 0; border-top: 1px solid var(--border); }
 body.nav-side .tab-customize-btn { min-width: 32px; min-height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; }
 body.nav-side .tab-customize-btn:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }

@@ -764,6 +764,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | All workers | `_msgsScopeSet` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Remove  | `_msgsScopeToggle` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | … … | `_msgsSetKind` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| index.html | nav-rail-btn | `_navRailToggle` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | branch | `_navTreeClick` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | **no** |
 | index.html | Refresh | `_needsYouFetch` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Approve and remember | `_niAct` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Approve and save rule | `_niAct` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
@@ -2130,7 +2132,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${_collapsed ? Expand : Collapse} | `_msgToggleCollapse` | onclick |
 | app.js | ${_collapsed ? _icon(chevron-right) : _icon(chev | `_msgToggleCollapse` | onclick |
 | app.js | Done | `_msgsScopeClose` | onclick |
-| index.html | nav-rail-btn | `_navRailToggle` | onclick |
 | app.js | ni-approve-all | `_niApproveAllArm` | onclick |
 | app.js | Cancel | `_niApproveAllCancel` | onclick |
 | app.js | + | `_niPick` | onclick |
