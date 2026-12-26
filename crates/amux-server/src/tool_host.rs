@@ -244,8 +244,28 @@ pub fn install(home: &Path) -> std::io::Result<PathBuf> {
 /// The program alone: worker terminals run it too (`rmux.rs`).
 pub fn install_program(home: &Path) -> std::io::Result<PathBuf> {
     let runner = home.join("bin").join(RUNNER);
-    install_runner(&std::env::current_exe()?, &runner)?;
+    let exe = std::env::current_exe()?;
+    if is_test_build_for_real_home(&exe, home) {
+        tracing::warn!(verdict = "tool_runner_test_build_refused", exe = %exe.display(), runner = %runner.display(),
+            measured = true, n_considered = 1,
+            "a cargo build would have replaced the fleet's command runner; it was left as it was");
+        return Ok(runner);
+    }
+    install_runner(&exe, &runner)?;
     Ok(runner)
+}
+
+/// Whether `exe` is a cargo build output (tests run from `target/<profile>/deps`)
+/// and `home` is the real `~/.amux`. On 2026-12-25 at 18:58 a test copied itself
+/// over the real runner, and every worker command printed "running 0 tests"
+/// instead of running. A test's temporary home is still written.
+fn is_test_build_for_real_home(exe: &Path, home: &Path) -> bool {
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    exe.components().any(|c| c.as_os_str() == "deps")
+        && std::env::var_os("HOME").is_some_and(|h| same(&Path::new(&h).join(".amux"), home))
 }
 
 /// The program commands and hosts run: this server's own binary, copied, under a
@@ -879,6 +899,19 @@ pub fn main_if_called() -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_test_build_never_replaces_the_real_runner() {
+        let real = Path::new(&std::env::var_os("HOME").unwrap()).join(".amux");
+        let test_build = Path::new("/w/target/debug/deps/amux_server-0123abcd");
+        assert!(super::is_test_build_for_real_home(test_build, &real));
+        assert!(super::is_test_build_for_real_home(&std::env::current_exe().unwrap(), &real),
+            "this very test program is one");
+        let d = tempfile::tempdir().unwrap();
+        assert!(!super::is_test_build_for_real_home(test_build, d.path()), "a test's own home is written");
+        assert!(!super::is_test_build_for_real_home(Path::new("/Users/x/.local/bin/amux-server-rs"), &real),
+            "the deployed server still installs it");
+    }
+
     use super::*;
     use std::io::Seek;
 
