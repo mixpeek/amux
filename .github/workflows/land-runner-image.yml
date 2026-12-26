@@ -1,40 +1,44 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  proof:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git config user.name ci; git config user.email ci@amux.test
+          git ls-files -z | xargs -0 touch -h -d 2020-01-01
+          printf 'b.log\nkeep/\n' >> .git/info/exclude; mkdir keep
+          B() { local t=$(date +%s); CARGO_TARGET_DIR=$2 cargo build --locked --profile deploy -p amux-server > b.log 2>&1; local rc=$?; echo "RESULT $1 rc=$rc secs=$(( $(date +%s) - t )) compiled=$(grep -c Compiling b.log)"; [ $rc = 0 ] || { tail -30 b.log; exit 1; }; cp $2/deploy/amux-server keep/$1; git rev-parse HEAD > keep/$1.sha; }
+          N() { python3 - keep/$1 $(cat keep/$1.sha) keep/$1.n <<'PY'
+          import sys; p,s,o=sys.argv[1:]; b=open(p,"rb").read(); n12=b.count(s[:12].encode()); b=b.replace(s.encode(),b"0"*40).replace(s[:12].encode(),b"0"*12); open(o,"wb").write(b); print("   ",p,len(b),"bytes, commit named",n12,"times")
+          PY
+          objcopy --remove-section .note.gnu.build-id keep/$1.n 2>/dev/null || true; }
+          C() { N $1; N $2; if cmp -s keep/$1.n keep/$2.n; then echo "RESULT compare $1 $2 identical except the commit"; else echo "RESULT compare $1 $2 DIFFER bytes=$(cmp -l keep/$1.n keep/$2.n 2>/dev/null | wc -l) sizes=$(stat -c %s keep/$1.n),$(stat -c %s keep/$2.n)"; fi; }
+          T=$HOME/t1
+          B main_cold $T
+          echo x >> docs/probe.md; git add docs/probe.md; git commit -qm docs --no-verify
+          B docs_child $T; C main_cold docs_child
+          # a land: one line of Rust, built speculatively, in a copy of the target under another path
+          cp -a $T $HOME/t2
+          python3 - <<'PY'
+          import re
+          p="crates/amux-server/src/api/recordings.rs"; s=open(p).read(); m=list(re.finditer(r"(?m)^(?:pub(?:\([^)]*\))? )?(?:async )?fn \w+[^\n]*\{$",s))[5]
+          open(p,"w").write(s[:m.end()]+"\n    std::hint::black_box(7_u64);"+s[m.end():])
+          PY
+          git commit -qam land --no-verify
+          B spec_in_copy $HOME/t2
+          # main reaches the same inputs through another commit; built by the usual path in the first target
+          echo y >> docs/probe.md; git commit -qam other --no-verify
+          B main_same_key $T; C spec_in_copy main_same_key
+          # the copy, moved to the first path, as the next warm base
+          rm -rf $T; mv $HOME/t2 $T; echo z >> docs/probe.md; git commit -qam again --no-verify
+          B after_move $T; C after_move main_same_key
+          rm -rf $T; B clean $T; C clean after_move
+          find $T -type f | wc -l | sed 's/^/RESULT files_in_target /'; du -sm $T | sed 's/^/RESULT target_mb /'
