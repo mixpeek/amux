@@ -82,6 +82,7 @@ HOME = Path.home()
 AMUX_HOME = Path(os.environ.get("CC_HOME") or os.environ.get("AMUX_HOME") or HOME / ".amux")
 PROTECTED_NAMES = ("e2e-worktree", "activation-source", "deploy-build-src")
 GIT_TIMEOUT = 30
+LIST_TIMEOUT = 150
 READ_TIMEOUT = int(os.environ.get("AMUX_REAPER_READ_TIMEOUT_S", "60"))   # one git status or git cherry
 PROBE_TIMEOUT = float(os.environ.get("AMUX_REAPER_PROBE_TIMEOUT_S", "10"))   # opening one file on another volume
 STUCK_S = float(os.environ.get("AMUX_REAPER_STUCK_S", str(READ_TIMEOUT + 30)))   # one checkout, before another takes its turn
@@ -122,7 +123,6 @@ WHY = {
     "keep_in_progress": "a rebase, merge or other git step is part way through",
     "keep_changed": "it changed while it was being judged",
     "keep_unmeasured": "something could not be read, so it is kept",
-    "keep_unreadable_volume": "on a drive that cannot be read now",
     "keep_clone": "a full clone with its own history; never removed automatically",
     "prune_missing_dir": "the folder is already gone; only git's record is left",
     "skip_shared_checkout": "the repository's main checkout",
@@ -190,36 +190,49 @@ def git(cwd, *args, timeout=GIT_TIMEOUT):
     return bounded(["git", "-C", str(cwd), *args], timeout, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
 
 
-# Opens one file at or under the path. It never reads: a read counts as use on a drive whose
-# folders come back when they are used, and it is the open that blocks.
+# Opens one file under argv[2], which is on the volume mounted at argv[1]. It never reads: a read
+# counts as use on a drive whose folders come back when they are used, and it is the open that
+# blocks. `ls` still answered for hours on 2026-12-26 while every open() hung. No link is followed,
+# so what blocks is this volume and never one a link points to.
 PROBE = """
 import os, stat, sys
-todo, seen = [sys.argv[1] + "/.git", sys.argv[1]], 0
+cur, refused, seen = sys.argv[1], False, 0
+for part in sys.argv[2][len(cur):].split("/"):
+    q = os.path.join(cur, part)
+    try:
+        if part and not stat.S_ISDIR(os.lstat(q).st_mode): break
+    except OSError:
+        break
+    cur = q
+todo = [os.path.join(cur, ".git"), cur]
 while todo and seen < 400:
     p = todo.pop(0); seen += 1
     try:
-        m = os.stat(p).st_mode
+        m = os.lstat(p).st_mode
         if stat.S_ISDIR(m):
             todo += [os.path.join(p, n) for n in sorted(os.listdir(p))[:50]]
         elif stat.S_ISREG(m) or (seen == 1 and stat.S_ISFIFO(m)):   # a pipe is the tests' stand-in
             os.close(os.open(p, os.O_RDONLY)); sys.exit(0)
     except FileNotFoundError:
         pass
+    except PermissionError:
+        refused = True
+sys.exit(1 if refused else 0)
 """
 
 
 class Volumes:
-    """Which volume a path is on, found without touching any volume but this Mac's own, and
-    whether files on the others can be opened: asked once each, by a child with a time limit."""
+    """Which volume a path is on, and whether files on it can be opened: asked once a run, by a
+    child with a time limit. A path is resolved one link at a time with readlink, and no further
+    than a volume that has not answered yet, so nothing on a dead drive is looked at."""
 
     def __init__(self):
-        self.points, self.answers, self.held, self.lock = self.mounts(), {}, {}, threading.Lock()
-        self.home = self.of(os.path.abspath(AMUX_HOME))
+        self.points, self.answers, self.lock = self.mounts(), {}, threading.Lock()
+        self.home = self.at(os.path.realpath(AMUX_HOME))
 
     @staticmethod
     def mounts():
-        seam = os.environ.get("AMUX_REAPER_TEST_MOUNTS")
-        extra = seam.split(":") if seam else []
+        extra = os.environ.get("AMUX_WT_REAPER_EXTRA_MOUNTS", "").split(":")   # tests
         if sys.platform == "darwin":
             _, out = bounded(["/sbin/mount"], 10)
             found = re.findall(r"^.*? on (/.*) \([^()]*\)$", out, re.M)
@@ -235,16 +248,20 @@ class Volumes:
         m = re.match(r"/Volumes/[^/]+", path)
         return next((p for p in self.points if path == p or path.startswith(p + "/")), m.group(0) if m else "/")
 
-    def of(self, path):
-        """The mount point `path` resolves to. Links are followed one at a time and only on this
-        Mac's own volume, so nothing on a drive that may hang is looked at."""
-        path, home = os.path.normpath(str(path)), getattr(self, "home", None)
+    def ours(self, vol):
+        """This Mac's own disk, which has to answer for anything here to run."""
+        return vol in ("/", self.home) or vol.startswith("/System/Volumes/")
+
+    def next_volume(self, path, passed):
+        """(volume, the path on it) of the first volume on the way that is not in `passed`, or ("", ...)."""
+        path = os.path.normpath(str(path))
         for _ in range(40):
             cur = ""
             for part in path.split("/")[1:]:
                 cur += "/" + part
-                if home is not None and self.at(cur) not in (home, "/"):
-                    return self.at(cur)
+                vol = self.at(cur)
+                if not self.ours(vol) and vol not in passed:
+                    return vol, path
                 try:
                     to = os.readlink(cur)
                 except OSError:
@@ -252,27 +269,29 @@ class Volumes:
                 path = os.path.normpath(os.path.join(os.path.dirname(cur), to) + path[len(cur):])
                 break
             else:
-                return self.at(path)
-        return self.at(path)
+                break
+        return "", path
 
     def blocked(self, path):
-        """The volume when files on it cannot be opened now, else ''."""
-        vol = self.of(path)
-        if vol in (self.home, "/"):
-            return ""
-        with self.lock:
-            if vol not in self.answers:
-                rc, _ = bounded([sys.executable, "-I", "-c", PROBE, str(path)], PROBE_TIMEOUT)
-                why = "" if rc == 0 else (f"opening a file there did not finish in {PROBE_TIMEOUT:g} s" if rc == 124 else "files there cannot be opened")
-                self.answers[vol] = why
-                if why:
-                    print(f"worktree-reaper: verdict=volume_unreadable volume={vol} why={why}")
-            if self.answers[vol]:
-                self.held.setdefault(vol, set()).add(str(path))
-            return vol if self.answers[vol] else ""
+        """The first volume on the way to `path` whose files cannot be opened now, else ''."""
+        passed = set()
+        while True:
+            vol, on = self.next_volume(path, passed)
+            if not vol:
+                return ""
+            with self.lock:
+                if vol not in self.answers:
+                    rc, _ = bounded([sys.executable, "-I", "-c", PROBE, vol, on], PROBE_TIMEOUT)
+                    why = "" if rc == 0 else (f"opening a file there did not finish in {PROBE_TIMEOUT:g} s" if rc == 124 else "files there cannot be opened")
+                    self.answers[vol] = why
+                    if why:
+                        print(f"worktree-reaper: WARN verdict=volume_unresponsive mount={vol} why={why}")
+                if self.answers[vol]:
+                    return vol
+            passed.add(vol)
 
     def unreadable(self):
-        return [{"volume": v, "why": w, "worktrees": len(self.held.get(v, ()))} for v, w in sorted(self.answers.items()) if w]
+        return [{"volume": v, "why": w} for v, w in sorted(self.answers.items()) if w]
 
 
 def run_judges(entries, ctx, deadline, jobs, record):
@@ -348,7 +367,9 @@ def real(p):
 
 
 def list_worktrees(repo):
-    rc, out = git(repo, "worktree", "list", "--porcelain")
+    # It looks at every checkout, and without it the whole repository is left out of the run:
+    # 442 took 14 s on 2026-12-26 at load 54, and more than 30 s at 80.
+    rc, out = git(repo, "worktree", "list", "--porcelain", timeout=LIST_TIMEOUT)
     if rc != 0:
         return None
     entries, cur = [], None
@@ -841,7 +862,7 @@ def judge(e, ctx):
     vol = ctx["volumes"].blocked(path)
     if vol:
         return {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"],
-                "verdict": "keep_unreadable_volume", "volume": vol, "reason": f"{vol}: {ctx['volumes'].answers[vol]}"}
+                "verdict": "keep_unmeasured", "volume": vol, "reason": f"its volume {vol} cannot be read now: {ctx['volumes'].answers[vol]}"}
     rp = real(path)
     r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"]}
     if e["main"] or rp in ctx["never"]:
@@ -1350,9 +1371,11 @@ def main(argv=None):
     # new worktrees at --budget-s, removals stop at --budget-s + 90, and every
     # git call has its own timeout. What was not judged goes first next run.
     ap.add_argument("--budget-s", type=float, default=float(os.environ.get("AMUX_WT_REAPER_BUDGET_S", 150)))
-    # The run ends itself here, with its report written. Below the server's own limit
-    # (RUN_LIMIT in api/worktrees.rs), and above one large removal.
-    ap.add_argument("--limit-s", type=float, default=float(os.environ.get("AMUX_REAPER_LIMIT_S", 1380)))
+    # The run ends itself here, with its report written; a large removal it cuts is finished by
+    # the next run. The server gives its own (RUN_LIMIT in api/worktrees.rs).
+    # A schedule's shell run is killed at 600 s with nothing said (SCHED-5558), so a run
+    # nobody gave a limit ends before that; one somebody typed has an hour.
+    ap.add_argument("--limit-s", type=float, default=float(os.environ.get("AMUX_REAPER_LIMIT_S") or (3600 if typed else 540)))
     ap.add_argument("--max-remove", type=int, default=40, help="removals per run; the rest wait for the next run")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--sessions-json", default="")
@@ -1513,7 +1536,7 @@ def run(args, typed, lock, now):
             probe = lambda k: "measured" if at.get(k) is not None else "UNMEASURED"  # noqa: E731
             print("worktree-reaper: summary measured=%s mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
                   "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s reclaimable=%d reclaimable_gb=%.1f "
-                  "ended=%s phase=%s not_answering=%d volumes_unreadable=%s counts=%s" % (
+                  "ended=%s phase=%s not_answering=%d dead_volumes=%s counts=%s" % (
                       "yes" if at["listed"] else "no", at["mode"], len({e["repo"] for e in entries}) + len(unreadable), len(entries), len(rows), not_judged,
                       counts.get("removed", 0), counts.get("remove_failed", 0), at.get("cards", 0),
                       probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
@@ -1587,7 +1610,7 @@ def run(args, typed, lock, now):
         results.append(res)
     at["over"] = len(run_judges(entries, ctx, deadline, args.jobs, record))
     if args.clones:
-        clones, all_seen = find_clones({real(e["path"]) for e in entries}, 30)
+        clones, all_seen = find_clones({real(e["path"]) for e in entries if not volumes.blocked(e["path"])}, 30)
         if not all_seen:
             print("worktree-reaper: verdict=clone_scan_incomplete")
         results += [{"path": c, "repo": c, "verdict": "keep_clone", "judged_at": int(now)} for c in clones]
