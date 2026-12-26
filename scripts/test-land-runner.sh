@@ -70,6 +70,16 @@ with tempfile.TemporaryDirectory() as d:
     assert os.listdir(d + "/h/.nvm/versions/node") == ["v22.23.5"], "nothing half-unpacked is left"
     def down(url): raise OSError("no network")
     assert "why=OSError" in run.ensure_node(d + "/t", d + "/h2", down, "x86_64"), "a runner with no network still runs"
+# Compiler caches nobody used lately go, then the oldest past the budget; the newest always stay.
+with tempfile.TemporaryDirectory() as d:
+    inc = d + "/debug/incremental"
+    for name, age in (("new", 10), ("mid", 100), ("old", 200), ("idle", 90000)):
+        os.makedirs(inc + "/" + name + "/s-1")
+        with open(inc + "/" + name + "/s-1/dep.bin", "wb") as f: f.truncate(2**20)
+        os.utime(inc + "/" + name, (100000 - age, 100000 - age))
+    assert run.trim_incremental(d, keep_gb=2.5 / 1024, now=lambda: 100000)[0] == 2
+    assert sorted(os.listdir(inc)) == ["mid", "new"], os.listdir(inc)
+    assert run.trim_incremental(d + "/none") == (0, 0), "a cold target has nothing to trim"
 # Two checks on one volume never share a clone or a target, a finished slot stays warm, and compiled
 # output that cannot be trusted is dropped.
 with tempfile.TemporaryDirectory() as d:

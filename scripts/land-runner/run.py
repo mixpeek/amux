@@ -195,6 +195,34 @@ def mark_slot(slot, ended, now=time.time, boot=boot_id):
     os.replace(tmp, os.path.join(slot, "used.json"))
 
 
+def trim_incremental(target, keep_gb=40, idle_s=86400, now=time.time):
+    """Drop compiler caches (target/debug/incremental) that no check used for `idle_s`, then the oldest
+    past `keep_gb`. Each set of build flags leaves its own 5 to 7 GB for amux-server and cargo never
+    removes one: a day of incremental checks took a target past the 96 GB cap and stopped a build on
+    it (GKE run of land 7e2d3d33313f-amuxcicd-p1, 12-25). Only this check holds the slot, and a
+    missing cache costs one slower compile. Returns (folders dropped, GB kept)."""
+    root, rows = os.path.join(target, "debug", "incremental"), []
+    for d in (os.scandir(root) if os.path.isdir(root) else ()):
+        size = 0
+        for at, _, files in os.walk(d.path):
+            for f in files:
+                try:
+                    size += os.lstat(os.path.join(at, f)).st_size
+                except OSError:
+                    pass
+        rows.append((d.stat().st_mtime, size, d.path))
+    kept = dropped = freed = 0
+    for used, size, path in sorted(rows, reverse=True):
+        if now() - used > idle_s or kept + size > keep_gb * 2**30:
+            shutil.rmtree(path, ignore_errors=True)
+            dropped, freed = dropped + 1, freed + size
+        else:
+            kept += size
+    print("verdict=land_runner_incremental_trimmed target=%s n_considered=%d dropped=%d freed_gb=%.1f kept_gb=%.1f"
+          % (os.path.basename(target), len(rows), dropped, freed / 2**30, kept / 2**30), flush=True)
+    return dropped, kept / 2**30
+
+
 def drop_old_layout(root, now=time.time):
     """Before slots, one target, clone and mirror sat in the root. Free them a day after their last use."""
     old = os.path.join(root, "target", "debug")
@@ -277,6 +305,7 @@ def main():
         drop_old_layout(root)
         target, base_target, trees = (os.path.join(state, d) for d in ("target", "target-base", "trees"))
         for t in (base_target, target):
+            trim_incremental(t)
             free = shutil.disk_usage(state).free // 2**30
             if free < MIN_FREE_GB and os.path.isdir(t):
                 print("verdict=land_runner_target_dropped free_gb=%d target=%s" % (free, os.path.basename(t)), flush=True)
