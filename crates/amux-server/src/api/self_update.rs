@@ -211,7 +211,7 @@ async fn deploy_status(dir: Option<&Path>) -> serde_json::Value {
 
 /// Start the builder now instead of on its next 60s tick. Best effort: the
 /// answer says whether it ran, and the timer catches up either way.
-async fn kick_builder() -> serde_json::Value {
+pub(crate) async fn kick_builder() -> serde_json::Value {
     let (prog, args): (&str, Vec<String>) = if cfg!(target_os = "macos") {
         let uid = unsafe { libc::getuid() };
         ("launchctl", vec!["kickstart".into(), format!("gui/{uid}/com.amux.server-rs-builder")])

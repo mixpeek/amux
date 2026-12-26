@@ -76,7 +76,7 @@ fn valid_patch_id(p: &str) -> bool {
     p.len() == 40 && p.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn worker_origin(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn worker_origin(headers: &HeaderMap) -> Option<String> {
     ["x-amux-session", "x-amux-worker"].iter().find_map(|h| {
         headers.get(*h).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
     })

@@ -41,7 +41,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::pipelines_data::{self as data, Active, Commit, Deploy, InFlight, Live, LogRow, Logs, Receipt, Repo, Workers};
-use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, pipelines_usage as usage, AppState};
+use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_priority as priority, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, pipelines_usage as usage, AppState};
 
 const STAGES: [&str; 7] = ["queued", "gate", "pool", "review", "push", "build", "live"];
 /// Where a stage can have run. `local` is the machine this server is on.
@@ -58,6 +58,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/pipelines", axum::routing::get(list))
         .route("/api/pipelines/budgets", axum::routing::get(spend::list_budgets).put(spend::put_budget))
+        .route("/api/pipelines/priority", axum::routing::get(priority::list).put(priority::put))
 }
 
 // ---------------------------------------------------------------------------
@@ -418,7 +419,7 @@ fn landed_row(cx: &Ctx, j: &Joins, repo: &Repo, c: &Commit, live: Option<Live>) 
             deploy: live_at.and_then(|t| j.deploys.get(&t).copied()),
         }),
         "run_url": receipt.and_then(|r| r.run_url.clone()),
-        "receipt": receipt.map(receipt_json), "landed_at": c.ts, "live_at": live_at, "committed_at": c.ts,
+        "receipt": receipt.map(receipt_json), "patch_id": receipt.map(|r| r.id.as_str()), "landed_at": c.ts, "live_at": live_at, "committed_at": c.ts,
     })
 }
 
@@ -1029,8 +1030,11 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         r["detail"] = releases_view::detail(r, repo, tries, related).await;
         own_tasks(r).await;
     }
+    let set = priority::read(&home);
     for r in &mut rows {
         r["trail"] = json!(trail::of_release(r));
+        let keys: Vec<String> = r["requests"].as_array().into_iter().flatten().chain([&r["patch_id"]]).filter_map(|k| k.as_str().map(str::to_string)).collect();
+        r["priority"] = priority::shown(&set, keys.iter().map(String::as_str));
     }
 
     // Who made the commits GitHub ran.
@@ -1188,11 +1192,13 @@ async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
         a.ledger = said.remove(&format!("MSG-{}", a.id));
     }
     let made = trail::products(&asks, rows);
+    let set = priority::read(&crate::config::amux_home());
     let none = Vec::new();
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let out: Vec<Value> = asks.iter().map(|a| {
         let tasks: Vec<Value> = a.card.clone().or_else(|| trail::title_task(metas.get(&a.worker)?, a.at, a.newest)).into_iter().collect();
-        let row = trail::message_row(a, tasks, made.get(&a.id).unwrap_or(&none), cx.workers.groups(&a.worker));
+        let mut row = trail::message_row(a, tasks, made.get(&a.id).unwrap_or(&none), cx.workers.groups(&a.worker));
+        row["priority"] = priority::shown(&set, [format!("MSG-{}", a.id).as_str()]);
         if let Some(s) = trail::STANDINGS.iter().find(|s| row["state"] == json!(s)) {
             *counts.entry(*s).or_default() += 1;
         }
