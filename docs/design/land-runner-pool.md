@@ -150,7 +150,10 @@ land took 143 s for its tests, both jobs started within 3 s (run 51941038502).
   or schedule of `rust.yml` on main. One built from exactly these Rust files comes first, then the newest by
   commit time when its commit is at most 3 hours behind the land's base. The verdict names the commit and how
   far behind it is. With one that is not exact a pass stands and a red is no answer, so an old server never blocks a good change. The gate asks
-  before it dispatches, and tests on the Mac when there is none (`verdict=land_light_server source=none`). It serves the change's dashboard through
+  before it dispatches, and tests on the Mac when there is none (`verdict=land_light_server source=none`). It
+  reads the answer from one file for the whole Mac, `~/.amux/land-ci/main-server.json`, which a light gate
+  refreshes in the background when it starts and the file is over 4 minutes old. It waits 10 s for that at most.
+  The hosted job chooses the server itself, so a stale file costs a fallback at most. It serves the change's dashboard through
   `AMUX_DASHBOARD_DIR`. Each run proves that first: it adds a style rule of a random name to a copy of `app.css`, starts
   the server on it and asks for the file.
 - **Trust.** The job's token reads the repository and its Actions runs, and writes neither. It runs on the land's own branch, and

@@ -4,7 +4,7 @@ where Rust does, from the build of main that land-warm.yml keeps.
 
     light.py fetch   --url URL --base SHA --head SHA            clone, and check the change out
     light.py key                                                the cache key of main's server for this tree
-    light.py server  --key KEY --server-run ID                 that server, from the rust.yml run on main the gate named
+    light.py server  --key KEY --base SHA                       that server, or the newest a rust.yml run on main keeps
     light.py run     --id ID --base SHA --head SHA --parts "checks e2e:1/2" --out DIR
     light.py warm    --kind unit|rest --out DIR                 on main only: build main and pack it for the lands
     light.py build-server --out DIR                             the change's server, for the jobs that test it
@@ -17,7 +17,7 @@ and together ran all of it. A part that is missing, unreadable, for another chan
 land_unmeasured, never a pass. So is a change that needs a Rust test or a new server, in land-light.yml.
 The owner, revert, opportunity and review legs are the caller's, whose gate runs them in seconds.
 """
-import argparse, contextlib, datetime, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, contextlib, datetime, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.expanduser("~/land")
@@ -154,25 +154,37 @@ def hours_behind(run, base_time):
         return None
 
 
+def newest_server(repo, ask):
+    """The run on main that keeps the newest server by commit time, as GitHub records it, or {}."""
+    runs = ask("repos/%s/actions/workflows/rust.yml/runs?branch=main&per_page=40" % repo).get("workflow_runs") or []
+    # Only a pending run has surely built nothing. One with a job left to start reads "queued" although its
+    # server is there (run 51969930668), and a cancelled one may have got that far.
+    runs = [r for r in runs if not refuse_server(r, repo) and r.get("status") != "pending"]
+    runs = sorted(runs, key=lambda r: str((r.get("head_commit") or {}).get("timestamp") or ""), reverse=True)[:16]
+    pool = concurrent.futures.ThreadPoolExecutor(8)
+    try:   # newest first; the first that has one is the answer, whatever the older ones still say
+        return next((r for r, name in zip(runs, pool.map(lambda r: kept_server(repo, r, ask), runs)) if name), {})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def find_server(repo, key, ask, base_time):
-    """(run id, "") of the run on main whose server this land should use, or ("", why). One built from
-    these Rust files if there is one, else the newest by commit time, when that commit is at most
-    SERVER_MAX_BEHIND_H behind the land's base: a pass from a server of any age would say too little."""
+    """(the run on main whose server this land should use, "") or ({}, why). One built from these Rust files
+    if there is one, else the newest by commit time, when that commit is at most SERVER_MAX_BEHIND_H behind
+    the land's base: a pass from a server of any age would say too little."""
     exact = re.fullmatch(r"[0-9a-f]{64}", key or "") is not None
     for x in ask("repos/%s/actions/artifacts?name=%s%s&per_page=20" % (repo, SERVER_ARTIFACT, key)).get("artifacts") or [] if exact else []:
         run_id = (x.get("workflow_run") or {}).get("id")
-        if run_id and not x.get("expired") and not refuse_server(ask("repos/%s/actions/runs/%s" % (repo, run_id)), repo):
-            return str(run_id), ""
-    runs = ask("repos/%s/actions/workflows/rust.yml/runs?branch=main&per_page=40" % repo).get("workflow_runs") or []
-    runs = [r for r in runs if not refuse_server(r, repo) and r.get("status") != "queued"]
-    when = lambda r: str((r.get("head_commit") or {}).get("timestamp") or "")
-    for r in sorted(runs, key=when, reverse=True)[:15]:
-        behind = hours_behind(r, base_time)
-        if behind is None or behind > SERVER_MAX_BEHIND_H:
-            return "", "no server main keeps is within %g hours of this land's base" % SERVER_MAX_BEHIND_H
-        if kept_server(repo, r, ask):
-            return str(r["id"]), ""
-    return "", "no run on main keeps a server"
+        run = ask("repos/%s/actions/runs/%s" % (repo, run_id)) if run_id and not x.get("expired") else {}
+        if run and not refuse_server(run, repo):
+            return run, ""
+    run = newest_server(repo, ask)
+    behind = hours_behind(run, base_time)
+    if not run:
+        return {}, "no run on main keeps a server"
+    if behind is None or behind > SERVER_MAX_BEHIND_H:
+        return {}, "the newest server main keeps is %s hours behind this land's base, and %g is the most" % (behind, SERVER_MAX_BEHIND_H)
+    return run, ""
 
 
 def ask_github(path):
@@ -183,26 +195,23 @@ def ask_github(path):
         return {}
 
 
-def get_server(key, run_id, base_time):
+def get_server(key, base_time):
     """Main's server at SERVER, with a note beside it: which commit of main built it, and whether from this
-    land's own Rust files. The cache holds none but exact ones and was asked first. `run_id` is the run the
-    gate chose; what it may supply is judged here again, from GitHub's record."""
-    repo, name, note = os.environ["GITHUB_REPOSITORY"], "", {"exact": True, "commit": "", "source": "cache"}
+    land's own Rust files. The cache holds none but exact ones and was asked first. What the Mac knew when it
+    dispatched is not used: the run is chosen and judged here, from GitHub's record."""
+    repo, note = os.environ["GITHUB_REPOSITORY"], {"exact": True, "commit": "", "source": "cache"}
     if not os.path.exists(SERVER):
-        run = ask_github("repos/%s/actions/runs/%s" % (repo, run_id)) if re.fullmatch(r"\d{1,20}", run_id or "") else {}
-        why = refuse_server(run, repo) if run else "no run was named"
-        name = "" if why else kept_server(repo, run, ask_github)
-        behind = hours_behind(run, base_time)
-        if name and name != SERVER_ARTIFACT + key and (behind is None or behind > SERVER_MAX_BEHIND_H):
-            name, why = "", "its commit is %s hours behind this land's base, and %g is the most" % (behind, SERVER_MAX_BEHIND_H)
+        run, why = find_server(repo, key, ask_github, base_time)
+        name = kept_server(repo, run, ask_github) if run else ""
         if name:
-            r = subprocess.run(["gh", "run", "download", run_id, "-R", repo, "-n", name, "-D", os.path.dirname(SERVER)],
+            r = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", repo, "-n", name, "-D", os.path.dirname(SERVER)],
                                capture_output=True, text=True, timeout=300)
             why = "" if r.returncode == 0 and os.path.exists(SERVER) else (r.stderr or "no program in the artifact").strip()[-200:]
         if why or not name:
-            say("no server: run %s: %s (verdict=land_light_server source=none)" % (run_id or "-", why or "it keeps none"))
+            say("no server: %s (verdict=land_light_server source=none)" % (why or "the run keeps none any more"))
             return
-        note = {"exact": name == SERVER_ARTIFACT + key, "commit": str(run.get("head_sha")), "hours_behind": behind, "source": "run %s" % run_id}
+        note = {"exact": name == SERVER_ARTIFACT + key, "commit": str(run.get("head_sha")), "hours_behind": hours_behind(run, base_time),
+                "source": "run %s" % run["id"]}
     os.chmod(SERVER, 0o755)
     with open(SERVER + ".json", "w") as f:
         json.dump(note, f)
@@ -936,7 +945,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("verb", choices=("fetch", "key", "server", "run", "part", "warm", "build-server", "collect"))
     ap.add_argument("--rust", action="store_true")
-    for k in ("id", "base", "head", "parts", "out", "dir", "url", "job", "jobs", "key", "server-run", "kind", "warm"):
+    for k in ("id", "base", "head", "parts", "out", "dir", "url", "job", "jobs", "key", "kind", "warm"):
         ap.add_argument("--" + k, default="")
     a = ap.parse_args()
     if a.verb == "fetch":
@@ -964,7 +973,7 @@ def main():
             f.write("key=%s\n" % key)
         say("key=%s" % key)
     elif a.verb == "server":
-        get_server(a.key, a.server_run, git("show", "-s", "--format=%ct", a.base))
+        get_server(a.key, git("show", "-s", "--format=%ct", a.base))
     elif a.verb == "build-server":
         build_server(a.out)
     elif a.verb == "part":

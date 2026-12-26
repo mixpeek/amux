@@ -2161,46 +2161,84 @@ def light_hosted(repo, tiers, files, owner=None):
     return not why
 
 
-def light_server(repo, tree, base):
-    """(why land-light.yml would find no server for this land's browser tests or "", the run on main to
-    take one from or ""). Asked before anything is dispatched: on 2026-12-26 every cached server had been
-    evicted, and four lands each used two machines for about 100 s to hear it. A check that selects no
-    browser test needs none."""
-    t0 = time.time()
-    try:
+# WHETHER MAIN KEEPS A SERVER, IN ONE FILE FOR EVERY LIGHT LAND ON THIS MAC. Asked for each land by itself
+# it took 18 s at load 55 and 67 s on 2026-12-26 10:45, most of it reading the source tree twice. The file
+# holds the newest server a run on main keeps. A light gate starts the lookup when it starts, unless the
+# file is fresh, and by the time it needs the answer the file has it. It decides one thing, whether to
+# dispatch: the hosted job chooses and judges the server itself, so a stale file costs a fallback at most.
+LIGHT_SERVER_FRESH_S = 240
+LIGHT_SERVER_STALE_S = 3600
+LIGHT_SERVER_WAIT_S = 10
+_light_lookup = {"thread": None}
+
+
+def light_server_file():
+    return os.path.join(ci_poll_dir(), "main-server.json")
+
+
+def light_server_refresh(repo, clock=time.time):
+    """Ask GitHub and write the file. One gate at a time; another's answer is as good."""
+    t0, path = clock(), light_server_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        if clock() - ((_ci_read(path) or {}).get("at") or 0) < LIGHT_SERVER_FRESH_S:
+            return
         sys.path.insert(0, os.path.join(HERE, "land-runner"))
-        import concurrent.futures
         import light
-        # Both read about a thousand files, 10 s each on a busy Mac, so they run at once.
-        with concurrent.futures.ThreadPoolExecutor(1) as beside:
-            keyed = beside.submit(light.tree_key, tree)
-            sel = affected(tree, base) if link_node_modules(repo, tree) else None
-            if sel and not (sel.get("e2e") or {}).get("run"):
-                return "", ""
-            slug, key = ci_slug(repo), keyed.result()
+        failed = []
 
-        def ask(path):
-            rc, body, _ = ci_gh(["api", path])
+        def ask(p):
+            rc, body, _ = ci_gh(["api", p])
             try:
-                return json.loads(body) if rc == 0 else {}
+                return json.loads(body) if rc == 0 else failed.append(p) or {}
             except ValueError:
-                return {}
-        cached = ask("repos/%s/actions/caches?key=server-bin-%s&ref=refs/heads/main" % (slug, key)).get("actions_caches") or [] if key else []
-        if any(c.get("key") == "server-bin-" + key for c in cached):
-            why, run_id, source = "", "", "cache"
-        else:
-            run_id, why = light.find_server(slug, key, ask, git(repo, "show", "-s", "--format=%ct", base).strip())
-            source = "artifact" if run_id else "none"
-    except Exception as e:  # noqa: BLE001 - whatever went wrong, no server was found, and this Mac has one
-        why, run_id, source = "main's server could not be looked up (%s)" % type(e).__name__, "", "unknown:%s" % type(e).__name__
-    log("verdict=land_light_server source=%s run=%s secs=%d why=%s lane=%s" % (
-        source, run_id or "-", time.time() - t0, re.sub(r"\s+", "_", why) or "-", lane() or "human"))
-    return why, run_id
+                return failed.append(p) or {}
+        run = light.newest_server(ci_slug(repo), ask)
+        if failed and not run:   # GitHub did not answer, which is not "none": the last answer stays
+            log("verdict=land_light_server_lookup result=unread secs=%d" % (clock() - t0))
+            return
+        _write_json(path, {"at": clock(), "run": run.get("id"), "commit": run.get("head_sha"), "head_commit": {"timestamp": (run.get("head_commit") or {}).get("timestamp")}})
+        log("verdict=land_light_server_lookup result=%s commit=%s secs=%d" % (run.get("id") or "none", str(run.get("head_sha") or "-")[:12], clock() - t0))
 
 
-def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_run=""):
+def light_server_start(repo):
+    """Begin the lookup beside whatever else the gate does first."""
+    def quietly():
+        try:
+            light_server_refresh(repo)
+        except Exception as e:  # noqa: BLE001 - light_server reads the file, or says there is none
+            log("verdict=land_light_server_lookup result=error why=%s" % type(e).__name__)
+    if time.time() - ((_ci_read(light_server_file()) or {}).get("at") or 0) >= LIGHT_SERVER_FRESH_S:
+        _light_lookup["thread"] = threading.Thread(target=quietly, daemon=True)
+        _light_lookup["thread"].start()
+
+
+def light_server(repo, base, wait_s=None):
+    """Why land-light.yml would find no server for this land's browser tests, or "". Waits for a lookup that
+    is still running, LIGHT_SERVER_WAIT_S at most, and then takes the last answer if it is under an hour old."""
+    t0, th = time.time(), _light_lookup["thread"]
+    if th:
+        th.join(LIGHT_SERVER_WAIT_S if wait_s is None else wait_s)
+    x = _ci_read(light_server_file()) or {}
+    age = time.time() - (x.get("at") or 0)
+    if not x or age > LIGHT_SERVER_STALE_S:
+        why = "whether main keeps a server is not known yet"
+    elif not x.get("run"):
+        why = "no run on main keeps a server"
+    else:
+        sys.path.insert(0, os.path.join(HERE, "land-runner"))
+        import light
+        behind = light.hours_behind(x, git(repo, "show", "-s", "--format=%ct", base, check=False).strip())
+        why = "" if behind is not None and behind <= light.SERVER_MAX_BEHIND_H else "the newest server main keeps is %s hours behind this land's base" % behind
+    log("verdict=land_light_server source=%s run=%s answer_age_s=%s secs=%.1f why=%s lane=%s" % (
+        "none" if why else "artifact", x.get("run") or "-", round(age) if x else "-", time.time() - t0, re.sub(r"\s+", "_", why) or "-", lane() or "human"))
+    return why
+
+
+def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
     """One land-light.yml check of base..composed: pool_pass, pool_fail, or pool_fallback (no answer)."""
-    return hosted_check(repo, base, composed, LIGHT_WORKFLOW, "light", LIGHT_WAIT_S, inputs=("server_run=" + server_run,), sleep=sleep, clock=clock)
+    return hosted_check(repo, base, composed, LIGHT_WORKFLOW, "light", LIGHT_WAIT_S, sleep=sleep, clock=clock)
 
 
 def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, sleep=time.sleep, clock=time.time):
@@ -3897,6 +3935,8 @@ def gate(a):
     repo = git(".", "rev-parse", "--show-toplevel").strip()
     sh(["git", "-C", repo, "fetch", "-q", "origin", "main"], timeout=300)
     main = git(repo, "rev-parse", "origin/main").strip()
+    if os.environ.get("AMUX_LAND_GATE_WEIGHT") == "light":
+        light_server_start(repo)
     head = git(repo, "rev-parse", a.head).strip()
     base = git(repo, "merge-base", main, head).strip()
     if base == head:
@@ -3949,7 +3989,7 @@ def gate(a):
 
     light = not (skip or a.no_rust or a.no_e2e) and light_hosted(repo, tiers, files, legs["owner"])
     if light:
-        why, server_run = light_server(repo, tree, main)
+        why = light_server(repo, main)
         if why:
             light = False
             legs["light"] = {"verdict": "light_no_server", "why": why}
@@ -4011,7 +4051,7 @@ def gate(a):
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
     if light:
-        pool = light_check(repo, main, composed, server_run=server_run)
+        pool = light_check(repo, main, composed)
         if pool["verdict"] == "pool_fallback":
             legs["light"] = {"verdict": "light_no_answer", "why": pool.get("why"), "run_url": pool.get("run_url")}
     elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):

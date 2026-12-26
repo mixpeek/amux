@@ -22,7 +22,8 @@ on:
       id: { description: 'The caller''s id for this check', required: true, type: string }
       base: { description: 'The main commit the change is composed on', required: true, type: string }
       head: { description: 'The composed commit; the dispatched ref must be at it', required: true, type: string }
-      server_run: { description: 'The rust.yml run on main to take the server from when the cache has none', default: '', type: string }
+      # Not read any more. A gate that started before this change still sends it, and GitHub refuses an unknown one.
+      server_run: { description: 'Unused', default: '', type: string }
 permissions:
   contents: read
   actions: read   # to find and fetch the server a run on main keeps
@@ -66,16 +67,15 @@ jobs:
         with:
           path: target/debug/amux-server
           key: server-bin-${{ steps.key.outputs.key }}
-      - name: Main's server, from the cache or from the run the gate named
+      - name: Main's server, from the cache or from a run on main that keeps one
         if: matrix.job == 'b'
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ steps.key.outputs.key }}
-          SERVER_RUN: ${{ inputs.server_run }}
         run: |
           mkdir -p "$HOME/land/server"
           if [ -f target/debug/amux-server ]; then mv target/debug/amux-server "$HOME/land/server/amux-server"; fi
-          cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" server --key "$KEY" --server-run "$SERVER_RUN" --base "$LAND_BASE"
+          cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" server --key "$KEY" --base "$LAND_BASE"
       - name: Run this job's parts
         env:
           LIGHT_SERVER_KEY: ${{ steps.key.outputs.key }}
@@ -92,6 +92,18 @@ jobs:
           overwrite: true
           retention-days: 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: reports
+        continue-on-error: true
+        with:
+          pattern: land-part-*
+          path: ${{ runner.temp }}/all
+      # A report uploaded a moment ago can be listed and not yet be there (run 51976302872). Unread, it would
+      # cost the land its verdict, so it is asked for once more.
+      - name: Give GitHub a moment
+        if: steps.reports.outcome == 'failure'
+        run: rm -rf "${RUNNER_TEMP:?}/all"; sleep 6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.reports.outcome == 'failure'
         with:
           pattern: land-part-*
           path: ${{ runner.temp }}/all
