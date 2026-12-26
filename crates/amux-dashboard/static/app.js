@@ -65889,6 +65889,7 @@ async function _boardCatchUpOnce() {
   } catch (e) { return fetchBoard(); }
 }
 function fetchBoard() {
+  if (_settingsWindowMode()) return Promise.resolve();   // it shows no cards, and any card change used to read the whole board here
   const p = _fetchBoardOnce();
   _boardReadInFlight = p;
   return p.finally(() => { if (_boardReadInFlight === p) _boardReadInFlight = null; });

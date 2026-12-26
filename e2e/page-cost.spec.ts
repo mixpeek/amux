@@ -98,6 +98,11 @@ test('the Settings window reads no board and shows no dictation handle', async (
   await page.goto('/?settings_window=1');
   await expect(page.locator('#settings-menu')).toBeVisible();
   await page.waitForTimeout(1500);
+  // A card made elsewhere is announced to this window too, and is not a reason to read the board.
+  const headers = await page.evaluate(() => ({ Authorization: 'Bearer ' + (window as any)._AMUX_AUTH_TOKEN }));
+  const made = await page.request.post('/api/board', { headers, data: { title: 'Settings window reads no board ' + Date.now(), status: 'todo' } });
+  expect(made.ok()).toBe(true);
+  await page.waitForTimeout(2500);
   expect(asked.filter(u => u.startsWith('/api/board?archived=0'))).toEqual([]);
   await expect(page.locator('.dict-dock')).toBeHidden();
 });
