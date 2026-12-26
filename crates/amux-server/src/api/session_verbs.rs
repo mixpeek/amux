@@ -3437,7 +3437,32 @@ pub(crate) fn is_resume_mode_prompt(raw: &str) -> bool {
     let clean = strip_ansi(raw).to_lowercase().replace('\u{2019}', "'");
     let opt1 = cached_re!(r"(?m)^\s*(?:[\u{276f}>]\s*)?1\.\s+resume from summary");
     let opt2 = cached_re!(r"(?m)^\s*(?:[\u{276f}>]\s*)?2\.\s+resume full session");
-    opt1.is_match(&clean) && opt2.is_match(&clean) && clean.contains("don't ask me again")
+    if !(opt1.is_match(&clean) && opt2.is_match(&clean)) {
+        return false;
+    }
+    // "Don't ask me again" until Claude Code reworded it to "Don't ask again" (12-26: a worker sat
+    // here for five hours after a restart, because only the first was known).
+    let opt3 = cached_re!(r"(?m)^\s*(?:[\u{276f}>]\s*)?3\.\s+don't ask (?:me )?again");
+    let known = opt3.is_match(&clean);
+    if !known {
+        resume_mode_wording_changed(&clean);
+    }
+    known
+}
+
+/// Both resume choices are on screen as a menu and its third line is not one we know: say what it
+/// says, at most once an hour, so a new wording is found from the log and not from stuck workers.
+fn resume_mode_wording_changed(clean: &str) {
+    static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = now_i64();
+    if now - SAID.load(std::sync::atomic::Ordering::Relaxed) < 3600 {
+        return;
+    }
+    SAID.store(now, std::sync::atomic::Ordering::Relaxed);
+    let third = cached_re!(r"(?m)^\s*(?:[\u{276f}>]\s*)?3\.\s+(.{0,80})");
+    let says = third.captures(clean).and_then(|c| c.get(1)).map_or("", |m| m.as_str().trim());
+    tracing::warn!(third_choice = %says, measured = true, n_considered = 1, verdict = "resume_mode_wording_unknown",
+        "a menu offers both ways to resume but its third choice is new, so amux did not answer it");
 }
 
 /// The policy for the resume-mode selector (ethos D2, same shape as
@@ -61297,6 +61322,12 @@ mod steer_max_age_tests {
         assert!(!is_resume_mode_prompt(code));
 
         // Prose recounting the choice must not press a key into a working lane.
+        // As read from a worker's screen on 12-26, after the wording changed.
+        let reworded = "  This session is 1h 57m old and 331.2k tokens.\n\n  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.\n\n  \u{276f} 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n    3. Don't ask again\n\n  enter to confirm \u{00b7} esc to cancel";
+        assert!(is_resume_mode_prompt(reworded), "the menu as Claude Code words it now is not recognised");
+        let unknown = "  \u{276f} 1. Resume from summary\n    2. Resume full session as-is\n    3. Something new";
+        assert!(!is_resume_mode_prompt(unknown), "a third choice nobody has read is not answered");
+
         let prose = "I chose Resume from summary; Resume full session as-is was too costly. Don't ask me again about it.";
         assert!(!is_resume_mode_prompt(prose));
     }
