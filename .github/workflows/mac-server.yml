@@ -15,72 +15,40 @@ name: mac-server
 on:
   push:
     branches: [main]
-    # Every file the compile reads, as the Mac's builder counts them (scripts/ci-rust-key.mjs
-    # lists the ones outside crates/). scripts/test-deploy-hosted.py fails when one is missing.
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.cargo/**'
-      - 'amux'
-      - 'boundaries.toml'
-      - 'browser-methods.toml'
-      - 'docs/agents.md'
-      - 'docs/spec/workspace-organization.md'
-      - 'frustrations-archive.md'
-      - 'frustrations.md'
-      - 'scripts/browser-agents/opagent-v1.mjs'
-      - 'scripts/browser-route-driver.mjs'
-      - 'scripts/cargo-target-guard.py'
-      - 'scripts/cicd_opportunities.py'
-      - 'scripts/git-hooks/git-shared-guard.py'
-      - 'scripts/git-hooks/pre-push'
-      - 'scripts/hooks/boundary-guard.py'
-      - 'scripts/hooks/hook-report.sh'
-      - 'scripts/hooks/install-claude-status-hooks.py'
-      - 'scripts/hooks/large-read-guard.py'
-      - 'scripts/hooks/native-status.py'
-      - 'scripts/host-analysis.sh'
-      - 'scripts/photos/import_photos.py'
-      - 'scripts/photos/people.py'
-      - 'scripts/provider-usage-gemini.mjs'
-      - 'scripts/shims/docker-vm-shim.sh'
-      - 'scripts/shims/pkill-guard-shim.sh'
-      - 'scripts/shims/tmux-fleet-shim.sh'
-      - 'scripts/tenant-gate.sh'
-      - 'scripts/worker-priority-cases.json'
-      - 'skills/amux-contribute.md'
-      - 'skills/amux-publish.md'
-      - 'skills/big-goal.md'
-      - 'skills/codex.md'
-      - 'skills/compliance.md'
-      - 'skills/e2e-test.md'
-      - 'skills/goal-accelerator.md'
-      - 'skills/google-notebook.md'
-      - 'skills/imessage.md'
-      - 'skills/iterate.md'
-      - 'skills/muse.md'
-      - 'skills/pr-merge.md'
-      - 'skills/signatures.md'
-      - 'skills/slop.md'
-      - 'skills/socratic-tutor.md'
-      - 'skills/worker-audit.md'
-      - 'tools/registry.json'
-      - 'scripts/mac-stubs/**'
-      - '.github/workflows/mac-server.yml'
 permissions: {}
 jobs:
-  build:
+  # Asked of the compile itself (scripts/ci-rust-key.mjs), never of a list kept here: a new
+  # include made such a list wrong twice on 2026-12-26 and turned main's checks red.
+  decide:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.repository == 'mixpeek/amux'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.ask.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: ask
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: scripts/mac-server-build.sh needed "$BEFORE"
+  build:
+    needs: decide
+    if: needs.decide.outputs.build == 'yes' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.repository == 'mixpeek/amux'
     # Free like ubuntu-latest, and it compiles a one-line change in a median 156 s against
     # 227 s there (runs 51888329189, four edits each).
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
-    # Only the newest commit's file is wanted.
+    # One at a time, and only the newest commit waits: GitHub drops an older one still in line. A
+    # build that has started is left to finish. The first two on main (51937334941, 51938039431)
+    # were each stopped by the next push at about 8 minutes of a 14-minute cold build, and until
+    # one finishes nothing is cached, so none would ever have been warm (4 minutes).
     concurrency:
       group: mac-server-main
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write

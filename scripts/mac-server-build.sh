@@ -1,18 +1,38 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/mac-server.yml that are more than an action call.
 #
+#   mac-server-build.sh needed <sha>   did this push change what the server is built from?
 #   mac-server-build.sh unpack <dir>   reuse the last build in <dir>, if this workflow made it on main
 #   mac-server-build.sh build  <dir>   build the Mac server; <dir>/amux-server.zst and facts.json
 #   mac-server-build.sh pack   <dir>   this build, for the next run
 #
 # Runs on a GitHub-hosted arm64 Linux machine (the pins below are its wheels). No Apple SDK is used (scripts/mac-stubs).
 set -euo pipefail
-VERB="${1:?unpack, build or pack}"; DIR="${2:?directory}"
+VERB="${1:?needed, unpack, build or pack}"; DIR="${2:?directory}"
 TARGET=aarch64-apple-darwin
 KEEP="target/$TARGET/deploy target/release target/deploy target/.rustc_info.json target/built-from"
 say() { echo "mac-server: $*"; }
 
 case "$VERB" in
+  needed)
+    # Every file the compile reads, as the compile names them, against what the push changed.
+    # Anything unread means build: a spare build costs minutes, a missing one the Mac's compile.
+    answer=yes; why="the last push is unknown"
+    if [[ "$DIR" =~ ^[0-9a-f]{40}$ ]] && { git cat-file -e "$DIR^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$DIR"; }; then
+      if includes=$(node scripts/ci-rust-key.mjs --json --rustc none | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("unresolved"): sys.exit("an include that cannot be read")
+print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].startswith("crates/")})))'); then
+        paths=(crates Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo scripts/mac-stubs scripts/mac-server-build.sh .github/workflows/mac-server.yml)
+        while IFS= read -r p; do if [ -n "$p" ]; then paths+=("$p"); fi; done <<< "$includes"
+        changed=$(git diff --name-only --no-renames "$DIR" HEAD -- "${paths[@]}")
+        why="$(printf '%s\n' "$changed" | grep -c . || true) of its ${#paths[@]} inputs changed: $(printf '%s\n' "$changed" | head -3 | tr '\n' ' ')"
+        [ -n "$changed" ] || answer=no
+      else why="the compile's own list could not be read"; fi
+    fi
+    say "build=$answer: $why verdict=mac_server_needed_$answer"
+    echo "build=$answer" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
   unpack)
     if [ ! -s "$DIR/target.tar.zst" ]; then say "nothing to reuse; this build is cold verdict=mac_server_cold"; exit 0; fi
     t=$(date +%s)

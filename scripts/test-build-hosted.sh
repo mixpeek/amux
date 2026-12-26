@@ -42,6 +42,10 @@ if rc == 0:
 print("== deploy source=x verdict=deploy_source"); sys.exit(rc)
 EOF
   chmod +x "$REPO/scripts/safe-cargo.sh"
+  case "${SETTING:-shipped}" in
+    shipped) cp "$ROOT/scripts/deploy-hosted-setting.sh" "$REPO/scripts/" ;;
+    broken) echo 'deploy_hosted_head_start() { echo 0' > "$REPO/scripts/deploy-hosted-setting.sh" ;;
+  esac
   (cd "$REPO" && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm fixture)
   printf '#!/bin/sh\necho old-build\n' > "$INSTALL"; chmod 0755 "$INSTALL"
   : > "$T/calls"
@@ -74,15 +78,35 @@ grep -q -- '--head-start 0 ' "$T/calls" && ok "no head start on a quiet host" ||
 setup fail; build 101 AMUX_DEPLOY_HOSTED=1
 [ "$(runs)" = old-build ] && grep -q 'BUILD FAILED' "$T/build.log" && ok "neither: what is live stays" || bad "failed build"
 
+# A checkout from before the setting's file, or with a broken one, compiles here and says why.
+for SETTING in missing broken; do
+  setup "$SETTING"; build 10 AMUX_DEPLOY_HOSTED=1
+  [ "$(runs)" = local-build ] && [ ! -s "$T/calls" ] && grep -q 'verdict=deploy_hosted_setting_missing' "$T/build.log" \
+    && ok "a $SETTING setting file means off, and the deploy still lands" || bad "$SETTING setting file"
+done
+unset SETTING
+
+# As the launcher runs it: a temporary copy that removes itself, so nothing beside it is there.
+prebuild() { # <race exit>
+  mkdir -p "$T/tmp"; cp "$ROOT/scripts/rust-prebuild.sh" "$T/tmp/amux-prebuild-sh.x"
+  env AMUX_PREBUILD_SELF="$T/tmp/amux-prebuild-sh.x" AMUX_DEPLOY_HOSTED=1 RACE_RC="$1" RACE_CALLS="$T/calls" HOME="$H" \
+    AMUX_RS_BUILD_LOG="$T/build.log" AMUX_RS_BUILD_LOCK="$T/lock" AMUX_PREBUILD_DONE="$T/done" AMUX_BUILD_MIN_FREE_GB=0 \
+    bash "$T/tmp/amux-prebuild-sh.x" "$REPO" "$(git -C "$REPO" rev-parse HEAD)" || true
+}
+SETTING=missing; setup preold; unset SETTING; printf 'x\n' > "$T/done"; prebuild 10
+[ "$(cat "$T/done")" = "$(git -C "$REPO" rev-parse HEAD)" ] && [ ! -s "$T/calls" ] && [ -x "$H/.amux/rust-build-target/deploy/amux-server" ] \
+  && grep -q 'PREBUILD .*verdict=deploy_hosted_setting_missing' "$T/build.log" \
+  && ok "a prebuild of an older commit compiles here and says why" || bad "prebuild without the setting file"
+
 setup pre; printf 'x\n' > "$T/done"
 for rc in 10 0; do
-  env AMUX_DEPLOY_HOSTED=1 RACE_RC=$rc RACE_CALLS="$T/calls" HOME="$H" AMUX_RS_BUILD_LOG="$T/build.log" \
-    AMUX_RS_BUILD_LOCK="$T/lock" AMUX_PREBUILD_DONE="$T/done" AMUX_BUILD_MIN_FREE_GB=0 \
-    bash "$ROOT/scripts/rust-prebuild.sh" "$REPO" "$(git -C "$REPO" rev-parse HEAD)" || true
+  prebuild "$rc"
+  [ ! -e "$T/tmp/amux-prebuild-sh.x" ] || bad "the prebuild's temporary copy stayed"
   [ "$(cat "$T/done")" = "$(git -C "$REPO" rev-parse HEAD)" ] && [ ! -d "$T/lock" ] && [ "$(runs)" = old-build ] \
     && ok "a prebuild (race exit $rc) ends, frees the lock and installs nothing" || bad "prebuild rc=$rc"
   printf 'x\n' > "$T/done"
 done
+[ "$(wc -l < "$T/calls" | tr -d ' ')" = 2 ] && ok "a temporary copy finds the setting in its checkout" || bad "the race ran $(wc -l < "$T/calls") times, not 2"
 grep -q 'source=hosted verdict=prebuild_done' "$T/build.log" && ok "a hosted prebuild says so" || bad "prebuild log"
 
 sleep 1.5
