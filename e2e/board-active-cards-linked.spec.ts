@@ -4,21 +4,17 @@ import { test, expect } from './fixtures';
 
 test('active cards stand out, Needs you is a named column beside In Progress, and card ids link', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
-  await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any).openBoardDetail === 'function');
-  const headers = { 'Content-Type': 'application/json' };
-  const mk = (title: string, status: string) => page.evaluate(async ([t, s, h]) => {
-    const r = await fetch('/api/board', { method: 'POST', headers: h as any, body: JSON.stringify({ title: t, status: s }) });
-    return (await r.json()).id as string;
-  }, [title, status, headers] as const);
   const stamp = Date.now();
-  const doing = await mk('zz active doing ' + stamp, 'todo');
-  const ask = await mk('zz active needsyou ' + stamp, 'todo');
+  const doingTitle = 'zz active doing ' + stamp, askTitle = 'zz active needsyou ' + stamp;
   // The statuses come from the board's reads, so the server's own move gates
-  // (an owner ask, a claim) do not decide what this test renders.
-  const want: Record<string, string> = { [doing]: 'doing', [ask]: 'needsyou' };
-  const fix = (x: any) => (x && want[x.id] ? { ...x, status: want[x.id] } : x);
-  await page.route(/\/api\/board(\/[A-Z0-9]+-\d+)?(\?|$)/, async route => {
+  // (an owner ask, a claim) do not decide what this test renders. EVERY read
+  // that carries cards is rewritten, from before the page loads: the page also
+  // reads /api/sync 2.5 s after it starts and copies those cards over the
+  // board, so on a slow host the real "todo" replaced the status below and
+  // stayed (CI run 51983524711, mobile).
+  const want: Record<string, string> = { [doingTitle]: 'doing', [askTitle]: 'needsyou' };
+  const fix = (x: any) => (x && want[x.title] ? { ...x, status: want[x.title] } : x);
+  await page.route(/\/api\/(board(\/[A-Z0-9]+-\d+)?|sync)(\?|$)/, async route => {
     if (route.request().method() !== 'GET') return route.continue();
     // Unconditional: a 304 has no body to rewrite, and the page would keep the
     // board it already had, without these statuses.
@@ -26,9 +22,20 @@ test('active cards stand out, Needs you is a named column beside In Progress, an
     const r = await route.fetch({ headers });
     let body: any;
     try { body = await r.json(); } catch { return route.fulfill({ response: r }); }
-    body = Array.isArray(body) ? body.map(fix) : fix(body);
+    if (Array.isArray(body)) body = body.map(fix);
+    else if (Array.isArray(body?.issues)) body = { ...body, issues: body.issues.map(fix) };
+    else body = fix(body);
     return route.fulfill({ response: r, json: body });
   });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openBoardDetail === 'function');
+  const headers = { 'Content-Type': 'application/json' };
+  const mk = (title: string, status: string) => page.evaluate(async ([t, s, h]) => {
+    const r = await fetch('/api/board', { method: 'POST', headers: h as any, body: JSON.stringify({ title: t, status: s }) });
+    return (await r.json()).id as string;
+  }, [title, status, headers] as const);
+  const doing = await mk(doingTitle, 'todo');
+  const ask = await mk(askTitle, 'todo');
   await page.evaluate(() => (window as any).switchView('board'));
   await page.evaluate(() => (window as any).fetchBoard());
   await page.waitForFunction(([a, b]) => {
