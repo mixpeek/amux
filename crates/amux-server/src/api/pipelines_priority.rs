@@ -17,6 +17,11 @@
 //!   itself, so nothing restarts.
 //! - **On main:** everything there goes live together. First and High make the builder look at
 //!   once; Low has no effect.
+//!
+//! **`AMUX_RELEASE_PRIORITY=0`** in `~/.amux/server.env` turns all of it off, a worker's own head
+//! start in the runner line too: every line goes by arrival. The server and the land scripts each
+//! read the file when they are about to order something, so it needs no deploy, no restart and no
+//! server. What is set stays set, and counts again when it is back on.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -32,16 +37,33 @@ use super::pipelines_data as data;
 use super::AppState;
 
 /// The words, from first to last, each with its head start in seconds.
-const STATES: [(&str, i64); 4] = [("first", 10 * 365 * 86400), ("high", 6 * 3600), ("normal", 0), ("low", -6 * 3600)];
-/// How long a low change lets others pass. After that, nothing that arrives goes ahead of it.
-pub(crate) const LOW_YIELDS_H: i64 = 6;
+const STATES: [(&str, i64); 4] = [("first", 10 * 365 * 86400), ("high", STEP_S), ("normal", 0), ("low", -STEP_S)];
+/// How far High goes ahead, and how long a low change lets others pass. After that, nothing that
+/// arrives goes ahead of it. The queue for main is told it in each marker, and the page in its data.
+const STEP_S: i64 = 6 * 3600;
 /// A setting nobody has touched for this long is of a change that is long gone.
 const KEEP_S: f64 = 30.0 * 86400.0;
+/// Who set what is kept half a year. `put` drops older rows of `release_priority_log` as it writes,
+/// so the table holds what people and workers set in that time and nothing more.
+const LOG_KEEP_S: f64 = 180.0 * 86400.0;
 /// The start of the message a worker gets, so it is never read as a new thing the owner asked for.
 pub(crate) const NOTE: &str = "[Priority]";
 
 pub(crate) fn head_start(state: &str) -> Option<i64> {
     STATES.iter().find(|(s, _)| *s == state).map(|(_, n)| *n)
+}
+
+/// The switch, by the rule the land scripts use: the file alone, so nobody's shell and no value a
+/// running process began with can make two readers of one line disagree.
+pub(crate) fn on(home: &Path) -> bool {
+    use crate::environment::{resolve_in, Scope};
+    let v = resolve_in(home, Scope::Global, "AMUX_RELEASE_PRIORITY", None);
+    !v.is_some_and(|r| matches!(r.value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// What the page needs to offer priorities, or to say that they are off.
+pub(crate) fn offered(home: &Path) -> Value {
+    json!({"on": on(home), "step_h": STEP_S / 3600})
 }
 
 fn path(home: &Path) -> PathBuf {
@@ -61,7 +83,11 @@ fn on_disk(home: &Path) -> Option<Map<String, Value>> {
 }
 
 /// Every setting in force, by key. The table's, never the copy's, so an edited copy shows nowhere.
+/// None while priorities are off.
 pub(crate) fn read(home: &Path) -> Map<String, Value> {
+    if !on(home) {
+        return Map::new();
+    }
     TRUTH.lock().ok().and_then(|t| t.as_ref().filter(|(h, _)| h == home).map(|(_, m)| m.clone())).unwrap_or_default()
 }
 
@@ -113,6 +139,9 @@ pub(crate) fn shown<'a>(all: &'a Map<String, Value>, keys: impl IntoIterator<Ite
 
 /// A waiter's head start: its change's own setting, else its worker's priority.
 pub(crate) fn start_of(home: &Path, all: &Map<String, Value>, keys: &[String], worker: &str, now: i64) -> i64 {
+    if !on(home) {
+        return 0;
+    }
     if let Some(n) = of(all, keys.iter().map(String::as_str)).and_then(|(_, v)| head_start(v["state"].as_str()?)) {
         return n;
     }
@@ -157,7 +186,8 @@ fn bad(code: StatusCode, name: &str, why: &str) -> Response {
 /// Any caller on this machine may ask that, an isolated worker's own land included.
 pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let home = crate::config::amux_home();
-    let all = match settled(&state.store, &home).await {
+    // Off, no raise is confirmed and nothing is written for the scripts.
+    let all = match if on(&home) { settled(&state.store, &home).await } else { Ok(Map::new()) } {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "release_priority_unread", "the priorities could not be read");
@@ -178,8 +208,11 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Quer
             Ok(json!({"at": r.get::<_, f64>(0)?, "by": r.get::<_, String>(1)?, "keys": keys, "worker": r.get::<_, String>(3)?, "old": r.get::<_, Option<String>>(4)?, "new": r.get::<_, Option<String>>(5)?, "why": r.get::<_, String>(6)?}))
         })?.collect::<Result<Vec<_>, _>>()?;
         Ok(v)
-    }).await.unwrap_or_default();
-    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "low_yields_h": LOW_YIELDS_H})).into_response()
+    }).await.map(Value::from).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "release_priority_log_unread", "who set which priority could not be read");
+        Value::Null
+    });
+    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "log_days": (LOG_KEEP_S / 86400.0) as i64, "offered": offered(&home)})).into_response()
 }
 
 /// What a request names: its keys, the worker it belongs to, and whether it has a commit.
@@ -197,6 +230,9 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         return bad(StatusCode::BAD_REQUEST, "bad_state", "state is first, high, normal or low, or null to take it off");
     }
     let home = crate::config::amux_home();
+    if !on(&home) {
+        return bad(StatusCode::CONFLICT, "priorities_off", "release priorities are off on this server (AMUX_RELEASE_PRIORITY=0), so nothing was set");
+    }
     let change = match find(&state, &home, &body).await {
         Ok(c) => c,
         Err(why) => return bad(StatusCode::NOT_FOUND, "no_such_change", &why),
@@ -231,7 +267,7 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         let log = (serde_json::to_string(&change.keys).unwrap_or_default(), change.worker.clone(), was["state"].as_str().map(str::to_string));
         let (who, reason) = (by.clone(), why.clone());
         let wrote = state.store.write_async(move |c| {
-            c.execute("DELETE FROM release_priority WHERE set_at < ?1", [now - KEEP_S])?;
+            prune(c, now)?;
             for k in &keys {
                 c.execute("DELETE FROM release_priority WHERE key = ?1", [k])?;
             }
@@ -260,6 +296,11 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         .then(|| json!({"worker": change.worker, "text": note(to, change.keys.first().map_or("", String::as_str))}));
     let now_set = shown(&read(&home), change.keys.iter().map(String::as_str));
     Json(json!({"ok": true, "changed": !same, "priority": now_set, "was": was["state"], "keys": change.keys, "tell": tell})).into_response()
+}
+
+/// Both tables are bounded by age, in the write that adds to them.
+fn prune(c: &rusqlite::Connection, now: f64) -> rusqlite::Result<usize> {
+    Ok(c.execute("DELETE FROM release_priority WHERE set_at < ?1", [now - KEEP_S])? + c.execute("DELETE FROM release_priority_log WHERE at < ?1", [now - LOG_KEEP_S])?)
 }
 
 async fn find(state: &AppState, home: &Path, body: &Value) -> Result<Change, String> {
@@ -293,14 +334,12 @@ async fn find(state: &AppState, home: &Path, body: &Value) -> Result<Change, Str
 /// The commit's `git patch-id --stable`, the id the land gate's receipts use.
 pub(crate) async fn patch_id(git_dir: &str, sha: &str) -> Option<String> {
     let (dir, sha) = (git_dir.to_string(), sha.to_string());
-    let run = tokio::task::spawn_blocking(move || {
-        use std::process::{Command, Stdio};
-        let mut show = Command::new("git").args(["-C", &dir, "show", "--format=", &sha, "--"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let out = Command::new("git").args(["-C", &dir, "patch-id", "--stable"]).stdin(show.stdout.take()?).stderr(Stdio::null()).output().ok()?;
-        show.wait().ok()?;
-        String::from_utf8_lossy(&out.stdout).split_whitespace().next().map(str::to_string)
-    });
-    tokio::time::timeout(Duration::from_secs(20), run).await.ok()?.ok()?
+    let run = tokio::task::spawn_blocking(move || data::patch_ids(&dir, &[sha]));
+    let got = match tokio::time::timeout(Duration::from_secs(20), run).await {
+        Ok(r) => r.unwrap_or_else(|e| Err(format!("the read ended early: {e}"))),
+        Err(_) => Err("git did not answer in 20 s".into()),
+    };
+    got.map_err(|e| tracing::warn!(repo = git_dir, error = %e, measured = false, n_considered = 1, verdict = "release_priority_patch_unread", "a commit's patch-id could not be read")).ok()?.into_iter().next().map(|(_, p)| p)
 }
 
 /// The history the page reads, asked for the same way: other keys would read the whole year again.
@@ -367,20 +406,28 @@ fn ticket_keys(clone: &str, sha: &str, patches: bool) -> Vec<String> {
     }
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(clone).args(args).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
     let range = format!("origin/main..{sha}");
-    let Some(o) = git(&["log", "--max-count=50", "--format=%H%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)", &range]) else { return Vec::new() };
-    let mut keys = Vec::new();
+    let unread = |why: &str| {
+        // Asked for again on every sweep, so said once an hour for a land.
+        if data::say_again(&format!("ticket {sha}"), 3600) {
+            tracing::warn!(clone, sha, error = why, measured = false, n_considered = 1, verdict = "release_priority_ticket_unread", "a land in the queue for main could not be read, so a priority set on its change does not move it");
+        }
+    };
+    let Some(o) = git(&["log", "--max-count=50", "--format=%H%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)", &range]) else {
+        unread("git log failed on its commits");
+        return Vec::new();
+    };
+    let (mut keys, mut shas) = (Vec::new(), Vec::new());
     for l in String::from_utf8_lossy(&o.stdout).lines() {
         let (h, req) = l.split_once('\u{1f}').unwrap_or((l, ""));
         keys.extend(data::request_ids(req));
-        if patches {
-            use std::process::{Command, Stdio};
-            let show = Command::new("git").args(["-C", clone, "show", "--format=", h, "--"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
-            if let Some((mut child, out)) = show.ok().and_then(|mut c| c.stdout.take().map(|o| (c, o))) {
-                let got = Command::new("git").args(["-C", clone, "patch-id", "--stable"]).stdin(out).stderr(Stdio::null()).output();
-                keys.extend(got.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(str::to_string)));
-                if let Err(e) = child.wait() {
-                    tracing::debug!(error = %e, measured = false, n_considered = 1, verdict = "release_priority_git_wait", "git show was not waited for");
-                }
+        shas.push(h.to_string());
+    }
+    if patches && !shas.is_empty() {
+        match data::patch_ids(clone, &shas) {
+            Ok(got) => keys.extend(got.into_iter().map(|(_, p)| p)),
+            Err(e) => {
+                unread(&e);
+                return keys;
             }
         }
     }
@@ -393,8 +440,20 @@ fn ticket_keys(clone: &str, sha: &str, patches: bool) -> Vec<String> {
     keys
 }
 
+/// A marker: the state, who set it, the key it is under, and how long Low yields, in seconds.
+fn marker(state: &str, by: &str, key: &str) -> String {
+    format!("{state}\n{by}\n{key}\n{STEP_S}\n")
+}
+
 /// Bring the queues for main, and the builder, to what is set.
 async fn sweep(state: AppState, home: PathBuf) {
+    if !on(&home) {
+        // Each waiter puts itself back; told again from the start when this is back on.
+        if let Ok(mut t) = TOLD.lock() {
+            t.clear();
+        }
+        return;
+    }
     let all = match settled(&state.store, &home).await {
         Ok(a) => a,
         Err(e) => {
@@ -412,7 +471,7 @@ async fn sweep(state: AppState, home: PathBuf) {
         let Ok(mut told) = TOLD.lock() else { return 0 };
         let all_orders = orders(&h, &a, &mut told, &|clone, sha| ticket_keys(clone, sha, patches));
         for (file, state, by, key) in &all_orders {
-            match std::fs::write(file, format!("{state}\n{by}\n{key}\n")) {
+            match std::fs::write(file, marker(state, by, key)) {
                 Ok(()) => tracing::info!(marker = %file.display(), %state, %by, %key, measured = true, n_considered = 1, verdict = "release_priority_ticket", "a land in the queue for main was told its place"),
                 Err(e) => tracing::warn!(marker = %file.display(), error = %e, measured = false, n_considered = 1, verdict = "release_priority_ticket_unwritten", "a land in the queue for main could not be told its place"),
             }
@@ -432,20 +491,15 @@ async fn sweep(state: AppState, home: PathBuf) {
         let Some(live) = data::live_times(&r.marks, &deploys) else { continue };
         let waits: HashSet<u64> = r.marks.iter().zip(&live).filter(|(_, l)| **l == data::Live::NotYet).map(|(m, _)| m.key).collect();
         let ask = r.recent.iter().find(|c| waits.contains(&data::sha_key(&c.sha)) && urgent(c));
-        let Some(c) = ask.filter(|c| KICKED.lock().is_ok_and(|mut k| k.insert(c.sha.clone()))) else { continue };
+        let Some(c) = ask.filter(|c| KICKED.lock().is_ok_and(|mut k| { if k.len() > 500 { k.clear(); } k.insert(c.sha.clone()) })) else { continue };
         let got = super::self_update::kick_builder().await;
         tracing::info!(sha = %c.sha, kicked = %got["kicked"], why = %got["why"], measured = true, n_considered = waits.len(), verdict = "release_priority_build", "a prioritised change is on main, so the builder was asked to look now");
     }
 }
 
 /// Every 10 s, for a land that joined a queue, or a change that reached main, after it was set.
-pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            sweep(state.clone(), crate::config::amux_home()).await;
-            tokio::time::sleep(Duration::from_secs(10)).await;
-        }
-    })
+pub(crate) fn spawn(state: AppState) -> crate::runtime_jobs::PeriodicTask {
+    crate::runtime_jobs::spawn_periodic(crate::runtime_jobs::registry::ids::RELEASE_PRIORITY, 10, move || sweep(state.clone(), crate::config::amux_home()))
 }
 
 #[cfg(test)]
@@ -484,8 +538,82 @@ mod tests {
     }
 
     #[test]
+    fn off_is_the_order_of_arrival_and_nothing_is_told() {
+        let c = cases();
+        let all = settings(&c["settings"]);
+        let home = tempfile::tempdir().expect("tempdir");
+        assert!(on(home.path()), "on unless somebody turned it off");
+        for (v, want) in [("1", true), ("", true), ("0", false), ("off", false), (" No ", false)] {
+            std::fs::write(home.path().join("server.env"), format!("AMUX_RELEASE_PRIORITY={v}\n")).expect("server.env");
+            assert_eq!(on(home.path()), want, "{v:?}");
+        }
+        std::fs::create_dir_all(home.path().join("sessions")).expect("sessions");
+        std::fs::write(home.path().join("sessions/w.env"), "AMUX_WORKER_PRIORITY=high\n").expect("worker");
+        for w in c["order"]["waiting"].as_array().into_iter().flatten() {
+            assert_eq!(start_of(home.path(), &all, &strs(&w[2]), "w", 0), 0, "{w}: no head start, its worker's neither");
+        }
+        *TRUTH.lock().expect("truth") = Some((home.path().to_path_buf(), all));
+        assert!(read(home.path()).is_empty(), "nothing set is shown, and a raise is not confirmed");
+        assert_eq!(offered(home.path()), json!({"on": false, "step_h": 6}));
+    }
+
+    #[tokio::test]
+    async fn off_the_sweep_writes_nothing() {
+        let state = crate::api::standing_approvals::tests::test_state();
+        let home = tempfile::tempdir().expect("tempdir");
+        let q = home.path().join("locks/land-0123456789abcdef.q");
+        std::fs::create_dir_all(&q).expect("queue");
+        std::fs::write(q.join("001798000001-12"), "b\nbbbbbbb\n/r\n").expect("ticket");
+        state.store.write_async(|c| {
+            c.execute("INSERT INTO release_priority (key, state, set_by, set_at, why) VALUES ('MSG-7','first','owner',1.0,'')", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.expect("set");
+        std::fs::write(home.path().join("server.env"), "AMUX_RELEASE_PRIORITY=0\n").expect("server.env");
+        sweep(state.clone(), home.path().to_path_buf()).await;
+        let names = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&q), ["001798000001-12"], "no marker");
+        assert!(!home.path().join("pipelines").exists(), "and no copy for the scripts");
+        std::fs::write(home.path().join("server.env"), "").expect("server.env");
+        sweep(state, home.path().to_path_buf()).await;
+        assert!(home.path().join("pipelines/priority.json").exists(), "the same sweep writes when it is on");
+    }
+
+    #[tokio::test]
+    async fn both_tables_are_bounded_by_age() {
+        let state = crate::api::standing_approvals::tests::test_state();
+        let now = 1_800_000_000.0;
+        let left = state.store.write_async(move |c| {
+            for (days, key) in [(1.0, "MSG-1"), (29.0, "MSG-2"), (31.0, "MSG-3"), (179.0, "MSG-4"), (181.0, "MSG-5")] {
+                let at = now - days * 86400.0;
+                c.execute("INSERT INTO release_priority (key, state, set_by, set_at, why) VALUES (?1,'high','owner',?2,'')", rusqlite::params![key, at])?;
+                c.execute("INSERT INTO release_priority_log (at, set_by, keys, worker, old, new, why) VALUES (?1,'owner',?2,'w',NULL,'high','')", rusqlite::params![at, key])?;
+            }
+            assert_eq!(prune(c, now)?, 3 + 1, "three settings past 30 days, one row past 180");
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await;
+        left.expect("pruned");
+        let n = state.store.read_async(|c| Ok((c.query_row("SELECT count(*) FROM release_priority", [], |r| r.get::<_, i64>(0))?, c.query_row("SELECT count(*) FROM release_priority_log", [], |r| r.get::<_, i64>(0))?))).await.expect("counts");
+        assert_eq!(n, (2, 4));
+    }
+
+    #[test]
+    fn a_workers_own_head_start_is_the_one_the_scripts_use() {
+        let home = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(home.path().join("sessions")).expect("sessions");
+        for (p, s) in cases()["workers"].as_object().into_iter().flatten() {
+            std::fs::write(home.path().join("sessions/w.env"), format!("AMUX_WORKER_PRIORITY={p}\n")).expect("worker");
+            assert_eq!(Some(start_of(home.path(), &Map::new(), &[], "w", 0)), s.as_i64(), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_marker_carries_how_long_low_yields() {
+        assert_eq!(marker("low", "owner", "MSG-7").lines().collect::<Vec<_>>(), ["low", "owner", "MSG-7", cases()["low_yields_s"].to_string().as_str()]);
+    }
+
+    #[test]
     fn a_worker_lowers_its_own_change_and_never_raises_it() {
-        let (n, h, l) = (0, 6 * 3600, -6 * 3600);
+        let (n, h, l) = (0, STEP_S, -STEP_S);
         assert!(allowed(false, Some("w"), true, n, l).is_ok());
         assert!(allowed(false, Some("w"), true, h, n).is_ok(), "giving up a head start is lowering");
         assert!(allowed(false, Some("w"), true, n, h).is_err());

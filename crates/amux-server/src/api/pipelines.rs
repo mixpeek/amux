@@ -91,6 +91,11 @@ impl Viewer {
         let isolated = peer.as_deref().is_some_and(super::session_verbs::session_is_isolated);
         Self { scope: super::org::local_member_scope(headers).filter(|s| !s.is_global()), peer, isolated }
     }
+    /// For a log line.
+    pub(crate) fn name(&self) -> &str {
+        self.peer.as_deref().unwrap_or(if self.scope.is_some() { "a member" } else { "the owner" })
+    }
+    /// Whether this caller may read what was said to worker `name`, and its work.
     pub(crate) fn sees(&self, workers: &Workers, name: &str) -> bool {
         let now = workers.current(name);
         if let Some(s) = &self.scope {
@@ -108,6 +113,9 @@ impl Viewer {
         self.scope.is_none() && !self.isolated
     }
 }
+
+/// A change that stopped stays among what is coming for a day, on the page and in its search.
+pub(crate) const STOPPED_STAYS_S: i64 = 86400;
 
 #[derive(Default)]
 struct Filter {
@@ -205,7 +213,7 @@ impl Filter {
         match self.state.as_deref() {
             None => true,
             // On its way to production: in flight, or stopped so recently that somebody is on it.
-            Some("upcoming") => state == "active" || (state == "failed" && row["elapsed_s"].as_i64().is_some_and(|s| s < 86400)),
+            Some("upcoming") => state == "active" || (state == "failed" && row["elapsed_s"].as_i64().is_some_and(|s| s < STOPPED_STAYS_S)),
             Some("released") => matches!(state, "landed" | "live"),
             Some("finished") => state != "active",
             Some("active") => state == "active",
@@ -983,7 +991,10 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     done.sort_by_key(|r| (r["state"] != json!("active"), std::cmp::Reverse(r["landed_at"].as_i64().or(r["since"].as_i64()))));
     let building = done.iter().filter(|r| r["state"] == json!("active")).count();
     rows.extend(done);
-    let audit = if viewer.whole() { data::audit(&home) } else { Value::Null };
+    let mut audit = if viewer.whole() { data::audit(&home) } else { Value::Null };
+    if let Some(usual) = files.deploys.as_deref().filter(|_| audit["metrics"].is_object()).and_then(|d| data::compiled_usual(d, now)) {
+        audit["metrics"]["main_to_live"] = usual;
+    }
     let main_red = gate.as_ref().is_some_and(|g| g["tip_state"] == json!("red"));
     for r in &mut rows {
         let idle = r["idle"] == json!(true);
@@ -1002,7 +1013,7 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
             phase: changes::PHASES.iter().find(|p| r["phase"] == json!(p)).copied().unwrap_or("written"),
             reviewer: r["reviews"].as_array().and_then(|v| v.last()).and_then(|v| v["reviewer"]["name"].as_str()).map(str::to_string),
         }
-    }).filter(|o| o.phase != "stopped" || o.since >= now - 7 * 86400).collect();
+    }).filter(|o| o.phase != "stopped" || o.since >= now - changes::WEEK).collect();
     let money = if viewer.whole() { spend_report(&cx, &files, repos, &gh, today) } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "shared by the whole workspace, so it is outside your access", "budgets": []}) };
     let top = json!({
         // The workspace's day, whatever the filters: its budget is the workspace's too.
@@ -1118,7 +1129,7 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     tracing::debug!(rows = rows.len(), found, in_flight, unread = %unread.join(", "), measured, n_considered = found, verdict = "pipelines_listed", "Pipelines read");
     let mut out = json!({
         "measured": measured, "n_considered": found, "why_unmeasured": (!measured).then_some("neither the land locks nor a repository's main could be read"),
-        "now": now, "history_at": history.at as i64, "repos": repo_names, "target_s": TARGET_S,
+        "now": now, "history_at": history.at as i64, "repos": repo_names, "target_s": TARGET_S, "priorities": priority::offered(&home),
         "places": {"local": if cfg!(target_os = "macos") { "This Mac" } else { "This server" }, "gke": "GCP", "github": "GitHub", "hetzner": "Hetzner", "unknown": "Unknown"},
         "filters": {"worker": filter.worker, "group": filter.group, "repo": filter.repo, "state": filter.state, "where": filter.place, "day": filter.day.map(|d| d.to_string())},
         "in_flight": in_flight + building, "leftovers": if viewer.whole() { files.inflight.leftovers.iter().map(|(f, w, t)| json!({"record": f, "worker": cx.who(w), "at": t})).collect::<Vec<_>>() } else { vec![] }, "sources": sources, "top": top,
@@ -1164,7 +1175,7 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         out["asked"] = from_messages;
     }
     if filter.part("usage") {
-        out["usage"] = if viewer.whole() { usage::rollup(files.receipts.as_deref(), now - 7 * 86400, &|w| cx.workers.current(w).to_string()) } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "outside your access"}) };
+        out["usage"] = if viewer.whole() { usage::rollup(files.receipts.as_deref(), now - changes::WEEK, &|w| cx.workers.current(w).to_string()) } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "outside your access"}) };
     }
     if filter.part("spend") {
         out["spend"] = money;
@@ -1179,7 +1190,7 @@ fn spend_report(cx: &Ctx, files: &Files, repos: &[Arc<Repo>], gh: &Value, today:
     let first = today.with_day(1).unwrap_or(today);
     let midnights: Vec<i64> = (-29..=1).map(day).collect();
     let gated: Vec<&Arc<Repo>> = repos.iter().filter(|r| r.has_gate).collect();
-    let week = cx.now - 7 * 86400;
+    let week = cx.now - changes::WEEK;
     spend::report(&spend::Inputs {
         home: &crate::config::amux_home(), receipts: files.receipts.as_deref(), repo: gated.first().map(|r| r.name.as_str()).unwrap_or("not recorded"),
         runner_of: &gh["runner_of"], groups: &|w| cx.workers.groups(w), current: &|w| cx.workers.current(w).to_string(),
@@ -1368,6 +1379,25 @@ mod tests {
 
     fn mark(ts: i64, sha: &str) -> Mark {
         Mark { ts, key: sha_key(sha), worker: 0 }
+    }
+
+    #[test]
+    fn a_repository_that_cannot_be_read_says_what_git_said_and_not_every_time() {
+        let d = tempfile::tempdir().unwrap();
+        let e = data::patch_ids(&d.path().display().to_string(), &["a".repeat(40)]).unwrap_err();
+        assert!(e.starts_with("git log ended with") && e.contains("fatal"), "{e}");
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(d.path()).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]).args(a).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        std::fs::write(d.path().join("f"), "x").unwrap();
+        git(&["add", "f"]);
+        git(&["commit", "-qm", "one"]);
+        git(&["commit", "-qm", "nothing in it", "--allow-empty"]);
+        let out = std::process::Command::new("git").arg("-C").arg(d.path()).args(["log", "--format=%H"]).output().unwrap();
+        let shas: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
+        let got = data::patch_ids(&d.path().display().to_string(), &shas).unwrap();
+        assert_eq!((got.len(), &got[0].0, got[0].1.len()), (1, &shas[1], 40), "the empty commit has no patch");
+        let key = format!("test {}", d.path().display());
+        assert!(data::say_again(&key, 3600) && !data::say_again(&key, 3600) && data::say_again(&key, 0));
     }
 
     #[test]

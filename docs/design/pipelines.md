@@ -148,8 +148,14 @@ With nothing set on the change, its worker's own priority decides (`docs/design/
 | Asked, no commit | the page sends the worker one message for each change of setting |
 | The gate line | read when the change joins. A change already in it is not moved |
 | Waiting for a runner | read on every poll, so it moves at once (`pool_order`, `land_gate.py`) |
-| The queue for main | the server leaves `.place-<pid>` and the waiter renames its own ticket: seconds, no restart. A ticket in a batch that is landing now moves when that batch ends, because the push hook reads consent from it by name. A setting is the grant, so `amux land --priority` is not needed |
+| The queue for main | the server leaves `.place-<pid>`, with how long Low yields, and the waiter renames its own ticket: seconds, no restart. A ticket in a batch that is landing now moves when that batch ends, because the push hook reads consent from it by name. A setting is the grant, so `amux land --priority` is not needed |
 | On main | everything there goes live together. First and High make the builder look at once, and it still waits for main's required checks. Low has no effect |
+
+**Off.** `AMUX_RELEASE_PRIORITY=0` in `~/.amux/server.env`. Every line goes by arrival, a worker's own
+head start in the runner line included; no marker is written, a waiter drops one it finds and a
+ticket already moved goes back; the builder is not asked early; and the page says so in place of the
+control. The server and the land scripts read the file each time, so it takes effect within seconds
+with no deploy and no restart, and with the server down. What was set counts again when it is back on.
 
 **Who.** The owner and an admin of the workspace set anything. A worker can lower its own change and
 never raise it, and undoing Low is raising. Each change is logged with who, when, old, new and why

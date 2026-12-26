@@ -42,12 +42,39 @@ class Priority(unittest.TestCase):
             if state:
                 self.assertEqual(rp.head_start(every, c["keys"])[1], c["head_start"], c)
 
+    def test_the_numbers_the_server_uses_too(self):
+        self.assertEqual(rp.worker_priority.HEAD_START_S, CASES["workers"])
+        self.assertEqual(rp.STATES["low"], -CASES["low_yields_s"])
+
     def test_mixed_priorities_and_low_does_not_starve(self):
         g = land_gate()
         self.put(CASES["settings"])
         o = CASES["order"]
         g.server = CASES["settings"]
         self.assertEqual(g.pool_order({n: {"at": at, "requests": keys} for n, at, keys in o["waiting"]}), o["served"])
+
+    def test_off_is_the_order_of_arrival(self):
+        g = land_gate()
+        self.put(CASES["settings"])
+        g.server = CASES["settings"]
+        waiting = {n: {"at": at, "requests": keys, "lane": "w" if n == "late" else ""} for n, at, keys in CASES["order"]["waiting"]}
+        os.makedirs(os.path.join(self.home, "sessions"))
+        with open(os.path.join(self.home, "sessions", "w.env"), "w") as f:
+            f.write("AMUX_WORKER_PRIORITY=high\n")
+        on = g.pool_order(waiting)
+        self.assertLess(on.index("late"), on.index("old"), "a high worker's check goes ahead with nothing set on it")
+        arrival = [n for n, _, _ in sorted(CASES["order"]["waiting"], key=lambda x: x[1])]
+        self.assertNotEqual(arrival, on)
+        for value, want in (("0", arrival), ("off", arrival), ("1", on)):
+            with open(os.path.join(self.home, "server.env"), "w") as f:
+                f.write("OTHER=x\nAMUX_RELEASE_PRIORITY=%s\n" % value)
+            self.assertEqual(g.pool_order(waiting), want, value + ", read again with no restart")
+        with open(os.path.join(self.home, "server.env"), "w") as f:
+            f.write("AMUX_RELEASE_PRIORITY=0\n")
+        os.environ["AMUX_RELEASE_PRIORITY"] = "1"
+        self.addCleanup(os.environ.pop, "AMUX_RELEASE_PRIORITY")
+        self.assertEqual(g.pool_order(waiting), arrival, "a worker's own shell does not turn it on for itself")
+        self.assertEqual(rp.read(), {})
 
     def test_a_check_already_waiting_moves_when_the_setting_does(self):
         g = land_gate()

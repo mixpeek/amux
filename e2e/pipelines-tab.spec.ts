@@ -127,6 +127,16 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await waits.locator('.pipe-prio').click();
     await sheet.getByRole('button', { name: 'Undo: take the priority off' }).click();
     await expect(waits.locator('.pipe-prio')).toHaveText('Prioritize');
+    // Turned off on the server, the control goes and the page says why. Every answer says so, since
+    // the page asks again by itself while this looks.
+    const off = '**/api/pipelines?compact=1**';
+    await page.route(off, async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), priorities: { on: false, step_h: 6 } } }); });
+    await page.evaluate(() => (window as any)._pipeLoad('main'));
+    await expect(body.getByText('Priorities are off on this server')).toBeVisible({ timeout: 30_000 });
+    await expect(body.locator('.pipe-prio')).toHaveCount(0);
+    await page.unroute(off);
+    await page.evaluate(() => (window as any)._pipeLoad('main'));
+    await expect(waits.locator('.pipe-prio')).toHaveText('Prioritize', { timeout: 30_000 });
     await page.unroute('**/api/sessions/*/send');
     await expect(up).toContainText(s.mine);
     await expect(up).toContainText('No message cited');
@@ -453,6 +463,17 @@ test('Pipelines finds anything by what is remembered of it, and every step has a
     const total = Number((await title.textContent())!.replace(/\D/g, ''));
     expect(groups.reduce((a, b) => a + b, 0), 'the groups add up').toBe(total);
     await shot('search-worker');
+
+    // What the words matched is on each result and counted above them, and a count lists exactly those.
+    await ask(s.mine);
+    await expect(body.locator('.pipe-hit-why:visible', { hasText: 'Matched the' }).first()).toBeVisible();
+    const ways = body.locator('.pipe-ways:visible');
+    const one = ways.getByRole('button', { name: /^Worker / });
+    const byWorker = Number((await one.locator('.pol-count').textContent())!.replace(/\D/g, ''));
+    await one.click();
+    await expect(one).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+    await expect(title).toHaveText(new RegExp(`^${byWorker} results?$`));
+    await shot('search-ways');
 
     // Nothing found says what was looked through, and what is closest.
     await ask(`start the next zebra ${s.mine}`);
