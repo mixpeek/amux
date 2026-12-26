@@ -115,16 +115,17 @@ pub(crate) async fn messages(state: &AppState, rows: &mut [Value], full: bool) {
     let ids: Vec<i64> = rows.iter().flat_map(|r| r["requests"].as_array().cloned().unwrap_or_default())
         .filter_map(|v| v.as_str()?.strip_prefix("MSG-")?.parse().ok()).collect();
     // The latest a message can have caused the change: when it was committed, else when it began.
-    let ask: Vec<(usize, String, i64)> = rows.iter().enumerate().filter(|(_, r)| r["requests"].as_array().is_none_or(Vec::is_empty))
-        .filter_map(|(i, r)| Some((i, r["worker"].as_str()?.to_string(), [&r["committed_at"], &r["started"], &r["since"]].iter().find_map(|v| v.as_i64())?))).collect();
+    let ask: Vec<(usize, String, i64, String)> = rows.iter().enumerate().filter(|(_, r)| r["requests"].as_array().is_none_or(Vec::is_empty))
+        .filter_map(|(i, r)| Some((i, r["worker"].as_str()?.to_string(), [&r["committed_at"], &r["started"], &r["since"]].iter().find_map(|v| v.as_i64())?, r["trace"].as_str().unwrap_or("").to_string()))).collect();
+    let workers: std::collections::HashSet<String> = rows.iter().filter_map(|r| r["worker"].as_str().map(str::to_string)).collect();
     let words = if full { 20_000 } else { 140 };
     let read = state.store.read_async(move |c| {
         let sender = super::history::sender_sql();
         let row = |r: &rusqlite::Row| -> rusqlite::Result<(i64, Value)> {
             let id: i64 = r.get(0)?;
-            Ok((id, json!({"id": format!("MSG-{id}"), "at": r.get::<_, i64>(1)? / 1000, "to": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?, "from": r.get::<_, Option<String>>(4)?})))
+            Ok((id, json!({"id": format!("MSG-{id}"), "at": r.get::<_, i64>(1)? / 1000, "to": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?, "from": r.get::<_, Option<String>>(4)?, "card": r.get::<_, Option<String>>(5)?})))
         };
-        let cols = format!("SELECT id, COALESCE(ts,0), COALESCE(session,''), substr(COALESCE(text,''),1,{words}), {sender} FROM cmd_history");
+        let cols = format!("SELECT id, COALESCE(ts,0), COALESCE(session,''), substr(COALESCE(text,''),1,{words}), {sender}, card_id FROM cmd_history");
         let mut found: HashMap<i64, Value> = HashMap::new();
         let mut one = c.prepare(&format!("{cols} WHERE id=?1"))?;
         for id in ids {
@@ -135,15 +136,41 @@ pub(crate) async fn messages(state: &AppState, rows: &mut [Value], full: bool) {
         let human = super::history::HUMAN_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
         let mut before = c.prepare(&format!("{cols} WHERE session=?1 AND ts<?2 AND COALESCE(type,'') IN ({human}) AND {sender}='owner' ORDER BY ts DESC LIMIT 1"))?;
         let mut guess: HashMap<usize, Value> = HashMap::new();
-        for (i, worker, at) in ask {
+        // The turn the commit was made in began with this message: recorded, so it comes first.
+        let mut turn = if c.prepare("SELECT trace_id FROM cmd_history LIMIT 0").is_ok() { Some(c.prepare(&format!("{cols} WHERE trace_id=?1 ORDER BY ts LIMIT 1"))?) } else { None };
+        for (i, worker, at, trace) in ask {
+            if let Some(st) = turn.as_mut().filter(|_| !trace.is_empty()) {
+                if let Some((_, mut m)) = st.query_map([&trace], row)?.flatten().next() {
+                    m["how"] = json!("turn");
+                    guess.insert(i, m);
+                    continue;
+                }
+            }
             if let Some((_, mut m)) = before.query_map(rusqlite::params![worker, at * 1000], row)?.flatten().next() {
                 m["inferred"] = json!(true);
+                m["how"] = json!("inferred");
                 guess.insert(i, m);
             }
         }
-        Ok((found, guess))
+        let mut cards: HashMap<String, Value> = HashMap::new();
+        let mut card = c.prepare("SELECT COALESCE(title,''), COALESCE(status,''), COALESCE(creator,'') FROM issues WHERE id=?1 AND deleted IS NULL")?;
+        for id in found.values().chain(guess.values()).filter_map(|m| m["card"].as_str()).filter(|i| !i.is_empty()) {
+            if let Some(t) = card.query_map([id], |r| Ok(super::pipelines_trail::card_task(id, &r.get::<_, String>(0)?, &r.get::<_, String>(1)?, &r.get::<_, String>(2)?)))?.flatten().next() {
+                cards.insert(id.to_string(), t);
+            }
+        }
+        // The title amux keeps for a worker is of the newest message it was sent, and no other.
+        let mut titles: HashMap<String, Value> = HashMap::new();
+        let mut newest = c.prepare(&format!("SELECT id, COALESCE(ts,0)/1000 FROM cmd_history WHERE session=?1 AND COALESCE(type,'') IN ({human}) AND {sender}='owner' ORDER BY ts DESC LIMIT 1"))?;
+        for w in workers {
+            let Some((id, at)) = newest.query_map([&w], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.flatten().next() else { continue };
+            if let Some(t) = super::pipelines_trail::title_task(&super::session_verbs::load_meta(&w), at, true) {
+                titles.insert(format!("MSG-{id}"), t);
+            }
+        }
+        Ok((found, guess, cards, titles))
     }).await;
-    let (found, mut guess) = match read {
+    let (found, mut guess, cards, titles) = match read {
         Ok(x) => x,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_messages_unread", "the messages behind these releases could not be read");
@@ -156,9 +183,21 @@ pub(crate) async fn messages(state: &AppState, rows: &mut [Value], full: bool) {
     for (i, r) in rows.iter_mut().enumerate() {
         let cited: Vec<Value> = r["requests"].as_array().into_iter().flatten().map(|v| {
             let id = v.as_str().and_then(|s| s.strip_prefix("MSG-")).and_then(|n| n.parse::<i64>().ok());
-            id.and_then(|n| found.get(&n).cloned()).unwrap_or_else(|| json!({"id": v, "text": Value::Null, "why": "this message is no longer in the history"}))
+            id.and_then(|n| found.get(&n).cloned()).map(|mut m| { m["how"] = json!("cited"); m }).unwrap_or_else(|| json!({"id": v, "text": Value::Null, "why": "this message is no longer in the history"}))
         }).collect();
-        r["messages"] = json!(if cited.is_empty() { guess.remove(&i).into_iter().collect() } else { cited });
+        let all: Vec<Value> = if cited.is_empty() { guess.remove(&i).into_iter().collect() } else { cited };
+        // Each task says which message it was made from. Two messages can share one card.
+        let mut tasks: Vec<Value> = Vec::new();
+        // A guessed message proves nothing about the task, so it gives none.
+        for m in all.iter().filter(|m| m["how"] != json!("inferred")) {
+            let Some(t) = m["card"].as_str().and_then(|c| cards.get(c)).or_else(|| titles.get(m["id"].as_str().unwrap_or(""))) else { continue };
+            match tasks.iter_mut().find(|x| x["id"] == t["id"] && x["title"] == t["title"]) {
+                Some(x) => if let Some(of) = x["messages"].as_array_mut() { of.push(m["id"].clone()) },
+                None => tasks.push({ let mut t = t.clone(); t["messages"] = json!([m["id"]]); t }),
+            }
+        }
+        r["tasks"] = json!(tasks);
+        r["messages"] = json!(all);
     }
 }
 

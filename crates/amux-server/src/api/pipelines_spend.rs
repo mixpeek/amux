@@ -389,6 +389,7 @@ pub(crate) async fn put_budget(State(state): State<AppState>, headers: HeaderMap
         tracing::error!(error = %e, measured = false, n_considered = 1, verdict = "pipelines_budget_unsaved", "a budget the owner set could not be written");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": "the budget could not be saved"}))).into_response();
     }
+    super::pipelines_snapshot::clear();
     let item = if name.is_empty() { scope.clone() } else { format!("{scope}:{name}") };
     super::attribution::note(&state.store, "pipelines_budget", &item, if next.is_some() { "set" } else { "removed" }, &by, Some(format!("{} -> {}", change["old"], change["new"]))).await;
     tracing::info!(by = %by, item = %item, old = %change["old"], new = %change["new"], measured = true, n_considered = 1, verdict = "pipelines_budget_changed", "the owner changed a pipelines budget");
