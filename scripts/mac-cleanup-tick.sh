@@ -211,6 +211,13 @@ LIMA_SHOW_KB=${AMUX_CLEANUP_LIMA_SHOW_KB:-10485760}
 # reaped-parent entries and never once mentioned Ray (DESKT-31). Per-process
 # ranking misses it too, because no single child is large.
 FAMILY_SHARE_PCT=${AMUX_CLEANUP_FAMILY_SHARE_PCT:-15}
+# ONE compiler is judged against its own share (Mac family RCA 20261225-204757).
+# The family share exists to catch compiles running side by side, and that cause
+# is fixed and holds (ce0b03899: the wrapper runs them in turn). One rustc of
+# amux-server's test build alone now reaches 15% (13.2G, 14.4G, then 15.0G as
+# the crate grew), so every such build escalated with nothing to fix. It is
+# still reported every tick, with its crate and size, so growth stays visible.
+COMPILE_SHARE_PCT=${AMUX_CLEANUP_COMPILE_SHARE_PCT:-25}
 FAMILY_AGE_H=${AMUX_CLEANUP_FAMILY_AGE_H:-12}
 # Idle cargo target dirs (DESKT-51). The roots are where lanes actually leave them:
 # per-session Claude scratchpads, the per-user temp dir, Codex work dirs, the repos,
@@ -965,6 +972,22 @@ rows_by_footprint() { # <top_output_file>
 
 family_exceeds() { # <family_kb> <phys_kb> <share_pct>
   awk -v f="$1" -v p="$2" -v s="$3" 'BEGIN{ exit !(p+0 > 0 && f+0 > 0 && (f+0)/(p+0)*100 >= s+0) }'
+}
+
+# single_compile_crate <ppid> <n>, "ppid command" rows on stdin: prints the crate
+# when the family is ONE compiler process (rustc or clippy-driver), "?" when that
+# compiler names none; fails for anything else.
+single_compile_crate() {
+  [ "$2" = 1 ] || return 1
+  # Reads every row: an early exit SIGPIPEs ps, and under pipefail the caller
+  # then sees a failure and the one-compile share silently never applies.
+  awk -v p="$1" '!seen && $1 == p {
+    seen = 1
+    for (i = 2; i <= NF; i++) if ($i ~ /(^|\/)(rustc|clippy-driver)$/) {
+      c = "?"; for (j = i + 1; j < NF; j++) if ($j == "--crate-name") { c = $(j + 1); break }
+      found = 1; break
+    }
+  } END { if (found) print c; exit !found }'
 }
 
 family_too_old() { # <oldest_secs> <ceiling_hours>
@@ -5227,7 +5250,13 @@ if [ -n "$fam" ]; then
   fam_gb=$(awk -v k="$fam_kb" 'BEGIN{ printf "%.1f", k/1048576 }')
   fam_pct=$(awk -v f="$fam_kb" -v p="$phys_kb" 'BEGIN{ printf "%.1f", (p>0)? f/p*100 : -1 }')
   fam_hours=$(awk -v s="$fam_age" 'BEGIN{ printf "%.1f", s/3600 }')
-  if family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT"; then
+  fam_crate=""
+  if family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT" \
+     && fam_crate=$(ps -Ao ppid=,command= 2>/dev/null | single_compile_crate "$fam_ppid" "$fam_n") \
+     && ! family_exceeds "$fam_kb" "$phys_kb" "$COMPILE_SHARE_PCT"; then
+    FAMILY_SINGLE_COMPILE=1
+    echo "mac-cleanup: family ${fam_gb}G (${fam_pct}% of RAM) is ONE compiler, crate ${fam_crate}, child of pid ${fam_ppid}: over the ${FAMILY_SHARE_PCT}% family share, under the ${COMPILE_SHARE_PCT}% one-compile share, reported and not escalated (verdict=family_single_compile)"
+  elif family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT"; then
     # The full command is read, then shortened for the line: a cut on ps output
     # is the truncation class test-mac-cleanup-tick.sh pins (AMUX-4686).
     fam_cmd=$(ps -o command= -p "$fam_ppid" 2>/dev/null)
@@ -5354,7 +5383,7 @@ fi
 
 # ── assess: what is still constrained, why, and who fixes the cause ──────────
 fam_over=0
-if [ -n "${fam_kb:-}" ] && family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT"; then fam_over=1; fi
+if [ -n "${fam_kb:-}" ] && [ "${FAMILY_SINGLE_COMPILE:-0}" != 1 ] && family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT"; then fam_over=1; fi
 now=$(date +%s)
 disk_now=$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2{ printf "%.1f", $4/1048576 }')
 case "$disk_now" in ''|*[!0-9.]*) disk_now=-1 ;; esac
