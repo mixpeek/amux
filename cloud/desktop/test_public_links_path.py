@@ -13,19 +13,20 @@ def opens(path):
     return re.search(RULE, urllib.parse.unquote(path)) is not None and path.startswith(SENT)
 
 
-def test_a_link_and_the_signing_page_are_open():
+def test_a_link_and_the_public_pages_are_open():
     link = "/pub/" + "0a" * 16
-    for path in (link, link + "/", link + "/x/y.js", "/pub/sign", "/pub/sign/", "/pub/sign/api/open"):
+    for path in (link, link + "/", link + "/x/y.js", "/pub/sign", "/pub/sign/", "/pub/sign/api/open",
+                 "/pub/book/", "/pub/book/30", "/pub/book/api/times/30", "/pub/t/a.js", "/pub/t/batch/"):
         assert opens(path), path
 
 
 def test_nothing_else_is():
-    for path in ("/", "/pub", "/pub/", "/pub/signs", "/pub/sign-in", "/pub/signatures/", "/PUB/sign/", "/pub/Sign/", "/x/pub/sign/", "/api/signatures", "/%70ub/sign", "/%70ub/" + "0a" * 16 + "/",
+    for path in ("/", "/pub", "/pub/", "/pub/signs", "/pub/books", "/pub/tt", "/pub/t.js", "/pub/T/a.js", "/%70ub/book/", "/api/bookings", "/api/analytics", "/pub/sign-in", "/pub/signatures/", "/PUB/sign/", "/pub/Sign/", "/x/pub/sign/", "/api/signatures", "/%70ub/sign", "/%70ub/" + "0a" * 16 + "/",
                  "/pub/" + "0a" * 15, "/pub/" + "0A" * 16 + "/"):
         assert not opens(path), path
 
 
 if __name__ == "__main__":
-    test_a_link_and_the_signing_page_are_open()
+    test_a_link_and_the_public_pages_are_open()
     test_nothing_else_is()
     print("2 passed")

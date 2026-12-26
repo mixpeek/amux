@@ -7,13 +7,19 @@
 # /pub/sign is where people sign documents (crates/amux-server/src/api/signatures/): the page
 # shows nothing about a document without its link, and nothing inside it without a code.
 #
-# Only /pub/ followed by a link id (32 lowercase hex), or /pub/sign, skips the door. path_regexp is
+# /pub/book is the guest's side of Scheduling and /pub/t takes a website's analytics events
+# (api/bookings/public.rs, api/analytics/intake.rs). Visitors have no account here: behind the
+# door a booking page asked them to sign in, and a site's snippet recorded nothing. An AWS
+# server's load balancer still asks for a sign-in on both (cloud/aws/server/edge.tf); there
+# they need a domain of their own.
+#
+# Only /pub/ followed by a link id (32 lowercase hex), sign, book or t skips the door. path_regexp is
 # case-sensitive, unlike the `path` matcher: with `handle /pub/*`, /PUB/ and /Pub/x also
 # skipped the door and fell through to amux's dashboard shell (red-team, 2026-10-25).
 # Caddy matches the DECODED path and amux gets the path as sent, so /%70ub/sign did the same
 # (2026-12-25): the address as sent has to begin with /pub/ too.
 @pub_link {
-  path_regexp pub_link ^/pub/([0-9a-f]{32}|sign)(/|$)
+  path_regexp pub_link ^/pub/([0-9a-f]{32}|sign|book|t)(/|$)
   expression {http.request.uri}.startsWith("/pub/")
 }
 handle @pub_link {
