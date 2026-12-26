@@ -20,6 +20,7 @@ pub(crate) mod pdf;
 pub(crate) mod seal;
 mod store;
 
+use super::static_files::shared_domains;
 use super::AppState;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as AxPath, Query, State};
@@ -131,9 +132,9 @@ impl Ctx {
     pub fn org(&self) -> String {
         self.set("AMUX_SIGN_ORG").unwrap_or_default()
     }
-    /// The address signers open: its own setting, else where the owner opens amux.
+    /// The address signers open: its own setting, else its domain, else where the owner opens amux.
     pub fn base(&self) -> Option<String> {
-        self.set("AMUX_SIGN_URL").or_else(|| super::static_files::public_links::public_url(&self.home)).map(|u| u.trim_end_matches('/').to_string())
+        self.set("AMUX_SIGN_URL").or_else(|| shared_domains::live(&self.home, shared_domains::SIGNATURES).map(|(u, _)| u)).or_else(|| super::static_files::public_links::public_url(&self.home)).map(|u| u.trim_end_matches('/').to_string())
     }
     pub fn link(&self, d: &Doc, s: &Signer) -> String {
         format!("{}/pub/sign/#{}", self.base().unwrap_or_default(), self.keys.link(&d.id, s))
@@ -232,6 +233,11 @@ impl Caller {
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+
+/// The signer's side alone, for a domain of its own (shared_domains.rs).
+pub(crate) fn public_routes() -> Router<AppState> {
+    ceremony::routes().layer(Extension(Parts::live()))
+}
 
 pub fn routes(parts: Parts) -> Router<AppState> {
     let up = DefaultBodyLimit::max(pdf::MAX_BYTES + 64 * 1024);

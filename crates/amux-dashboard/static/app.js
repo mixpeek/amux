@@ -43841,7 +43841,7 @@ const _craftOwnSub = id => ({
   set: s => _craftOwnTab(id, s || ''),
   crumbs: s => { const app = window[_CRAFT_BUILTIN[id]], label = s && app ? app.crumb(s) : ''; return label ? [{ label, sub: s }] : []; },
 });
-// The domains panel (domains.js), wherever it is shown: Settings, Scheduling, Analytics.
+// The domains panel (domains.js), wherever it is shown: Settings, Scheduling, Analytics, Signatures.
 async function _domainsPanel(el, opts) {
   if (!el) return;
   try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile('domains.js'); }

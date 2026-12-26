@@ -35,7 +35,7 @@ if [[ "${1:-}" == tunnel ]]; then
   ZID=$(api GET "zones?name=$ZONE" | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"][0]["id"])')
   api GET "zones/$ZID/dns_records?name=$ORIGIN" | grep -q "\"$ORIGIN\"" \
     || api POST "zones/$ZID/dns_records" "{\"type\":\"CNAME\",\"name\":\"$ORIGIN\",\"content\":\"$TID.cfargotunnel.com\",\"proxied\":true,\"comment\":\"amux tunnel: $NAME\"}" >/dev/null
-  echo "tunnel amux-$NAME ready at $ORIGIN; run cloud/domains/tunnel.sh $S/tunnel-$NAME.token on that machine"
+  echo "tunnel amux-$NAME ready at $ORIGIN; on that machine, paste the token in $S/tunnel-$NAME.token in Settings, Domains, Connection"
   set -- enroll "$NAME" "$ORIGIN" "$@"
 fi
 if [[ "${1:-}" == enroll ]]; then

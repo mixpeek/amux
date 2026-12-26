@@ -233,12 +233,9 @@ fn person_or_refuse(state: &AppState, headers: &HeaderMap, id: &str) -> Result<S
     })
 }
 
-/// `GET /api/page-links/<id>/domains`: each hostname's state right now, and
-/// what is left to do for it.
-pub(crate) async fn list(State(_): State<AppState>, AxPath(id): AxPath<String>) -> Response {
-    let home = crate::config::amux_home();
-    let Some(link) = public_links::load(&home).into_iter().find(|l| l.id == id) else { return bad(StatusCode::NOT_FOUND, "no such link") };
-    let seen: Vec<Value> = futures::future::join_all(link.domains.iter().map(|d| (d, &home)).map(|(d, home)| async move {
+/// An app's domains as the service sees them now; a change is kept on its link.
+pub(crate) async fn rows(home: &Path, link: &Link) -> Vec<Value> {
+    let seen: Vec<Value> = futures::future::join_all(link.domains.iter().map(|d| (d, home)).map(|(d, home)| async move {
         match ask_service(home, Method::GET, &d.host, "").await {
             None => manual(&d.host),
             Some(Ok(v)) => v,
@@ -251,18 +248,27 @@ pub(crate) async fn list(State(_): State<AppState>, AxPath(id): AxPath<String>) 
     let news: Vec<(String, String)> = link.domains.iter().zip(&seen)
         .filter_map(|(d, v)| v["status"].as_str().filter(|s| *s != d.status).map(|s| (d.host.clone(), s.to_string()))).collect();
     if !news.is_empty() {
-        let saved = public_links::update(&home, |links| {
-            for d in links.iter_mut().filter(|l| l.id == id).flat_map(|l| l.domains.iter_mut()) {
+        let saved = public_links::update(home, |links| {
+            for d in links.iter_mut().filter(|l| l.id == link.id).flat_map(|l| l.domains.iter_mut()) {
                 if let Some((_, s)) = news.iter().find(|(h, _)| *h == d.host) {
                     d.status = s.clone();
                 }
             }
             Ok(())
         });
-        tracing::info!(id, changed = ?news, saved = saved.is_ok(), measured = true, n_considered = link.domains.len(), verdict = "app_domain_status", "an app's domains changed state");
+        tracing::info!(id = %link.id, changed = ?news, saved = saved.is_ok(), measured = true, n_considered = link.domains.len(), verdict = "app_domain_status", "an app's domains changed state");
     }
+    link.domains.iter().zip(&seen).map(|(d, v)| row(d, v)).collect()
+}
+
+/// `GET /api/page-links/<id>/domains`: each hostname's state right now, and
+/// what is left to do for it.
+pub(crate) async fn list(State(_): State<AppState>, AxPath(id): AxPath<String>) -> Response {
+    let home = crate::config::amux_home();
+    let Some(link) = public_links::load(&home).into_iter().find(|l| l.id == id) else { return bad(StatusCode::NOT_FOUND, "no such link") };
+    let rows = rows(&home, &link).await;
     Json(json!({
-        "domains": link.domains.iter().zip(&seen).map(|(d, v)| row(d, v)).collect::<Vec<_>>(),
+        "domains": rows,
         "requested": link.domains_requested, "domains_only": link.domains_only,
         "service": service(&home).is_some(),
         "suffix": suffix(&home),

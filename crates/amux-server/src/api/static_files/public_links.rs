@@ -263,7 +263,7 @@ pub(crate) fn valid_id(s: &str) -> bool {
 /// Names a link may not take: a route beside `/api/page-links/<id>`, and
 /// `/pub/sign`, where people sign documents (api/signatures/). `/pub/book` is Scheduling
 /// and `/pub/t` is where Analytics events arrive.
-const RESERVED_NAMES: &[&str] = &["site-view", "sign", "book", "t"];
+pub(crate) const RESERVED_NAMES: &[&str] = &["site-view", "sign", "book", "t", "api"];
 
 /// Ports an app link may never reach: amux itself (its API and dashboard),
 /// the cloud front door, and SSH.
@@ -329,7 +329,7 @@ pub(crate) fn secret_like_name(name: &str) -> bool {
 }
 
 /// `https://host[:port]` with no trailing slash, or None.
-fn normalize_url(u: &str) -> Option<String> {
+pub(crate) fn normalize_url(u: &str) -> Option<String> {
     let u = u.trim().trim_end_matches('/');
     let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://"))?;
     (!rest.is_empty() && !rest.contains('/') && !rest.contains(char::is_whitespace)).then(|| u.to_string())
@@ -454,7 +454,9 @@ pub(crate) fn worker_links_guide(home: &Path) -> String {
 }
 
 fn link_json(home: &Path, l: &Link) -> Value {
-    let base = public_url(home);
+    // What is shared outside starts with the shared links' own domain, once it works.
+    let shared = (l.is_public() || l.kind == super::endpoint_links::KIND).then(|| super::shared_domains::live(home, super::shared_domains::LINKS)).flatten();
+    let base = shared.map(|(u, _)| u).or_else(|| public_url(home));
     // An app inside amux is reached through its Apps tab entry, which opens it
     // on the apps origin with a one-time handoff; there is no direct link to it.
     // #view=apps is the Apps tab's address; the dashboard still accepts the

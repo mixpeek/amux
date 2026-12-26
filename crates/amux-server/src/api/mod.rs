@@ -947,6 +947,10 @@ pub fn router_with_connector_transport(
             axum::routing::get(static_files::shared_domains::list).post(static_files::shared_domains::add),
         )
         .route(
+            "/api/domains/connection",
+            axum::routing::get(static_files::domains_connection::read).post(static_files::domains_connection::save),
+        )
+        .route(
             "/api/domains/{host}",
             axum::routing::post(static_files::shared_domains::check).delete(static_files::shared_domains::remove),
         )

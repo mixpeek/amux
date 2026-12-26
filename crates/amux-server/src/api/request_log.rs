@@ -3288,6 +3288,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/analytics/{p}/heatmap", methods: &["POST"] },
     RouteEntry { path: "/api/analytics/{p}/experiment", methods: &["POST"] },
     RouteEntry { path: "/api/domains", methods: &["GET", "POST"] },
+    RouteEntry { path: "/api/domains/connection", methods: &["GET", "POST"] },
     RouteEntry { path: "/api/domains/{host}", methods: &["POST", "DELETE"] },
     RouteEntry { path: "/api/page-links/{id}/domains", methods: &["GET", "POST"] },
     RouteEntry { path: "/api/page-links/{id}/domains/{host}", methods: &["POST", "DELETE"] },

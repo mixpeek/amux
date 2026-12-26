@@ -1,7 +1,10 @@
 // Domains (static_files/shared_domains.rs, domains.js): one list in Settings that
 // Scheduling and Analytics share. This server has no domain service, so a domain here is
 // the owner's own proxy: the requests a proxy would send go straight to the apps listener.
+import fs from 'node:fs';
 import https from 'node:https';
+import os from 'node:os';
+import path from 'node:path';
 import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
 
@@ -33,7 +36,7 @@ test('a domain is added once in Settings and opens the booking page or the analy
   expect(type.status).toBe(200);
   const settings = async () => {
     await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('domains'); });
-    await expect(page.locator('#settings-domains form')).toBeVisible();
+    await expect(page.locator('#settings-domains form').first()).toBeVisible();
   };
   const panel = page.locator('#settings-domains'), row = (host: string) => panel.locator(`[data-domain="${host}"]`);
   try {
@@ -51,7 +54,7 @@ test('a domain is added once in Settings and opens the booking page or the analy
     // A bad name says why, and is not added.
     await panel.locator('[name=host]').fill('not a domain');
     await panel.getByRole('button', { name: 'Add domain' }).click();
-    await expect(panel.locator('form [role=alert]')).toContainText('hostname');
+    await expect(panel.locator('form [role=alert]').first()).toContainText('hostname');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing pushes the page sideways').toBe(true);
     await page.screenshot({ path: info.outputPath('domains.png') });
 
@@ -100,6 +103,76 @@ test('a domain is added once in Settings and opens the booking page or the analy
     await cleanup('remove the domains and the event type', async () => {
       for (const h of [cal, ev, asked]) await api('/api/domains/' + h, 'DELETE');
       await api('/api/bookings/types/' + type.body.type.id, 'DELETE');
+    }, info);
+  }
+});
+
+test('Settings gives signatures, shared links and one app a domain, and holds how amux is reached', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const tag = info.project.name.replace(/[^a-z]/g, '') + Date.now().toString(36), sign = `sign-${tag}.example.com`, share = `share-${tag}.example.com`, own = `app-${tag}.example.com`;
+  await page.goto('/');
+  const base = page.url(), dir = fs.mkdtempSync(path.join(os.homedir(), 'domainsite-')); // amux's own folder is never published
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Site</title><h1>Site ' + tag + '</h1>');
+  const call = (p: string, m: string, body?: unknown) => page.evaluate(([a, b, c]) => (window as any)._pubAsPerson('e2e', () => (window as any).AmuxKit.call(a, b, c)), [p, m, body] as const);
+  const panel = page.locator('#settings-domains'), row = (host: string) => panel.locator(`[data-domain="${host}"]`);
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('domains'); });
+  await expect(panel.locator('form').first()).toBeVisible();
+  const link = await call('/api/page-links', 'POST', { kind: 'file', path: dir, title: 'Site ' + tag }) as any, made = link.link || link, id = made.id;
+  if (made.pending) await call(`/api/page-links/${id}/approve`, 'POST', {});
+  const was = await call('/api/domains/connection', 'GET') as any;
+  try {
+    // Opened again, so the new site is among the things a domain can open.
+    // Settings is in the address, so a reload opens it by itself.
+    await page.goto('/#settings=domains');
+    await page.reload();
+    await expect(panel.locator('form').first()).toBeVisible({ timeout: 15_000 });
+    const add = async (host: string, use: string) => {
+      await panel.locator('[name=host]').fill(host);
+      await panel.locator('[name=use]').selectOption(use);
+      await panel.getByRole('button', { name: 'Add domain' }).click();
+      await expect(row(host)).toBeVisible();
+      await expect(panel.locator('[name=host]')).toHaveValue('');
+    };
+    await expect(panel.locator(`[name=use] option[value="app:${id}"]`)).toHaveCount(1);
+    await add(sign, 'signatures');
+    await add(share, 'links');
+    await add(own, 'app:' + id);
+    await expect(row(own)).toContainText('App: Site ' + tag);
+
+    expect((await visit(base, sign, '/')).status).toBe(200);
+    expect((await visit(base, own, '/')).body.toString()).toContain('Site ' + tag);
+    expect((await visit(base, share, `/pub/${id}/`)).body.toString()).toContain('Site ' + tag);
+    expect((await visit(base, share, '/' + id)).headers.location).toBe(`/pub/${id}/`);
+    for (const [host, p] of [[sign, '/api/signatures'], [sign, `/pub/${id}/`], [share, '/'], [share, '/api/board'], [share, '/pub/sign/'], [own, '/api/board']]) expect((await visit(base, host, p)).status, host + p).toBe(404);
+
+    // Connection: saved here, and a wrong one says why. This server has no tunnel to turn on.
+    await panel.locator('[data-connection] summary').click();
+    // The list looks again every 8 s while a domain is on its way, and must not close what is open.
+    await expect(panel.locator('[name=address]')).toBeVisible();
+    await page.waitForResponse(r => new URL(r.url()).pathname === '/api/domains' && r.request().method() === 'GET', { timeout: 20_000 });
+    await page.waitForTimeout(300);
+    await expect(panel.locator('[name=address]')).toBeVisible();
+    await panel.locator('[name=address]').fill('amux.example.com');
+    await panel.locator('[data-connection]').getByRole('button', { name: 'Save' }).click();
+    await expect(panel.locator('[data-connection] [role=alert]')).toContainText('https://');
+    await panel.locator('[name=address]').fill('https://amux.example.com');
+    await panel.locator('[data-connection]').getByRole('button', { name: 'Save' }).click();
+    await expect.poll(async () => ((await call('/api/domains/connection', 'GET')) as any).address).toBe('https://amux.example.com');
+    await expect(panel.locator('[data-tunnel]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing pushes the page sideways').toBe(true);
+    await page.screenshot({ path: info.outputPath('outbound.png'), fullPage: true });
+
+    // An app's domain is removed here too, not only on the app.
+    await row(own).getByRole('button', { name: 'Remove ' + own }).click();
+    await page.locator('#modal-backdrop button', { hasText: 'Remove' }).click();
+    await expect(row(own)).toHaveCount(0);
+    expect((await visit(base, own, '/')).body.toString()).not.toContain('Site ' + tag);
+  } finally {
+    await cleanup('remove the domains, the site and the address', async () => {
+      for (const h of [sign, share]) await call('/api/domains/' + h, 'DELETE').catch(() => {});
+      await call('/api/domains/connection', 'POST', { address: was.address || '' });
+      await call('/api/page-links/' + id, 'DELETE');
+      fs.rmSync(dir, { recursive: true, force: true });
     }, info);
   }
 });

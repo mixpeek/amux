@@ -31,7 +31,10 @@ use tower::ServiceExt;
 
 pub(crate) const SCHEDULING: &str = "scheduling";
 pub(crate) const ANALYTICS: &str = "analytics";
-const USES: [&str; 2] = [SCHEDULING, ANALYTICS];
+pub(crate) const SIGNATURES: &str = "signatures";
+/// Everything shared with a public link: apps, APIs, sites and files with no domain of their own.
+pub(crate) const LINKS: &str = "links";
+const USES: [&str; 4] = [SCHEDULING, ANALYTICS, SIGNATURES, LINKS];
 const MAX: usize = 50;
 /// Answered on every domain here, so amux can tell a name that reaches it from one that does not.
 const PROOF_PATH: &str = "/.well-known/amux-domain";
@@ -166,8 +169,15 @@ pub(crate) async fn list(State(_): State<AppState>) -> Response {
         tracing::info!(changed = ?news, saved = saved.is_ok(), measured = true, n_considered = mine.len(), verdict = "domain_status", "domains changed state");
     }
     let mut rows: Vec<Value> = mine.iter().zip(&seen).map(|(e, (v, _))| row(e, v)).collect();
-    for l in public_links::load(&home) {
-        rows.extend(l.domains.iter().map(|d| json!({ "host": d.host, "url": format!("https://{}/", d.host), "use": "app", "status": d.status, "app": { "id": l.id, "title": l.title }, "records": [] })));
+    let links = public_links::load(&home);
+    let theirs = futures::future::join_all(links.iter().map(|l| super::domains::rows(&home, l))).await;
+    for (l, seen) in links.iter().zip(theirs) {
+        let app = json!({ "id": l.id, "title": l.title });
+        rows.extend(seen.into_iter().map(|mut v| { v["use"] = json!("app"); v["app"] = app.clone(); v }));
+        // Its worker asked, and nobody has said yes. One still waiting to be public is decided in Apps.
+        for h in l.domains_requested.iter().filter(|_| l.is_live()) {
+            rows.push(json!({ "host": h, "url": format!("https://{h}/"), "use": "app", "status": "asked", "asked": true, "added_by": l.worker_of(), "app": app, "records": [] }));
+        }
     }
     let n = rows.len();
     Json(json!({ "domains": rows, "service": service(&home).is_some(), "suffix": suffix(&home), "measured": true, "n_considered": n })).into_response()
@@ -193,7 +203,7 @@ pub(crate) async fn add(State(state): State<AppState>, headers: HeaderMap, body:
     let home = crate::config::amux_home();
     let host = match parse_host(&home, &b.host) { Ok(h) => h, Err(e) => return bad(StatusCode::BAD_REQUEST, &e) };
     if !USES.contains(&b.used_for.as_str()) {
-        return bad(StatusCode::BAD_REQUEST, "a domain opens \"scheduling\" or \"analytics\"; an app's domain is added on the app");
+        return bad(StatusCode::BAD_REQUEST, "a domain opens \"scheduling\", \"analytics\", \"signatures\" or \"links\"; one app's domain is added at /api/page-links/<id>/domains");
     }
     let name = match clean_name(if b.used_for == SCHEDULING { &b.name } else { "" }) { Ok(n) => n, Err(e) => return bad(StatusCode::BAD_REQUEST, &e) };
     let person = person_of(&state, &headers);
@@ -304,6 +314,13 @@ fn inside(e: &Entry, path: &str) -> Option<String> {
             })
         }
         ANALYTICS => Some(if path.starts_with("/pub/t/") { path.into() } else { format!("/pub/t{path}") }),
+        SIGNATURES => Some(if path.starts_with("/pub/sign/") { path.into() } else { format!("/pub/sign{path}") }),
+        // Under /pub/, where a shared app is boxed in: these share one address, so none may act as another.
+        LINKS => {
+            let rest = path.strip_prefix("/pub/")?;
+            let id = rest.split('/').next().unwrap_or("");
+            (public_links::valid_id(id) && !public_links::RESERVED_NAMES.contains(&id)).then(|| path.into())
+        }
         _ => None,
     }
 }
@@ -319,6 +336,10 @@ fn public_router() -> Option<Router> {
 }
 fn routes() -> Router<AppState> {
     crate::api::bookings::public_routes().merge(crate::api::analytics::public_routes(&crate::config::amux_home()))
+        .merge(crate::api::signatures::public_routes())
+        .route("/pub/{id}", axum::routing::any(public_links::serve_routed))
+        .route("/pub/{id}/", axum::routing::any(public_links::serve_routed))
+        .route("/pub/{id}/{*rest}", axum::routing::any(public_links::serve_routed))
 }
 
 /// The apps listener's answer for a host on this list; `Err` hands the request on.
@@ -343,7 +364,14 @@ async fn serve(app: Router, e: &Entry, req: Request<Body>) -> Response {
     if !e.name.is_empty() && parts.uri.path().trim_matches('/') == e.name {
         return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, "/")]).into_response();
     }
-    let Some(to) = inside(e, parts.uri.path()) else { return public_links::not_found() };
+    let Some(to) = inside(e, parts.uri.path()) else {
+        // A shared link's short form: `/demo` and `/demo/x` open `/pub/demo/x`.
+        let long = format!("/pub{}{}", parts.uri.path(), if parts.uri.path().matches('/').count() < 2 { "/" } else { "" });
+        return match e.used_for == LINKS && !parts.uri.path().starts_with("/pub") && inside(e, &long).is_some() {
+            true => (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, format!("{long}{}", parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default()))]).into_response(),
+            false => public_links::not_found(),
+        };
+    };
     let q = parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default();
     let Ok(uri) = format!("{to}{q}").parse::<Uri>() else { return public_links::not_found() };
     parts.uri = uri;
@@ -383,6 +411,11 @@ mod tests {
         // Without a name, two parts are nobody's.
         assert_eq!(inside(&on(SCHEDULING, "c.example.com", ""), "/ada/30"), None);
         let a = on(ANALYTICS, "e.example.com", "");
+        let s = on(SIGNATURES, "sign.example.com", "");
+        assert_eq!((inside(&s, "/").as_deref(), inside(&s, "/pub/sign/api/open").as_deref()), (Some("/pub/sign/"), Some("/pub/sign/api/open")));
+        let l = on(LINKS, "share.example.com", "");
+        assert_eq!(inside(&l, "/pub/demo/x").as_deref(), Some("/pub/demo/x"));
+        for no in ["/", "/api/board", "/pub/", "/pub/sign/", "/pub/t/a.js", "/pub/book/30", "/pub/api/board", "/pub/../api/board"] { assert_eq!(inside(&l, no), None, "{no}"); }
         assert_eq!((inside(&a, "/a.js").as_deref(), inside(&a, "/pub/t/batch/").as_deref()), (Some("/pub/t/a.js"), Some("/pub/t/batch/")));
     }
 
@@ -395,6 +428,16 @@ mod tests {
         assert_eq!(ask(e.clone(), "/a.js").await, StatusCode::OK);
         for p in ["/api/analytics", "/api/board", "/pub/t/../../api/board", "/pub/book/", "/"] {
             assert_eq!(ask(e.clone(), p).await, StatusCode::NOT_FOUND, "{p}");
+        }
+        let s = on(SIGNATURES, "sign.example.com", "");
+        assert_eq!(ask(s.clone(), "/").await, StatusCode::OK);
+        for p in ["/api/signatures", "/pub/t/a.js", "/pub/book/"] {
+            assert_eq!(ask(s.clone(), p).await, StatusCode::NOT_FOUND, "{p}");
+        }
+        let l = on(LINKS, "share.example.com", "");
+        assert_eq!(ask(l.clone(), "/demo").await, StatusCode::TEMPORARY_REDIRECT);
+        for p in ["/", "/api/board", "//evil.example/x", "/pub/sign/", "/pub/nobody-has-this/"] {
+            assert_eq!(ask(l.clone(), p).await, StatusCode::NOT_FOUND, "{p}");
         }
         let c = on(SCHEDULING, "cal.example.com", "ada");
         assert_eq!(ask(c.clone(), "/ada/30").await, StatusCode::OK);

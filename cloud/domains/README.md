@@ -1,10 +1,10 @@
 # Custom domains for amux apps
 
-An app, a booking page or the analytics address can have its own domain. **Settings > Domains**
-lists them all and adds one for the booking page or analytics; Scheduling and Analytics show the
-same panel. An app published from amux can have its own address: a name under the server's domain
-(`acme.sandbox.example.com`) or a domain its owner already has (`app.acme.com`). It is set per
-app, in **Apps > Manage > Domains**, or asked for with `amux publish ... --domain <host>`.
+Anything the public can open can have its own domain: an app, an API, a site, the booking page,
+signatures, analytics, or every shared link at once. **Settings > Domains** lists and adds them
+all; Scheduling, Analytics and Signatures show the same panel for their own. An app published from amux can have its own address: a name under the server's domain
+(`acme.sandbox.example.com`) or a domain its owner already has (`app.acme.com`). It is set
+there, in **Apps > Manage > Domains**, or asked for with `amux publish ... --domain <host>`.
 
 ## How it works
 
@@ -35,11 +35,13 @@ works as it does on a public server.
 
 ```bash
 cloud/domains/deploy.sh tunnel desktop =cal.example.com =e.example.com   # `=`: one exact name
-cloud/domains/tunnel.sh ~/.amux/cloud/tunnel-desktop.token               # keeps it running
 ```
 
-The first needs a token with **Account > Cloudflare Tunnel > Edit**. The second needs
-`cloudflared`, and runs it as its own service so a deploy never drops a visitor. A machine that is
+Then paste the token from `~/.amux/cloud/tunnel-desktop.token` in **Settings > Domains >
+Connection** and turn the tunnel on.
+
+The first needs a token with **Account > Cloudflare Tunnel > Edit**. That runs
+`cloudflared`, which must be installed, as its own service so a deploy never drops a visitor. A machine that is
 asleep answers nobody, so use a server for anything that must always be up. The apps inside amux
 (`/app/`) are refused at the tunnel.
 
@@ -61,7 +63,8 @@ cloud/domains/deploy.sh enroll sandbox sandbox.example.com sandbox.example.com d
 ```
 
 That deploys the Worker at `domains.<zone>` and writes the server's key to
-`~/.amux/cloud/domains-<name>.key`. In that server's `~/.amux/server.env`:
+`~/.amux/cloud/domains-<name>.key`. In that amux, **Settings > Domains > Connection**
+takes the address, the key and the suffix. The same settings in its `~/.amux/server.env`:
 
 ```bash
 AMUX_DOMAINS_URL=https://domains.example.com
