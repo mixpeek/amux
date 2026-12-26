@@ -7,7 +7,7 @@ import { test, expect } from './fixtures';
 async function open(page: any, section = '') {
   await page.goto('/');
   await page.evaluate((s: string) => { (window as any).switchView('analytics'); return (window as any)._analyticsEnter(s); }, section);
-  await expect(page.locator('.ck h1')).toHaveText('Analytics');
+  await expect(page.locator('#analytics-view .ck h1')).toHaveText('Analytics');
 }
 
 test('a site sends events and the owner reads them, saves a funnel and flips a flag', async ({ page, browser }, info) => {
@@ -48,8 +48,8 @@ test('a site sends events and the owner reads them, saves a funnel and flips a f
   await expect(page.locator('[data-answer]')).toContainText('2. signed_up');
   await expect(page.locator('[data-answer]')).toContainText('100.0% of the step before');
   await page.screenshot({ path: info.outputPath('funnel.png'), fullPage: true });
-  await page.locator('.ck').getByLabel('Name', { exact: true }).fill('Sign-up funnel');
-  await page.locator('.ck').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#analytics-view .ck').getByLabel('Name', { exact: true }).fill('Sign-up funnel');
+  await page.locator('#analytics-view .ck').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#analytics-view')).toBeVisible();
   await expect.poll(() => page.evaluate(async (id: string) => (await (window as any).AmuxKit.call('/api/analytics/' + id + '/saved?kind=insight')).saved.length, p.id)).toBe(1);
 
@@ -96,7 +96,7 @@ test('a website is connected by its address, and is not confirmed until it carri
   expect([made.site, made.repo]).toEqual([site, 'acme/shop']);
   await page.evaluate((id: string) => { localStorage.setItem('amux_analytics_project', id); (window as any).AmuxAnalytics.pick(id); }, made.id);
   await open(page, 'setup');
-  await expect(page.locator('.ck h2', { hasText: site })).toBeVisible();
+  await expect(page.locator('#analytics-view .ck h2', { hasText: site })).toBeVisible();
   await page.getByRole('button', { name: 'Check my site' }).click();
   await expect(page.getByText('could not be checked')).toBeVisible();
   await expect(page.getByText('Not confirmed yet')).toBeVisible();

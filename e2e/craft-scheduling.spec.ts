@@ -6,7 +6,7 @@ import { test, expect } from './fixtures';
 async function open(page: any, section = '') {
   await page.goto('/');
   await page.evaluate((s: string) => { (window as any).switchView('craft'); (window as any)._craftGo('scheduling', s); }, section);
-  await expect(page.locator('.ck h1')).toHaveText('Scheduling');
+  await expect(page.locator('#craft-view .ck h1')).toHaveText('Scheduling');
 }
 async function pickFirst(guest: any) {
   const day = guest.locator('.d.on').first();
@@ -67,7 +67,7 @@ test('an event type is made, booked, moved and canceled', async ({ page, browser
   await guest.getByRole('button', { name: 'Cancel this meeting' }).click();
   await expect(guest.locator('h1')).toHaveText('Canceled');
   await open(page, 'meetings');
-  await expect(page.locator('.ck')).not.toContainText('Loading…');
+  await expect(page.locator('#craft-view .ck')).not.toContainText('Loading…');
   await expect(row).toHaveCount(0);
   expect(errors).toEqual([]);
   await ctx.close();
@@ -77,7 +77,7 @@ test('hours change what can be booked, and a page that is off is closed', async 
   await open(page);
   const made = await page.evaluate(async (n: string) => (await (window as any).AmuxKit.call('/api/bookings/types', 'POST', { name: n, place: 'phone', active: true, notice: 0 })).type, 'Hours ' + info.project.name + Date.now().toString(36));
   await open(page, 'hours');
-  await page.locator('.ck').getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await page.locator('#craft-view .ck').getByRole('button', { name: 'Edit', exact: true }).first().click();
   await expect(page.locator('.ck-dialog .ck-hours')).not.toHaveCount(0);
   await page.screenshot({ path: info.outputPath('hours.png') });
   await page.keyboard.press('Escape');
