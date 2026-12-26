@@ -555,6 +555,14 @@ extension AppDelegate {
         let target = keyPage ?? controllers.first { $0.window?.isVisible == true } ?? openWindow(url: nil, frame: nil)
         let from = target.serverOrigin?.absoluteString ?? "none"
         NSLog("amux-desktop: verdict=connection_switch source=%@ target=%@ from=%@", source, url, from)
+        // The same rule as the page's own switcher: the tab that has that server, or a new one, and nothing reloaded.
+        if let u = URL(string: normalized(url) + "/?_sync="), switchServer(to: u, method: "GET", from: target) {
+            config = loadConfig()
+            config.lastUrl = normalized(url)
+            saveConfig(config)
+            activateApp()
+            return
+        }
         connect(to: url, in: target)
         activateApp()
         target.window?.makeKeyAndOrderFront(nil)

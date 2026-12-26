@@ -15326,3 +15326,6 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #settings-team-section .btn[hidden] { display: none; }
 .strict-list { margin: var(--space-1) 0 var(--space-1-5); padding-left: var(--space-4); font-size: var(--fs-sm); color: var(--dim); }
 .strict-list.strict-stop { color: var(--red); }
+#server-going { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + var(--space-3)); transform: translateX(-50%); z-index: 10000; padding: var(--space-2) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--card); color: var(--text); font-size: var(--fs-md); box-shadow: 0 6px 24px color-mix(in srgb, var(--shade) 24%, transparent); }
+.ws-key { margin-left: auto; padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--dim); font: inherit; font-size: var(--fs-2xs); }
+@media (pointer: coarse) { .ws-key { display: none; } }

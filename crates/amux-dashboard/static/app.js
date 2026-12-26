@@ -3556,6 +3556,8 @@ function _connectionEntries(list) {
 
 // ── Instance (connection) switcher ─────────────────────────────────────────
 const _CONNECTIONS_KEY = 'amux_connections';
+// When each server was last signed in to from here (_serverGo). Up here because the page reads them as it starts.
+const _CONN_SIGNED_KEY = 'amux_conn_signed', _CONN_TRIED_KEY = 'amux_conn_tried', _CONN_SIGNED_FOR = 14 * 86400e3;
 
 function _loadConnections() {
   try {
@@ -57880,14 +57882,14 @@ function _wsMenu(e) {
   e.stopPropagation();
   if (document.getElementById('ws-menu')) { _wsMenuClose(true); return; }
   const btn = document.getElementById('ws-btn'), here = location.origin, limited = _memberLimited();
-  const row = (act, icon, label, cur, note) => '<div class="card-menu-item" role="' + (cur === undefined ? 'menuitem' : 'menuitemradio') + '"' + (cur === undefined ? '' : ' aria-checked="' + !!cur + '"')
-    + ' tabindex="-1" data-act="' + esc(act) + '"><span class="mi">' + (cur ? _icon('check') : icon ? _icon(icon) : '') + '</span><span class="ws-t"' + (note ? ' title="' + esc(note) + '"' : '') + '>' + esc(label) + '</span></div>';
+  const row = (act, icon, label, cur, note, key) => '<div class="card-menu-item" role="' + (cur === undefined ? 'menuitem' : 'menuitemradio') + '"' + (cur === undefined ? '' : ' aria-checked="' + !!cur + '"')
+    + ' tabindex="-1" data-act="' + esc(act) + '"><span class="mi">' + (cur ? _icon('check') : icon ? _icon(icon) : '') + '</span><span class="ws-t"' + (note ? ' title="' + esc(note) + '"' : '') + '>' + esc(label) + '</span>' + (key ? '<kbd class="ws-key">' + key + '</kbd>' : '') + '</div>';
   const conns = _loadConnections(), listed = conns.some(c => _wsBare(c.url) === here);
   const [who, role] = _wsWho();
   let html = '<div class="ws-me"><b>' + esc(who) + '</b><span>' + esc(role) + '</span></div>';
   if (_gatewayOrgs.length > 1) html += '<div class="ws-sec">Workspaces</div>' + _gatewayOrgs.map(o => row('org:' + o.id, '', _wsOrgName(o), !!o.active)).join('');
   html += '<div class="ws-sec">Servers</div>' + (listed ? '' : row('here', '', _wsServerName(), true, here))
-    + conns.map((c, i) => row('srv:' + i, '', c.name === new URL(c.url).host ? c.name.split('.')[0] : c.name, _wsBare(c.url) === here, c.url)).join('')
+    + conns.map((c, i) => row('srv:' + i, '', _serverShort(c), _wsBare(c.url) === here, c.url, i < 9 ? i + 1 : '')).join('')
     + (limited ? '' : row('add', 'plus', 'Add a server'));
   html += '<div class="card-menu-sep"></div>' + row('settings', 'settings', limited ? 'Settings' : 'Workspace settings')
     + (_wsAccountUrl() ? row('billing', 'user', 'Account and billing') : '')
@@ -57911,6 +57913,7 @@ function _wsMenu(e) {
     if (to !== undefined) { ev.preventDefault(); items[(to + items.length) % items.length].focus(); }
     else if (ev.key === 'Escape' || ev.key === 'Tab') { ev.preventDefault(); ev.stopPropagation(); _wsMenuClose(true); }
     else if ((ev.key === 'Enter' || ev.key === ' ') && at >= 0) { ev.preventDefault(); go(items[at].dataset.act); }
+    else if (/^[1-9]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && conns[ev.key - 1]) { ev.preventDefault(); go('srv:' + (ev.key - 1)); }
   });
   document.body.appendChild(m);
   const b = btn.getBoundingClientRect();
@@ -75280,6 +75283,8 @@ function _getSavedServers() {
 }
 function _saveServers(list) { localStorage.setItem('amux_servers', JSON.stringify(_connectionEntries(list))); }
 
+// A name can hold any letter; a payload from an older server is plain ASCII, which reads the same way.
+function _syncRead(raw) { const t = atob(raw); try { return JSON.parse(decodeURIComponent(escape(t))); } catch (e) { return JSON.parse(t); } }
 // Bootstrap: migrate amux_servers → amux_connections (one-time), then read ?_sync=
 (function _bootstrapFromUrl() {
   // Migrate legacy amux_servers into amux_connections (dedupe by URL)
@@ -75299,9 +75304,10 @@ function _saveServers(list) { localStorage.setItem('amux_servers', JSON.stringif
 
   const params = new URLSearchParams(location.search);
   const raw = params.get('_sync');
-  if (!raw) return;
+  if (!raw) { _serverBack(''); return; }
   try {
-    const data = JSON.parse(atob(raw));
+    const data = _syncRead(raw);
+    _serverBack(typeof data.up === 'string' ? data.up : '');
     // Merge server list (dedupe by URL) into connections
     if (Array.isArray(data.servers)) {
       const conns = _loadConnections();
@@ -75400,43 +75406,58 @@ function removeServer(idx) {
 // Called from server list <a> onclick — handles PWA cross-origin navigation
 function _switchServerUrl(idx, evt) {
   evt && evt.preventDefault();
-  const servers = _loadConnections();
-  const s = servers[idx];
-  if (!s) return;
-  const currentOrigin = location.origin;
-  const allServers = [...servers];
-  if (!allServers.some(srv => srv.url.replace(/\/+$/, '') === currentOrigin)) {
-    allServers.push({ name: location.host, url: currentOrigin });
-  }
-  const payload = btoa(JSON.stringify({
-    servers: allServers,
-    deviceName: localStorage.getItem('amux_device_name') || ''
-  }));
-  const url = s.url.replace(/\/+$/, '') + '/?_sync=' + encodeURIComponent(payload);
-  const login = _connLoginFor(s.url);
-  if (login) { _connSignInAndGo(s.url, login, '/?_sync=' + encodeURIComponent(payload)); return; }
-  location.href = url;
+  _serverGo(idx);
 }
+function switchServer(idx) { _serverGo(idx); }
 
-function switchServer(idx) {
-  const servers = _loadConnections();
-  const s = servers[idx];
-  if (!s) return;
-  // Ensure current server is in the list we pass so the destination can switch back
-  const currentOrigin = location.origin;
-  const allServers = [...servers];
-  if (!allServers.some(srv => srv.url.replace(/\/+$/, '') === currentOrigin)) {
-    allServers.push({ name: location.host, url: currentOrigin });
-  }
-  const payload = btoa(JSON.stringify({
-    servers: allServers,
-    deviceName: localStorage.getItem('amux_device_name') || ''
-  }));
-  const url = s.url + '/?_sync=' + encodeURIComponent(payload);
-  const login = _connLoginFor(s.url);
-  if (login) { _connSignInAndGo(s.url, login, '/?_sync=' + encodeURIComponent(payload)); return; }
-  location.href = url;
+// EVERY SWITCH GOES THROUGH HERE. The other server's page comes from this device's own copy, so what a switch costs is what
+// is done around it: signing in again on each one, with a password check there and a redirect back, was most of it for a
+// server behind a sign-in door. Its cookie lasts 30 days, so a sign-in is sent only when there may be none.
+function _connSigned() { try { return JSON.parse(localStorage.getItem(_CONN_SIGNED_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function _connSignedSet(origin, at) {
+  const all = _connSigned();
+  if (at) all[origin] = at; else delete all[origin];
+  try { localStorage.setItem(_CONN_SIGNED_KEY, JSON.stringify(all)); } catch (e) { console.warn('[servers] storage unwritable', e); }
 }
+function _serverGo(idx) {
+  const servers = _loadConnections(), s = servers[idx];
+  if (!s || _wsBare(s.url) === location.origin) return;
+  // This server is in the list we pass, so the destination can switch back. `up` says this page works: it is how the server
+  // we came from learns that going without a sign-in was right.
+  const all = servers.some(x => _wsBare(x.url) === location.origin) ? servers : [...servers, { name: location.host, url: location.origin }];
+  const next = '/?_sync=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({ servers: all, deviceName: localStorage.getItem('amux_device_name') || '', up: location.origin })))));
+  const login = _connLoginFor(s.url), origin = new URL(s.url).origin, signed = Date.now() - (_connSigned()[origin] || 0) < _CONN_SIGNED_FOR;
+  _serverGoing(s);
+  amuxTrack('server_switch', { verdict: !login ? 'plain' : signed ? 'sign_in_skipped' : 'signs_in', measured: true, n_considered: servers.length });
+  if (login && !signed) { _connSignedSet(origin, Date.now()); _connSignInAndGo(s.url, login, next); return; }
+  if (login) { try { localStorage.setItem(_CONN_TRIED_KEY, origin); } catch (e) { console.warn('[servers] storage unwritable', e); } }
+  location.href = _wsBare(s.url) + next;
+}
+// Back here from a server we went to without signing in. If it did not say that it was up, it had asked for a sign-in: send
+// one next time.
+function _serverBack(up) {
+  try {
+    const tried = localStorage.getItem(_CONN_TRIED_KEY);
+    if (!tried) return;
+    localStorage.removeItem(_CONN_TRIED_KEY);
+    if (up !== tried) _connSignedSet(tried, 0);
+  } catch (e) { console.warn('[servers] storage unreadable', e); }
+}
+addEventListener('pageshow', e => { if (e.persisted) { document.getElementById('server-going')?.remove(); _serverBack(''); } });
+// The Mac app showed the other server in a tab of its own, so this page is still here and still works.
+function _serverStayed() {
+  document.getElementById('server-going')?.remove();
+  try { localStorage.removeItem(_CONN_TRIED_KEY); } catch (e) { console.warn('[servers] storage unwritable', e); }
+}
+// Said at once: the press is answered here, whatever the other server takes. Gone by itself if the switch never happens.
+function _serverGoing(s) {
+  document.getElementById('server-going')?.remove();
+  const d = document.createElement('div');
+  d.id = 'server-going'; d.setAttribute('role', 'status'); d.textContent = 'Switching to ' + _serverShort(s) + '…';
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 12000);
+}
+function _serverShort(c) { try { return c.name && c.name !== new URL(c.url).host ? c.name : new URL(c.url).host.split('.')[0]; } catch (e) { return c.name || c.url; } }
 
 // ═══════ SETTINGS DROPDOWN ═══════
 // Trimming on every file write would run a full-store scan per open. Throttled
@@ -102059,6 +102080,7 @@ function _cmdkActions() {
     { title: 'New schedule', sub: 'Run a prompt or command on a timer', run: () => { switchView('scheduler'); openSchedModal(); } },
     { title: 'New scratchpad note', sub: 'Scratchpad', run: () => { switchView('scratchpad'); _scratchpadNewNote(); } },
     { title: 'Clipboard history', sub: 'What you copied on this Mac; copy any of it again', run: () => openClipboardHistory() },
+    ..._loadConnections().flatMap((c, i) => _wsBare(c.url) === location.origin ? [] : [{ title: 'Switch to ' + _serverShort(c), sub: 'Server, ' + c.url.replace(/^https?:\/\//, ''), run: () => _serverGo(i) }]),
     { title: 'Settings', sub: 'Dashboard settings', run: () => toggleSettings() },
     { title: 'Toggle light / dark mode', sub: 'Theme', run: () => toggleTheme() },
     // Last, so the index-based ids above keep their recent/frequent history.

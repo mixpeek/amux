@@ -1134,6 +1134,13 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // data: belong to this page, never to another app.
         // A sign-in proxy's login, and every hop it takes until the server
         // again, stays here too (SigninSite, inSignin).
+        // The page's server switcher: the tab that has that server is shown, whole and at once, and this page stays alive
+        // behind it. Loading the other server here instead threw this one away on every switch.
+        if navigationAction.targetFrame?.isMainFrame ?? false, app?.switchServer(to: url, method: navigationAction.request.httpMethod ?? "GET", from: self) ?? false {
+            webView.evaluateJavaScript("window._serverStayed && _serverStayed()", completionHandler: nil)
+            decisionHandler(.cancel)
+            return
+        }
         if navigationAction.targetFrame?.isMainFrame ?? true, url.scheme == "https" || url.scheme == "http" {
             hopURL = url
             if app?.isServerURL(url) ?? false {
@@ -1588,6 +1595,36 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             w.addTabbedWindow(nw, ordered: .above)
             nw.makeKeyAndOrderFront(nil)
         }
+    }
+
+    /// Show another saved server for a switch asked for in `c`'s page. True when a tab took it, so the page must not load.
+    /// A tab that has that server is shown; without one, a new tab opens beside this one, and the next switch finds it.
+    /// A switch that signs in first is a form, whose contents a web view does not hand over: with no tab for that server it
+    /// loads in place, as before. So does one in a pane of a grid, whose place is the point of it.
+    func switchServer(to url: URL, method: String, from c: DashboardWindowController) -> Bool {
+        let get = method.uppercased() == "GET"
+        let asked = get ? (url.query ?? "").contains("_sync=") : url.path == "/_door/login"
+        guard asked, isSavedServer(url), let to = switchServerKey(url.absoluteString), let here = c.serverOrigin,
+              switchServerKey(here.absoluteString) != to, c.paneHost == nil, c.grid == nil else { return false }
+        let t0 = Date()
+        if let t = controllers.first(where: { $0 !== c && $0.paneHost == nil && $0.grid == nil && !$0.inSignin
+            && $0.serverOrigin.flatMap { switchServerKey($0.absoluteString) } == to }) {
+            t.window?.makeKeyAndOrderFront(nil)
+            t.loadDeferred("server_switch")
+            dlog("verdict=server_switch_tab_shown host=\(url.host ?? "-") ms=\(Int(-t0.timeIntervalSinceNow * 1000)) tabs=\(controllers.count)")
+            return true
+        }
+        guard get, !frozen("server_switch"), let w = c.window else { return false }
+        let n = DashboardWindowController(app: self, frame: w.frame, configuration: nil)
+        controllers.append(n)
+        n.load(url)
+        if let nw = n.window {
+            w.addTabbedWindow(nw, ordered: .above)
+            nw.makeKeyAndOrderFront(nil)
+        }
+        saveWindowsSoon()
+        dlog("verdict=server_switch_tab_opened host=\(url.host ?? "-") tabs=\(controllers.count)")
+        return true
     }
 
     func windowClosed(_ c: DashboardWindowController) {
