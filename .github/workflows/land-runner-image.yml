@@ -1,40 +1,34 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  put:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - run: echo "T=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: { path: '${{ runner.temp }}/warm', key: mac-server-none, restore-keys: mac-server- }
+      - run: |
+          echo "RESULT cache_restore secs=$(( $(date +%s) - T ))"; ls -la $RUNNER_TEMP/warm; mkdir t; tar -I 'zstd -T0' -xf $RUNNER_TEMP/warm/target.tar.zst -C t; cd t/target
+          for d in $(find . -type d -path '*/deps' -o -type d -path '*/incremental' | sort); do echo "DIR $d $(du -sm $d | cut -f1) MB"; done
+          for d in */deploy/deps deploy/deps; do [ -d $d ] && ls $d | sed -nE 's/^(lib)?(amux_server|amux_dashboard|amux_core|rmux)-([0-9a-f]{16}).*/\2 \3/p' | sort | uniq -c | while read n c h; do echo "GEN $d $c $h files=$n mb=$(du -cm $d/*$c-$h* | tail -1 | cut -f1) newest=$(ls -t --time-style=full-iso -l $d/*$c-$h* | head -1 | awk '{print $6,$7}' | cut -c1-16)"; done; done
+          for d in */deploy/incremental deploy/incremental; do [ -d $d ] && du -sm $d/* | sed "s|^|INC |"; done
+          echo "T=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: store-test, path: '${{ runner.temp }}/warm', compression-level: 0, retention-days: 1 }
+      - run: echo "RESULT artifact_upload secs=$(( $(date +%s) - T ))"
+  get:
+    needs: put
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - run: echo "T=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: store-test, path: '${{ runner.temp }}/a' }
+      - run: echo "RESULT artifact_download secs=$(( $(date +%s) - T ))"; echo "T=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: { path: '${{ runner.temp }}/warm', key: mac-server-none, restore-keys: mac-server- }
+      - run: echo "RESULT cache_restore_again secs=$(( $(date +%s) - T ))"; ls -la $RUNNER_TEMP/a $RUNNER_TEMP/warm
