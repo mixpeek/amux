@@ -126,11 +126,6 @@ pub fn opened_by_a_page(id: &str) -> bool {
     with(|w| w.by_id.contains_key(id))
 }
 
-/// The target a page's DevTools address names (`…/devtools/page/<id>`).
-pub fn target_of(ws_url: &str) -> &str {
-    ws_url.rsplit('/').next().unwrap_or("")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

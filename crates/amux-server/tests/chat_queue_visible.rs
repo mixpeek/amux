@@ -34,7 +34,8 @@ async fn call(app: &axum::Router, method: &str, path: &str, body: Option<Value>)
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 sid=""
 while [ $# -gt 0 ]; do
-  case "$1" in --session-id|--resume) sid="$2"; shift;; esac
+  # Before the first turn the server asks for --help, with no prompt: that is not a turn's start.
+  case "$1" in --session-id|--resume) sid="$2"; shift;; --help) exit 0;; esac
   shift
 done
 input=$(cat)
