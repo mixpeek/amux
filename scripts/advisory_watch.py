@@ -268,12 +268,39 @@ def is_malware(vid: str, vuln: dict) -> bool:
     )
 
 
+def ssh_url(url: str) -> str | None:
+    """The SSH form of a GitHub HTTPS remote, or None for anything else."""
+    m = re.fullmatch(r"https://(?:[^@/\s]+@)?github\.com/([^/\s]+/[^/\s]+?)(?:\.git)?/?", url.strip())
+    return f"git@github.com:{m[1]}.git" if m else None
+
+
+def fetch_main(repo: Path) -> None:
+    """Fetch origin/main; if HTTPS fails, retry once over SSH.
+
+    On 2026-12-26 the macOS keychain hung, so the HTTPS credential helper could
+    not answer and amux-GTM's fetch failed every run, while SSH (which this
+    machine's key serves, and which amux's own remote uses) worked."""
+    try:
+        git(repo, "fetch", "-q", "origin", "main")
+        return
+    except CouldNotRun as first:
+        alt = ssh_url(git(repo, "remote", "get-url", "origin"))
+        if not alt:
+            raise
+        try:
+            git(repo, "fetch", "-q", alt, "+main:refs/remotes/origin/main")
+        except CouldNotRun:
+            raise first from None
+        print(f"advisory watch: {repo.name}: HTTPS fetch failed ({first}); fetched over SSH instead",
+              file=sys.stderr)
+
+
 def collect() -> dict:
     where: dict[tuple[str, str, str], dict[str, bool]] = {}
     unpinned: dict[str, list[str]] = {}
     files = 0
     for repo in REPOS:
-        git(repo, "fetch", "-q", "origin", "main")
+        fetch_main(repo)
         tree = git(repo, "ls-tree", "-r", "--name-only", "origin/main").splitlines()
         tree = [f for f in tree if "node_modules/" not in f]
         for need in REQUIRED:

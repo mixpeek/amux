@@ -112,6 +112,14 @@ NPM = json.dumps(
 
 
 def main():
+    # A failed HTTPS fetch from GitHub retries over SSH (2026-12-26 keychain hang).
+    su = advisory_watch.ssh_url
+    check("ssh form of a GitHub https remote", su("https://github.com/mixpeek/amux-GTM.git") == "git@github.com:mixpeek/amux-GTM.git")
+    check("ssh form without .git", su("https://github.com/o/r") == "git@github.com:o/r.git")
+    check("ssh form drops a user", su("https://x@github.com/o/r.git") == "git@github.com:o/r.git")
+    check("no ssh form for another host", su("https://gitlab.com/o/r.git") is None)
+    check("no ssh form for a path remote", su("/tmp/origin.git") is None)
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
