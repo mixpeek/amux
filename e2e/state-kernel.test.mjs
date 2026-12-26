@@ -368,6 +368,26 @@ test('an acknowledged unknown receipt is polled for ten minutes, then left alone
   assert.equal(ledger.get(r.id).phase,'unknown','the receipt keeps its own record');
   assert.equal(verdicts.filter(v=>v==='interaction_poll_abandoned').length,1);
 });
+test('a message queued for days is read ever less often, and its delivery is still seen', async () => {
+  let t=1_000_000_000;
+  const ledger=createInteractions({now:()=>t});
+  const r=ledger.accept({command:command(),request:{method:'POST'}});
+  await ledger.acknowledge(r.id,new Response('{}',{status:200,headers:{'content-type':'application/json'}}));
+  ledger.update(r.id,{phase:'queued'});
+  let reads=0, server='queued';
+  const poll=createInteractionPoller({interactions:ledger, now:()=>t,
+    read:async()=>{ reads++; return {phase:server,measured:true}; }, reconcile:async()=>{}, diagnostic:()=>{}});
+  const run=async ms=>{ const from=reads; for (const end=t+ms;t<end;t+=5000) await poll(); return reads-from; };
+  assert.equal(await run(60_000),12,'a fresh one is read every 5s');
+  t+=3600_000; await poll();
+  const hour=await run(600_000);
+  assert.ok(hour>=2&&hour<=4,`an hour old: about every 3 minutes, got ${hour}`);
+  t+=3*86400_000; await poll();
+  const days=await run(3600_000);
+  assert.ok(days>=5&&days<=7,`three days old: every ten minutes, got ${days}`);
+  server='applied'; await run(600_000);
+  assert.equal(ledger.get(r.id).phase,'applied','it is never given up on');
+});
 test('an unknown receipt with no acknowledgement (page reloaded mid-request) also stops being polled', async () => {
   let t=1_000_000;
   const storage={v:null,getItem(){return this.v;},setItem(k,v){this.v=v;}};

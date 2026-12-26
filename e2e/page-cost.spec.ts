@@ -11,6 +11,9 @@ test('a page on another tab loads no schedules and no full prefs, and draws work
   page.on('request', r => { const u = new URL(r.url()); if (r.method() === 'GET' && u.pathname.startsWith('/api/')) asked.push(u.pathname + u.search); });
   await page.route(u => u.pathname === '/api/sessions', r => r.request().method() === 'GET'
     ? r.fulfill({ json: [row('cost-a'), row('cost-b')], headers: { ETag: '"cost-1"' } }) : r.fallback());
+  // A CDN script that hangs holds the tab restore back; past 4s the page draws the Workers list
+  // it is still showing, which is right and not what this test is about.
+  await page.route(u => u.hostname !== new URL(test.info().project.use.baseURL!).hostname, r => r.abort());
   await page.goto('/#view=board');
   await ready(page);
   await page.waitForTimeout(1500);
@@ -97,4 +100,50 @@ test('the Settings window reads no board and shows no dictation handle', async (
   await page.waitForTimeout(1500);
   expect(asked.filter(u => u.startsWith('/api/board?archived=0'))).toEqual([]);
   await expect(page.locator('.dict-dock')).toBeHidden();
+});
+
+test('worker cards under an open terminal are left alone, then drawn as it closes', async ({ page }) => {
+  let desc = 'one', tag = 1;
+  await page.route(u => u.pathname === '/api/sessions', r => r.request().method() === 'GET'
+    ? r.fulfill({ json: [row('cov-a', { desc }), row('cov-b')], headers: { ETag: `"cov-${tag}"` } }) : r.fallback());
+  await page.goto('/#view=sessions');
+  await ready(page);
+  const card = page.locator('#cards .card[data-session="cov-a"]');
+  await expect(card).toBeVisible();
+  await page.evaluate(() => (window as any).openPeek('cov-b'));
+  await expect(page.locator('#peek-overlay')).toBeVisible();
+  const before = await card.evaluate(el => { (el as any)._same = true; return el.textContent; });
+  desc = 'two words'; tag++;
+  await page.evaluate(() => (window as any).fetchSessions());
+  await expect.poll(() => page.evaluate(() => (0, eval)('sessions').find((s: any) => s.name === 'cov-a').desc)).toBe('two words');
+  expect(await page.evaluate(() => (0, eval)('_cardsStale'))).toBe(true);
+  expect(await card.evaluate(el => [(el as any)._same, el.textContent])).toEqual([true, before]);
+  await page.evaluate(() => (window as any).closePeek());
+  expect(await page.evaluate(() => (0, eval)('_cardsStale'))).toBe(false);
+  await expect(card).toBeVisible();
+});
+
+test('a page reports what it cost the device, in counts and times only', async ({ page }) => {
+  test.setTimeout(90_000);   // it stays in front for 20s before a page has anything to report
+  const sent: any[] = [];
+  await page.route('**/api/client-debug', r => { const b = r.request().postDataJSON(); if (b.kind === 'page-vitals') sent.push(b); return r.fulfill({ json: {} }); });
+  await page.goto('/#view=sessions');
+  await ready(page);
+  await page.waitForTimeout(22000);
+  // A real stall: the page's one thread held for 1.6 s, so a 1 s timer is at least 0.6 s late.
+  await page.evaluate(() => { const t = performance.now(); while (performance.now() - t < 1600); });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => sent.length).toBe(1);
+  const v = sent[0];
+  expect(v).toMatchObject({ verdict: 'page_vitals', why: 'hidden', measured: true, view: 'sessions', terminal: 0 });
+  expect(v.front_s).toBeGreaterThanOrEqual(20);
+  expect(v.requests).toBeGreaterThan(5);
+  expect(v.nodes).toBeGreaterThan(500);
+  expect(v.stall_max_ms).toBeGreaterThan(500);
+  expect(v.boot_list_ms).toBeGreaterThan(0);
+  expect(Object.values(v).some(x => typeof x === 'string' && x.includes('/'))).toBe(false);
 });

@@ -135,9 +135,18 @@ export function createInteractions({storage, now = Date.now, diagnostic = () => 
 // learn more. The receipt keeps its own record and its "Outcome unknown"
 // feedback; only the polling stops.
 export const UNKNOWN_POLL_MS = 10 * 60 * 1000;
+// THE OLDER A RECEIPT, THE LESS OFTEN IT IS READ (2026-12-26). An iPhone read four
+// sent messages every 5s, 29% of all its requests: the server still said "queued" for
+// them, the oldest three days on. A message can wait on a worker for days, so none is
+// given up: the gap between reads is a twentieth of the receipt's age (an hour old,
+// every 3 minutes), at most ten minutes. The first read after a page load is not held.
+export const statusReadGap = age => age < 2 * 60 * 1000 ? 0 : Math.min(UNKNOWN_POLL_MS, age / 20);
 export function createInteractionPoller({interactions, read, reconcile, diagnostic, limit = 8, timeoutMs = 6000, now = Date.now}) {
   let queue = [];
   let flight = false;
+  const readAt = new Map();
+  const due = r => settled.has(r.phase) || !readAt.has(r.id)
+    || now() - readAt.get(r.id) >= statusReadGap(now() - (r.created_at || 0));
   return async function poll() {
     if (flight) return;
     for (const r of interactions.recent(Infinity)) {
@@ -154,7 +163,7 @@ export function createInteractionPoller({interactions, read, reconcile, diagnost
       // The server answered 404 for this id: it keeps no record of the action,
       // so asking again every 5s can never learn more (an iPhone polled 23 such
       // receipts forever on 2026-10-01). Its own acknowledgement stays the record.
-      && !r.status_untracked);
+      && !r.status_untracked && due(r));
     const eligible = new Set(pending.map(r => r.id));
     queue = queue.filter(id => eligible.has(id));
     const scheduled = new Set(queue);
@@ -163,6 +172,8 @@ export function createInteractionPoller({interactions, read, reconcile, diagnost
     // arrivals join behind existing work, and a failed read cannot block peers.
     const batch = queue.splice(0, limit);
     queue.push(...batch);
+    for (const id of batch) readAt.set(id, now());
+    for (const id of readAt.keys()) if (!interactions.get(id)) readAt.delete(id);
     flight = true;
     try {
       for (const id of batch) {

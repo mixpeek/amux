@@ -44,6 +44,7 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
     /// Kills that leave no crash report: memory limit and watchdog, by day.
     func didReceive(_ payloads: [MXMetricPayload]) {
         for p in payloads {
+            sendUsage(p)
             guard let e = p.applicationExitMetrics else { continue }
             let fg = e.foregroundExitData, bg = e.backgroundExitData
             let killed = fg.cumulativeMemoryResourceLimitExitCount + fg.cumulativeAppWatchdogExitCount
@@ -60,6 +61,24 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
         }
     }
 
+    /// What the app cost the phone over that day, as iOS measured it. It covers the
+    /// app's own process; the page's half is its `page-vitals` beacon (app.js).
+    private func sendUsage(_ p: MXMetricPayload) {
+        var b: [String: Any] = ["kind": "ios-usage", "verdict": "ios_app_usage", "version": p.latestApplicationVersion,
+                                "from": p.timeStampBegin.timeIntervalSince1970, "to": p.timeStampEnd.timeIntervalSince1970]
+        if let t = p.applicationTimeMetrics {
+            b["front_s"] = t.cumulativeForegroundTime.converted(to: .seconds).value
+            b["background_s"] = t.cumulativeBackgroundTime.converted(to: .seconds).value
+        }
+        if let c = p.cpuMetrics { b["cpu_s"] = c.cumulativeCPUTime.converted(to: .seconds).value }
+        if let m = p.memoryMetrics { b["peak_memory_mb"] = m.peakMemoryUsage.converted(to: .megabytes).value }
+        if let n = p.networkTransferMetrics {
+            b["wifi_down_mb"] = n.cumulativeWifiDownload.converted(to: .megabytes).value
+            b["cellular_down_mb"] = n.cumulativeCellularDownload.converted(to: .megabytes).value
+        }
+        send(b)
+    }
+
     private static func clip(_ d: Data) -> String {
         String(decoding: d.prefix(24_000), as: UTF8.self)
     }
@@ -68,7 +87,7 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
         var b = body
         b["measured"] = true
         b["n_considered"] = 1
-        log.error("\(String(describing: b["verdict"] ?? ""), privacy: .public)")
+        log.log(level: b["kind"] as? String == "ios-usage" ? .info : .error, "\(String(describing: b["verdict"] ?? ""), privacy: .public)")
         guard let server = AmuxStore.serverURL else { return }
         Task {
             do { _ = try await AmuxClient.postJSON(path: "api/client-debug", body: b, server: server) }

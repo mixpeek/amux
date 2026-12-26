@@ -67,13 +67,39 @@ releases its page a minute after it closes, which also frees a whole hidden dash
 - `settings_window_swapped ms=` and `settings_window_released` in the Mac app's log.
 - `e2e/page-cost.spec.ts` fails if a load reads schedules, all prefs or draws hidden cards again.
 
+## On a real iPhone
+
+The owner's phone (AmuxApp 11755), from the server's request log: 1,000 requests over 6 minutes in
+front on 2026-12-26, 09:21 to 09:28, in one worker's terminal, already on the page above.
+
+| per minute in front | |
+|---|---|
+| all requests | 167 |
+| status reads of 4 sent messages still "queued", the oldest three days old | 49 |
+| worker list reads, with the list covered by the terminal | 28 |
+| diagnostics | 22 |
+
+What changed because of it:
+
+- A receipt is read less often as it ages (a twentieth of its age, ten minutes at most). None is dropped.
+- Under an open terminal the worker cards are not rebuilt, and a stream of fleet changes is read
+  every 2.5 s. Closing the terminal draws what was missed.
+- Terminal diagnostics go through the same five-a-minute counter as the others.
+
+Each page now reports its own cost as a `page-vitals` beacon (when hidden after 20 s in front, or
+every 5 minutes): load times, requests, bytes, main-thread stalls, time spent applying list changes,
+slow taps, DOM nodes. The iPhone app adds `ios-usage`, iOS's own daily CPU, peak memory and network.
+
+    curl -sk "$(amux url)/api/client-debug?kind=page-vitals&limit=500"
+
+It keeps the last 500 beacons of all kinds; `~/.amux/logs/server-rs.log*` holds older ones.
+
 ## Not done
 
-- iPhone: no figure from a device. It gets the same page; the app's own timers already stop when it
-  is not in front.
 - The board list is 2.9 MB at load. A third is `last_result` and `acceptance_criteria`, which most
   cards on screen do not show.
 - `prefs` holds about 1,950 rows, many `commit_nudge_detail:<worker>` at 180 KB. Pages no longer
   read them, but nothing removes them.
 - The Scheduler tab still reads all 4,112 schedules, most of them finished.
 - About 7,000 nodes of `index.html` are built for views that are not open.
+- The server leaves an interaction `queued` after a deferred send, so the page cannot learn it was delivered.

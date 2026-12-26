@@ -1771,9 +1771,13 @@ let _peekPollActive = false;
 let _peekPollSession = null;
 function _peekPollBeacon(action, session, extra) {
   try {
+    // Counted past five a minute like every other diagnostic: one iPhone sent 106
+    // `selection-recovered` in 15 minutes of reading a terminal (2026-12-26).
+    const gate = _beaconGate({ kind: 'peek-poll', action, verdict: extra?.verdict, reason: extra?.reason });
+    if (!gate) return;
     fetch(API + '/api/client-debug', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-      body: JSON.stringify(Object.assign({ kind: 'peek-poll', action, session: session || null,
+      body: JSON.stringify(Object.assign(gate, { kind: 'peek-poll', action, session: session || null,
         // AF-640: a merge resurrected the reverted parser. Expose its presence
         // on the existing lifecycle beacon so a sweep can identify that build.
         input_chunk_parser_present: typeof window._peekRenderChunks === 'function',
@@ -8895,11 +8899,13 @@ function _saveSessionsCache(json) {
   if (due <= 0) _flushSessionsCache();
   else if (!_sessionsCacheTimer) _sessionsCacheTimer = setTimeout(_flushSessionsCache, due);
 }
+let _sessionsAskedAt = 0;
 function fetchSessions() {
   // Focus, SSE invalidation, reconnect and the fallback poll can all ask for
   // the same list at once. One browser tab should never contribute its own
   // request stampede during the exact recovery window it is trying to heal.
   if (_sessionFetchInFlight) return _sessionFetchInFlight;
+  _sessionsAskedAt = Date.now();
   _sessionFetchInFlight = _fetchSessionsOnce().finally(() => {
     _sessionFetchInFlight = null;
   });
@@ -8913,7 +8919,10 @@ function _scheduleSessionInvalidation() {
   _invSessTimer = setTimeout(() => {
     _invSessTimer = null;
     fetchSessions();
-  }, document.hidden ? _HIDDEN_SESSIONS_MS : 400);
+  }, document.hidden ? _HIDDEN_SESSIONS_MS
+    // Under an open terminal the list is not on screen: a lone change is still read at
+    // once, a busy fleet's stream of them every 2.5s (an iPhone read 28 lists a minute).
+    : _cardsCovered() ? Math.max(400, _sessionsAskedAt + 2500 - Date.now()) : 400);
 }
 async function _fetchSessionsOnce() {
   const snapshotEpoch = _sessionsSnapshotEpoch;
@@ -8990,6 +8999,7 @@ async function _fetchSessionsOnce() {
     // to compare it with the last copy cost more than the render it saved.
     const j = etag || JSON.stringify(data);
     if (j !== lastSessionsJSON) {
+      const appliedFrom = performance.now();
       _checkSessionTransitions(data);
       lastSessionsJSON = j;
       sessions = _applyLifecycleAcks(data);
@@ -9005,6 +9015,7 @@ async function _fetchSessionsOnce() {
       _refreshOpenPeekOnSessions();   // list AND details update from the one event
       _refreshBoardActivityOnSessions();
       if (!window._peekEmbed) _fetchGitBranches(sessions);
+      window._pageVitals?.applied(performance.now() - appliedFrom);
     }
   } catch(e) {
     _sessionReadFailed(0, 'network_error');
@@ -12056,6 +12067,8 @@ let _bootOtherTab = (() => {
     return !!(v && v.v && !/^(sessions|workers)$/.test(v.v));
   } catch (e) { return false; }
 })();
+// The terminal overlay is opaque and fills the window at every width.
+function _cardsCovered() { return !!peekSession && !window._peekEmbed; }
 function _bootScreenSettled() {
   if (!_bootOtherTab) return;
   _bootOtherTab = false;
@@ -12110,7 +12123,8 @@ function render() {
   // THE CARDS ARE BUILT ONLY WHERE THEY SHOW (2026-12-26). Every fleet change
   // rebuilt ~14,000 nodes of worker cards behind Home, Board and every other
   // tab. switchView('sessions') draws them the moment that tab opens.
-  _cardsStale = (activeView !== 'sessions' || _bootOtherTab) && !window._peekEmbed;
+  // An open terminal covers them too; closePeek draws what was missed.
+  _cardsStale = (activeView !== 'sessions' || _bootOtherTab || _cardsCovered()) && !window._peekEmbed;
   if (_cardsStale) { _renderGroupsTab(); return; }
   // Build tag filter bar
   const tagEl = document.getElementById('tag-filters');
@@ -23250,6 +23264,53 @@ window._clientDebug = function (kind, fields) {
       body: JSON.stringify(Object.assign({ kind: kind, ver: APP_VER }, fields || {})) }).catch(() => {});
   } catch (e) {}
 };
+// WHAT THIS PAGE COSTS THE DEVICE IT RUNS ON (owner, 2026-12-26: "measure on a real
+// iphone"). A bench on a Mac cannot say what a phone pays, and a phone cannot be driven
+// from here, so each page reports its own figures: one `page-vitals` beacon when it is
+// hidden after 20s in front, or every 5 minutes in front. Counts and times only, never a
+// path or any text. Read them with GET /api/client-debug?kind=page-vitals.
+//   stall_ms  time a 1s timer ran late: the main thread was busy (WebKit has no longtask)
+//   apply_ms  time spent putting worker list changes on the page
+//   wire_kb   bytes received, null where the browser does not say
+window._pageVitals = (() => {
+  if (window._peekEmbed || typeof PerformanceObserver !== 'function') return null;
+  const zero = () => ({ front_ms: 0, requests: 0, wire: 0, body: 0, stall_ms: 0, stall_max_ms: 0, stalls: 0, applies: 0, apply_ms: 0, apply_max_ms: 0, slow_taps: 0, tap_max_ms: 0 });
+  let v = zero(), last = performance.now(), boot = null, sent = 0;
+  const observe = (type, each, extra) => {
+    if (!(PerformanceObserver.supportedEntryTypes || []).includes(type)) return;
+    try { new PerformanceObserver(l => l.getEntries().forEach(each)).observe({ type, buffered: true, ...extra }); }
+    catch (e) { console.warn('[amux] page-vitals cannot observe', type, e); }
+  };
+  observe('resource', e => { v.requests++; v.wire += e.transferSize || 0; v.body += e.decodedBodySize || 0; });
+  observe('event', e => { v.slow_taps++; v.tap_max_ms = Math.max(v.tap_max_ms, e.duration); }, { durationThreshold: 200 });
+  const send = why => {
+    if (v.front_ms < 20000) return;
+    const nav = performance.getEntriesByType('navigation')[0];
+    const kb = n => n ? Math.round(n / 1024) : null;
+    window._clientDebug('page-vitals', { verdict: 'page_vitals', why, n_considered: ++sent, measured: true,
+      view: String(activeView || ''), terminal: peekSession ? 1 : 0, nodes: document.getElementsByTagName('*').length,
+      front_s: Math.round(v.front_ms / 1000), requests: v.requests, wire_kb: kb(v.wire), body_kb: kb(v.body),
+      stall_ms: Math.round(v.stall_ms), stall_max_ms: Math.round(v.stall_max_ms), stalls: v.stalls,
+      applies: v.applies, apply_ms: Math.round(v.apply_ms), apply_max_ms: Math.round(v.apply_max_ms),
+      slow_taps: v.slow_taps, tap_max_ms: Math.round(v.tap_max_ms),
+      // The load itself, in the first report only.
+      ...(sent === 1 ? { boot_list_ms: boot, boot_html_ms: nav ? Math.round(nav.responseEnd) : null,
+        boot_ready_ms: nav ? Math.round(nav.domContentLoadedEventEnd) : null } : {}) });
+    v = zero();
+  };
+  setInterval(() => {
+    const now = performance.now(), gap = now - last;
+    last = now;
+    // A gap past 10s is a page that was asleep, and a hidden page's timers are held back.
+    if (document.hidden || gap > 10000) return;
+    v.front_ms += gap;
+    const late = gap - 1000;
+    if (late > 50) { v.stalls++; v.stall_ms += late; v.stall_max_ms = Math.max(v.stall_max_ms, late); }
+    if (v.front_ms >= 300000) send('five_minutes');
+  }, 1000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) send('hidden'); else last = performance.now(); });
+  return { applied(ms) { if (boot === null) boot = Math.round(performance.now()); v.applies++; v.apply_ms += ms; v.apply_max_ms = Math.max(v.apply_max_ms, ms); } };
+})();
 // The page asks for the app.js of its own build (index.html: /app.js?v=<ver>).
 // Running any other one means HTML and code came from different builds, which
 // breaks on the first element one has and the other does not. Say so.
@@ -25774,6 +25835,7 @@ function closePeek() {
   // meant close -> background -> relaunch reopened what the user dismissed.
   try { localStorage.removeItem('amux_peek_state'); } catch(e) {}
   _syncUrlHash();
+  if (_cardsStale && activeView === 'sessions') render();   // before the fade shows them
   if (activeView === 'home') _homeComposerBorrow();
 }
 
