@@ -18429,7 +18429,15 @@ p.communicate(msg.encode())
   # "$lock.q"; only the oldest live ticket may take the lock. A ticket whose pid
   # is gone is removed by whoever sees it. A holder that takes a waiter into its
   # batch writes the outcome to "$lock.r/<ticket>".
-  local _place_arr="" _place_held="" _place_head=""
+  local _place_arr="" _place_held="" _place_head="" _place_now=normal _place_low=""
+  # The switch the server and land_gate.py read too, from the file each time and never from this
+  # shell, so one line never has two orders (api/pipelines_priority.rs).
+  _land_priorities_off() {
+    case "$(sed -n 's/^[[:space:]]*\(export \)\{0,1\}AMUX_RELEASE_PRIORITY=//p' "${CC_HOME:-$HOME/.amux}/server.env" 2>/dev/null | tail -1 | tr -d "\"' " | tr '[:upper:]' '[:lower:]')" in
+      0|off|false|no) return 0 ;;
+    esac
+    return 1
+  }
   local q="$lock.q" rdir="$lock.r" tname waited=0 announced=0 head pos t res batchable="$batch" anon_refused=0 _vchk="" _newv="" _cur_head="" _last_hkey="" _last_pos="" _last_report=0
   mkdir -p "$q" "$rdir"
   # This land's record (_land_pending_note): handed over by --recover or a
@@ -19022,18 +19030,33 @@ p.communicate(msg.encode())
     fi
     # RELEASE PRIORITY (owner, 2026-12-25). The server leaves "$q/.place-<pid>": first, high,
     # normal or low, then who set it and why. The waiter renames its own ticket, as above, so a
-    # land already in line moves with no restart. Low sorts six hours later than it came, so what
-    # arrives in that time goes first and nothing after it does. Order only: every guard still runs.
+    # land already in line moves with no restart. Low sorts later than it came by the marker's
+    # fourth line, so what arrives in that time goes first and nothing after it does. Order only:
+    # every guard still runs. AMUX_RELEASE_PRIORITY=0 in server.env: markers are dropped, and a
+    # ticket one had moved goes back to its own place.
     # A ticket in a running holder's batch keeps its name until that batch ends: the push hook
     # reads consent from the ticket by name, and the holder reports to it and removes it by name.
     # A place set on one change outranks its worker's head start (WORKER PRIORITY); normal gives
     # the head start back.
-    if [ -e "${q:?}/.place-$$" ] && _land_inbatch_other "$q" "$tname"; then
+    local _po=""
+    if { [ -e "${q:?}/.place-$$" ] || [ "${_place_now:-normal}" != normal ]; } && _land_priorities_off; then
+      rm -f -- "${q:?}/.place-$$"
+      [ "${_place_now:-normal}" = normal ] || _po=normal
+    fi
+    if { [ -e "${q:?}/.place-$$" ] || [ -n "$_po" ]; } && _land_inbatch_other "$q" "$tname"; then
       [ "${_place_held:-}" = "$tname" ] || _land_log "release priority waits: ticket ${tname} is in a batch that is landing now (verdict=land_queue_priority_in_batch)"
       _place_held="$tname"
-    elif [ -e "${q:?}/.place-$$" ]; then
-      local _pw _pn _pk _pu _ps=""
-      _pw="$(sed -n 1p "${q:?}/.place-$$" 2>/dev/null)"; _pk="$(sed -n 3p "${q:?}/.place-$$" 2>/dev/null)"
+    elif [ -e "${q:?}/.place-$$" ] || [ -n "$_po" ]; then
+      local _pw _pn _pk _pu _pb _py _ps=""
+      # With the switch off there is no marker to read, and under set -e that must not end the waiter.
+      _pw="${_po:-$(sed -n 1p "${q:?}/.place-$$" 2>/dev/null || true)}"; _pk="$(sed -n 3p "${q:?}/.place-$$" 2>/dev/null || true)"
+      _pb="$(sed -n 2p "${q:?}/.place-$$" 2>/dev/null || true)"; [ -z "$_po" ] || _pb="AMUX_RELEASE_PRIORITY=0"
+      # How long Low yields is the server's number. A server from before 2026-12-26 leaves it out
+      # and meant six hours; a day is the most anybody's marker may ask for.
+      _py="$(sed -n 4p "${q:?}/.place-$$" 2>/dev/null || true)"
+      case "$_py" in ''|*[!0-9]*|??????*) _py="${_place_low:-21600}" ;; esac
+      [ "$_py" -le 86400 ] || _py=86400
+      _place_low="$_py"
       # Anyone here can write this marker, so going AHEAD needs the server's own word for it.
       case "$_pw" in first|high)
         _pu="${AMUX_URL:-$(amux url 2>/dev/null || true)}"
@@ -19052,19 +19075,19 @@ p.communicate(msg.encode())
           *) _place_arr=$(( 10#${tname%%-*} + _prio_head )) ;;
         esac
         _place_head="$_prio_head"
-        # A low ticket is named six hours late; a waiter that replaced itself reads that name.
-        [ "$_place_arr" -le "$(date +%s)" ] || _place_arr=$(( _place_arr - 21600 ))
+        # A low ticket is named that much late; a waiter that replaced itself reads that name.
+        [ "$_place_arr" -le "$(date +%s)" ] || _place_arr=$(( _place_arr - _place_low ))
       fi
       case "$_pw" in
         first) _pn="0000$(printf '%08d' $(( _place_arr % 1000000000 / 10 )))-$$" ;;
         high) _pn="000$(printf '%09d' $(( _place_arr % 1000000000 )))-$$" ;;
-        low) _pn="$(printf '%012d' $(( _place_arr + 21600 )))-$$" ;;
+        low) _pn="$(printf '%012d' $(( _place_arr + _place_low )))-$$" ;;
         normal) _pn="$(printf '%012d' $(( _place_arr - _place_head )))-$$" ;;
         *) _pn="$tname" ;;
       esac
       if [ "$_pn" != "$tname" ] && mv -- "${q:?}/${tname:?}" "${q:?}/${_pn:?}" 2>/dev/null; then
-        _land_log "release priority $_pw set by $(sed -n 2p "${q:?}/.place-$$" 2>/dev/null): ticket ${tname} is now ${_pn} (verdict=land_queue_priority state=$_pw)"
-        tname="$_pn"; _demoted_self=1
+        _land_log "release priority $_pw set by $_pb: ticket ${tname} is now ${_pn} (verdict=land_queue_priority state=$_pw)"
+        tname="$_pn"; _demoted_self=1; _place_now="$_pw"
         _prio_head=0; [ "$_pw" != normal ] || _prio_head="$_place_head"
         awk -v h="$_prio_head" 'NR==8{$0=h} 1' "${q:?}/${tname:?}" > "${q:?}/.line8-$$" && mv -- "${q:?}/.line8-$$" "${q:?}/${tname:?}" || rm -f -- "${q:?}/.line8-$$"
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs

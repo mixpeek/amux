@@ -108060,7 +108060,7 @@ function _pipeFindChips(p) {
   const people = { worker: p.kind === 'peek' ? [] : (sessions || []).map(s => s.name).sort(), group: [...new Set((sessions || []).flatMap(s => (s.tags || []).map(t => String(t).toLowerCase())))].sort(), repo: p.data?.repos || [], by: f.by || [], reviewer: f.reviewer || [] };
   const word = (k, v) => (_PIPE_FIND_CHIPS[k]?.[1]?.find(o => o[0] === v) || [v, v])[1];
   return '<div class="cv-sq-chips pipe-find-chips" role="toolbar" aria-label="Filters">' + on.map(([k, v]) => '<button type="button" class="cv-sq-chip on" data-k="' + esc(k) + '" aria-label="Remove the filter ' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + '" onclick="_pipeFindTok(\'' + p.kind + '\',this.dataset.k,\'\')">' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + ' ×</button>').join('')
-    + Object.entries(_PIPE_FIND_CHIPS).filter(([k]) => !on.some(o => o[0] === k) && !['worker', 'group', 'repo', 'where'].includes(k)).map(([k, [name, opts]]) => {
+    + Object.entries(_PIPE_FIND_CHIPS).filter(([k]) => !(k === 'priority' && _pipePrioOff(p)) && !on.some(o => o[0] === k) && !['worker', 'group', 'repo', 'where'].includes(k)).map(([k, [name, opts]]) => {
       const rows = opts || (people[k] || []).map(x => [x, x]);
       return rows.length ? '<select class="input pipe-filter" aria-label="Filter by ' + esc(name.toLowerCase()) + '" onchange="_pipeFindTok(\'' + p.kind + '\',\'' + k + '\',this.value)"><option value="">' + esc(name) + '</option>' + rows.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + '</option>').join('') + '</select>' : '';
     }).join('') + '</div>';
@@ -108108,10 +108108,12 @@ const _PIPE_KEY_NAMES = { worker: 'Worker', group: 'Group', repo: 'Repository', 
 const _PIPE_REACH = { upcoming: null, released: null, lands: null, asked: ['worker', 'group'], overview: ['worker', 'group', 'repo'], speed: ['worker', 'group', 'repo'], spend: [], system: [] };
 function _pipeActive(p) {
   const on = _PIPE_KEYS.filter(k => p[k] && !(k === 'worker' && p.kind === 'peek')), shown = { state: v => (_PIPE_STATES.find(x => x[0] === v) || [v, v])[1], where: v => (_PIPE_PLACES.find(x => x[0] === v) || [v, v])[1], day: _pipeDay, phase: v => _PIPE_PHASES[v] || v };
-  if (p.page || !on.length) return '';
+  // One line, where the control would be. AMUX_RELEASE_PRIORITY, api/pipelines_priority.rs.
+  const flat = _pipePrioOff(p) && !p.page && ['upcoming', 'asked', 'lands'].includes(p.tab) ? '<div class="pol-why" role="status">Priorities are off on this server, so everything goes in the order it arrived. AMUX_RELEASE_PRIORITY=0 in server.env turned them off.</div>' : '';
+  if (p.page || !on.length) return flat;
   const reach = _pipeFindOn(p) ? ['worker', 'group', 'repo', 'where'] : _PIPE_REACH[p.tab], off = reach ? on.filter(k => !reach.includes(k)) : [];
   const n = _pipeFindOn(p) ? p.found?.total : _PIPE_BASE[p.tab] && p.data && (p.list === p.tab || p.tab === 'lands') ? p.data.n_considered : p.tab === 'asked' ? p.parts.asked?.data?.asked?.n_considered : undefined;
-  return '<div class="pipe-active" role="group" aria-label="Filters that are on">' + on.map(k => '<button type="button" class="cv-sq-chip on' + (off.includes(k) ? ' off' : '') + '" data-k="' + k + '" aria-label="Remove the filter ' + esc(_PIPE_KEY_NAMES[k] + ': ' + (shown[k] || String)(p[k])) + '" onclick="_pipeSet(\'' + p.kind + '\',this.dataset.k,\'\')">' + esc(_PIPE_KEY_NAMES[k] + ': ' + (shown[k] || String)(p[k])) + ' ×</button>').join('')
+  return flat + '<div class="pipe-active" role="group" aria-label="Filters that are on">' + on.map(k => '<button type="button" class="cv-sq-chip on' + (off.includes(k) ? ' off' : '') + '" data-k="' + k + '" aria-label="Remove the filter ' + esc(_PIPE_KEY_NAMES[k] + ': ' + (shown[k] || String)(p[k])) + '" onclick="_pipeSet(\'' + p.kind + '\',this.dataset.k,\'\')">' + esc(_PIPE_KEY_NAMES[k] + ': ' + (shown[k] || String)(p[k])) + ' ×</button>').join('')
     + (n === undefined ? '' : '<span class="pipe-dim">' + _pipeN(n, 'result') + '</span>') + '<button type="button" class="btn" onclick="_pipeClearAll(\'' + p.kind + '\')">Clear</button></div>'
     + (off.length ? '<div class="pol-why" role="status">' + esc(off.map(k => _PIPE_KEY_NAMES[k]).join(' and ')) + ' cannot narrow this section, so it shows ' + (p.tab === 'spend' || p.tab === 'system' ? 'the whole workspace' : 'everything else') + '.</div>' : '');
 }
@@ -108121,7 +108123,7 @@ const _PIPE_SORTS = [['', 'Nearest to live'], ['waiting', 'Longest waiting'], ['
 function _pipeOrder(p) {
   const find = _pipeFindOn(p), pick = (label, fn, rows, v) => '<label class="pipe-sort"><span>' + label + '</span><select class="input" aria-label="' + label + '" onchange="' + fn + '(\'' + p.kind + '\',this.value)">' + rows.map(([k, t]) => '<option value="' + k + '"' + (v === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>';
   const search = _pipeSearching(p), first = search ? 'Best match' : p.tab === 'upcoming' ? 'Nearest to live' : 'Newest';
-  return '<div class="pipe-order">' + pick('Sort', '_pipeSort', [['', first], ..._PIPE_SORTS.slice(1).filter(([k]) => !(find && k === 'worker') && !(first === 'Newest' && k === 'newest'))].concat(search ? [['nearest', 'Nearest to live']] : []), p.sort) + pick('Group', '_pipeGroup', _pipeSearching(p) ? _PIPE_GROUPS.slice(1).map(([k, t]) => [k === 'stage' ? '' : k, t]) : _PIPE_GROUPS, _pipeSearching(p) && p.gb === 'stage' ? '' : p.gb || '') + '</div>';
+  return '<div class="pipe-order">' + pick('Sort', '_pipeSort', [['', first], ..._PIPE_SORTS.slice(1).filter(([k]) => !(find && k === 'worker') && !(k === 'priority' && _pipePrioOff(p)) && !(first === 'Newest' && k === 'newest'))].concat(search ? [['nearest', 'Nearest to live']] : []), p.sort) + pick('Group', '_pipeGroup', _pipeSearching(p) ? _PIPE_GROUPS.slice(1).map(([k, t]) => [k === 'stage' ? '' : k, t]) : _PIPE_GROUPS, _pipeSearching(p) && p.gb === 'stage' ? '' : p.gb || '') + '</div>';
 }
 function _pipeGroup(kind, v) { const p = _pipe[kind]; p.gb = v; p.stage = ''; p.found = null; _nav.replaceNext = true; _pipeKeep(p); _pipeRender(p); return _pipeFindOn(p) ? _pipeFindRun(kind, true) : _pipeLoad(kind); }
 function _pipeFindRender(p) {
@@ -108156,7 +108158,8 @@ function _pipeShow(h) {
 
 // ── Priority: one setting for a change, from the message to production ──
 // What each word does, in the order they go. The rule is api/pipelines_priority.rs.
-const _PIPE_PRIO = [['first', 'First', 'Ahead of everything else that waits.'], ['high', 'High', 'Ahead of what arrived in the last 6 hours.'], ['normal', 'Normal', 'In the order it arrived.'], ['low', 'Low', 'Lets what arrives in the next 6 hours go first. After that nothing new passes it.']];
+const _PIPE_PRIO = [['first', 'First', 'Ahead of everything else that waits.'], ['high', 'High', 'Ahead of what arrived in the last {h} hours.'], ['normal', 'Normal', 'In the order it arrived.'], ['low', 'Low', 'Lets what arrives in the next {h} hours go first. After that nothing new passes it.']];
+const _pipePrioOff = p => p.data?.priorities?.on === false;
 const _pipeSetBy = v => (/^owner\b/.test(v.by || '') ? 'you' : v.by || 'somebody not recorded');
 const _pipePrioName = s => (_PIPE_PRIO.find(x => x[0] === s) || ['', 'No priority'])[1];
 // What a setting changes where this one is now, said before it is set.
@@ -108166,6 +108169,7 @@ function _pipePrioDoes(x) {
   return { queued: 'It is in the gate line, which reads this when a change joins. It counts from the next step on.', gate: 'It counts when it waits for a runner, and in the queue for main.', pool: x.idle || x.waiting_on?.kind === 'runner' ? 'It moves in the line for a runner, and in the queue for main after that.' : 'It counts in the queue for main.', review: 'It counts in the queue for main.', push: 'It moves in the queue for main within a few seconds, with no restart.' }[x.stage] || 'It covers every change that comes from this message.';
 }
 function _pipePrio(p, x) {
+  if (_pipePrioOff(p)) return '';
   const v = x.priority, msg = String(x.id).startsWith('MSG-');
   if (['live', 'landed', 'Live', 'On main', 'Answered', 'Closed'].includes(x.state) || (!msg && !x.sha && !(x.requests || []).length)) return '';
   const who = v ? [_pipeSetBy(v), timeAgo(v.at)].filter(Boolean).join(', ') : '';
@@ -108176,7 +108180,7 @@ function _pipePrioOpen(kind, id, from) {
   const p = _pipe[kind], x = _pipePrioFind(p, id);
   if (!x) return;
   const v = x.priority, cites = (x.requests || [])[0], act = (s, label, help) => '<button type="button" class="btn pipe-prio-set" aria-pressed="' + ((v?.state || '') === s) + '" onclick="_pipePrioSet(\'' + kind + '\',\'' + escJs(id) + '\',\'' + s + '\')"><b>' + label + '</b><span>' + help + '</span></button>';
-  const o = _chipDetailModal('pipe-prio', 'Prioritize or deprioritize', _pipeClean(x.subject || x.text || id, 90), '<div class="pipe-sheet-filters">' + _PIPE_PRIO.map(([s, label, help]) => act(s, label, help)).join('')
+  const o = _chipDetailModal('pipe-prio', 'Prioritize or deprioritize', _pipeClean(x.subject || x.text || id, 90), '<div class="pipe-sheet-filters">' + _PIPE_PRIO.map(([s, label, help]) => act(s, label, help.replace('{h}', p.data?.priorities?.step_h || 'few'))).join('')
     + (v ? '<div class="pipe-dim">' + esc(_pipePrioName(v.state) + ', set by ' + _pipeSetBy(v) + ' ' + _pipeWhen(v.at)) + '</div><button type="button" class="btn" onclick="_pipePrioSet(\'' + kind + '\',\'' + escJs(id) + '\',\'\')">Undo: take the priority off</button>' : '')
     + '<div class="ui-error" id="pipe-prio-err" role="alert"></div><p class="ui-help">' + esc(_pipePrioDoes(x)) + (cites ? ' It is set on ' + esc(cites) + ', so it covers every change that cites it.' : '') + '</p>'
     + '<p class="ui-help">This changes order only. It never skips a check, a review, an approval or a freeze. A worker can lower its own change and cannot raise it.</p></div>', { returnFocus: from });

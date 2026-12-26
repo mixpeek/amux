@@ -197,6 +197,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_PUSH_STRATEGY", SO, "how this worker lands commits (read by the worker shell)"),
     k("AMUX_RATE_LIMIT_ACTION", PO, "answer to the rate-limit prompt"),
     k("AMUX_RATE_LIMIT_SWEEP_S", PO, "rate-limit sweep interval"),
+    k("AMUX_RELEASE_PRIORITY", PO, "0 turns release priorities off: lands go in the order they arrived, no line is reordered and no build is asked for early (read live, by the land scripts too)"),
     k("AMUX_REPEAT_ASK_NOTE", PF, "note a repeated owner ask"),
     k("AMUX_RESUME_MODE_ACTION", PO, "answer to the resume-mode prompt"),
     k("AMUX_RETIRE_IDLE_HOURS", SF, "hours a finished Intent worker sits idle before it is archived (unset or 0, the default: never; opt-in)"),

@@ -1118,7 +1118,7 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     tracing::debug!(rows = rows.len(), found, in_flight, unread = %unread.join(", "), measured, n_considered = found, verdict = "pipelines_listed", "Pipelines read");
     let mut out = json!({
         "measured": measured, "n_considered": found, "why_unmeasured": (!measured).then_some("neither the land locks nor a repository's main could be read"),
-        "now": now, "history_at": history.at as i64, "repos": repo_names, "target_s": TARGET_S,
+        "now": now, "history_at": history.at as i64, "repos": repo_names, "target_s": TARGET_S, "priorities": priority::offered(&home),
         "places": {"local": if cfg!(target_os = "macos") { "This Mac" } else { "This server" }, "gke": "GCP", "github": "GitHub", "hetzner": "Hetzner", "unknown": "Unknown"},
         "filters": {"worker": filter.worker, "group": filter.group, "repo": filter.repo, "state": filter.state, "where": filter.place, "day": filter.day.map(|d| d.to_string())},
         "in_flight": in_flight + building, "leftovers": if viewer.whole() { files.inflight.leftovers.iter().map(|(f, w, t)| json!({"record": f, "worker": cx.who(w), "at": t})).collect::<Vec<_>>() } else { vec![] }, "sources": sources, "top": top,

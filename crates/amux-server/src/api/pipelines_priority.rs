@@ -17,6 +17,11 @@
 //!   itself, so nothing restarts.
 //! - **On main:** everything there goes live together. First and High make the builder look at
 //!   once; Low has no effect.
+//!
+//! **`AMUX_RELEASE_PRIORITY=0`** in `~/.amux/server.env` turns all of it off, a worker's own head
+//! start in the runner line too: every line goes by arrival. The server and the land scripts each
+//! read the file when they are about to order something, so it needs no deploy, no restart and no
+//! server. What is set stays set, and counts again when it is back on.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -32,9 +37,10 @@ use super::pipelines_data as data;
 use super::AppState;
 
 /// The words, from first to last, each with its head start in seconds.
-const STATES: [(&str, i64); 4] = [("first", 10 * 365 * 86400), ("high", 6 * 3600), ("normal", 0), ("low", -6 * 3600)];
-/// How long a low change lets others pass. After that, nothing that arrives goes ahead of it.
-pub(crate) const LOW_YIELDS_H: i64 = 6;
+const STATES: [(&str, i64); 4] = [("first", 10 * 365 * 86400), ("high", STEP_S), ("normal", 0), ("low", -STEP_S)];
+/// How far High goes ahead, and how long a low change lets others pass. After that, nothing that
+/// arrives goes ahead of it. The queue for main is told it in each marker, and the page in its data.
+const STEP_S: i64 = 6 * 3600;
 /// A setting nobody has touched for this long is of a change that is long gone.
 const KEEP_S: f64 = 30.0 * 86400.0;
 /// The start of the message a worker gets, so it is never read as a new thing the owner asked for.
@@ -42,6 +48,19 @@ pub(crate) const NOTE: &str = "[Priority]";
 
 pub(crate) fn head_start(state: &str) -> Option<i64> {
     STATES.iter().find(|(s, _)| *s == state).map(|(_, n)| *n)
+}
+
+/// The switch, by the rule the land scripts use: the file alone, so nobody's shell and no value a
+/// running process began with can make two readers of one line disagree.
+pub(crate) fn on(home: &Path) -> bool {
+    use crate::environment::{resolve_in, Scope};
+    let v = resolve_in(home, Scope::Global, "AMUX_RELEASE_PRIORITY", None);
+    !v.is_some_and(|r| matches!(r.value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// What the page needs to offer priorities, or to say that they are off.
+pub(crate) fn offered(home: &Path) -> Value {
+    json!({"on": on(home), "step_h": STEP_S / 3600})
 }
 
 fn path(home: &Path) -> PathBuf {
@@ -61,7 +80,11 @@ fn on_disk(home: &Path) -> Option<Map<String, Value>> {
 }
 
 /// Every setting in force, by key. The table's, never the copy's, so an edited copy shows nowhere.
+/// None while priorities are off.
 pub(crate) fn read(home: &Path) -> Map<String, Value> {
+    if !on(home) {
+        return Map::new();
+    }
     TRUTH.lock().ok().and_then(|t| t.as_ref().filter(|(h, _)| h == home).map(|(_, m)| m.clone())).unwrap_or_default()
 }
 
@@ -113,6 +136,9 @@ pub(crate) fn shown<'a>(all: &'a Map<String, Value>, keys: impl IntoIterator<Ite
 
 /// A waiter's head start: its change's own setting, else its worker's priority.
 pub(crate) fn start_of(home: &Path, all: &Map<String, Value>, keys: &[String], worker: &str, now: i64) -> i64 {
+    if !on(home) {
+        return 0;
+    }
     if let Some(n) = of(all, keys.iter().map(String::as_str)).and_then(|(_, v)| head_start(v["state"].as_str()?)) {
         return n;
     }
@@ -157,7 +183,8 @@ fn bad(code: StatusCode, name: &str, why: &str) -> Response {
 /// Any caller on this machine may ask that, an isolated worker's own land included.
 pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let home = crate::config::amux_home();
-    let all = match settled(&state.store, &home).await {
+    // Off, no raise is confirmed and nothing is written for the scripts.
+    let all = match if on(&home) { settled(&state.store, &home).await } else { Ok(Map::new()) } {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "release_priority_unread", "the priorities could not be read");
@@ -179,7 +206,7 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Quer
         })?.collect::<Result<Vec<_>, _>>()?;
         Ok(v)
     }).await.unwrap_or_default();
-    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "low_yields_h": LOW_YIELDS_H})).into_response()
+    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "offered": offered(&home)})).into_response()
 }
 
 /// What a request names: its keys, the worker it belongs to, and whether it has a commit.
@@ -197,6 +224,9 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         return bad(StatusCode::BAD_REQUEST, "bad_state", "state is first, high, normal or low, or null to take it off");
     }
     let home = crate::config::amux_home();
+    if !on(&home) {
+        return bad(StatusCode::CONFLICT, "priorities_off", "release priorities are off on this server (AMUX_RELEASE_PRIORITY=0), so nothing was set");
+    }
     let change = match find(&state, &home, &body).await {
         Ok(c) => c,
         Err(why) => return bad(StatusCode::NOT_FOUND, "no_such_change", &why),
@@ -393,8 +423,20 @@ fn ticket_keys(clone: &str, sha: &str, patches: bool) -> Vec<String> {
     keys
 }
 
+/// A marker: the state, who set it, the key it is under, and how long Low yields, in seconds.
+fn marker(state: &str, by: &str, key: &str) -> String {
+    format!("{state}\n{by}\n{key}\n{STEP_S}\n")
+}
+
 /// Bring the queues for main, and the builder, to what is set.
 async fn sweep(state: AppState, home: PathBuf) {
+    if !on(&home) {
+        // Each waiter puts itself back; told again from the start when this is back on.
+        if let Ok(mut t) = TOLD.lock() {
+            t.clear();
+        }
+        return;
+    }
     let all = match settled(&state.store, &home).await {
         Ok(a) => a,
         Err(e) => {
@@ -412,7 +454,7 @@ async fn sweep(state: AppState, home: PathBuf) {
         let Ok(mut told) = TOLD.lock() else { return 0 };
         let all_orders = orders(&h, &a, &mut told, &|clone, sha| ticket_keys(clone, sha, patches));
         for (file, state, by, key) in &all_orders {
-            match std::fs::write(file, format!("{state}\n{by}\n{key}\n")) {
+            match std::fs::write(file, marker(state, by, key)) {
                 Ok(()) => tracing::info!(marker = %file.display(), %state, %by, %key, measured = true, n_considered = 1, verdict = "release_priority_ticket", "a land in the queue for main was told its place"),
                 Err(e) => tracing::warn!(marker = %file.display(), error = %e, measured = false, n_considered = 1, verdict = "release_priority_ticket_unwritten", "a land in the queue for main could not be told its place"),
             }
@@ -484,8 +526,54 @@ mod tests {
     }
 
     #[test]
+    fn off_is_the_order_of_arrival_and_nothing_is_told() {
+        let c = cases();
+        let all = settings(&c["settings"]);
+        let home = tempfile::tempdir().expect("tempdir");
+        assert!(on(home.path()), "on unless somebody turned it off");
+        for (v, want) in [("1", true), ("", true), ("0", false), ("off", false), (" No ", false)] {
+            std::fs::write(home.path().join("server.env"), format!("AMUX_RELEASE_PRIORITY={v}\n")).expect("server.env");
+            assert_eq!(on(home.path()), want, "{v:?}");
+        }
+        std::fs::create_dir_all(home.path().join("sessions")).expect("sessions");
+        std::fs::write(home.path().join("sessions/w.env"), "AMUX_WORKER_PRIORITY=high\n").expect("worker");
+        for w in c["order"]["waiting"].as_array().into_iter().flatten() {
+            assert_eq!(start_of(home.path(), &all, &strs(&w[2]), "w", 0), 0, "{w}: no head start, its worker's neither");
+        }
+        *TRUTH.lock().expect("truth") = Some((home.path().to_path_buf(), all));
+        assert!(read(home.path()).is_empty(), "nothing set is shown, and a raise is not confirmed");
+        assert_eq!(offered(home.path()), json!({"on": false, "step_h": 6}));
+    }
+
+    #[tokio::test]
+    async fn off_the_sweep_writes_nothing() {
+        let state = crate::api::standing_approvals::tests::test_state();
+        let home = tempfile::tempdir().expect("tempdir");
+        let q = home.path().join("locks/land-0123456789abcdef.q");
+        std::fs::create_dir_all(&q).expect("queue");
+        std::fs::write(q.join("001798000001-12"), "b\nbbbbbbb\n/r\n").expect("ticket");
+        state.store.write_async(|c| {
+            c.execute("INSERT INTO release_priority (key, state, set_by, set_at, why) VALUES ('MSG-7','first','owner',1.0,'')", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.expect("set");
+        std::fs::write(home.path().join("server.env"), "AMUX_RELEASE_PRIORITY=0\n").expect("server.env");
+        sweep(state.clone(), home.path().to_path_buf()).await;
+        let names = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&q), ["001798000001-12"], "no marker");
+        assert!(!home.path().join("pipelines").exists(), "and no copy for the scripts");
+        std::fs::write(home.path().join("server.env"), "").expect("server.env");
+        sweep(state, home.path().to_path_buf()).await;
+        assert!(home.path().join("pipelines/priority.json").exists(), "the same sweep writes when it is on");
+    }
+
+    #[test]
+    fn a_marker_carries_how_long_low_yields() {
+        assert_eq!(marker("low", "owner", "MSG-7").lines().collect::<Vec<_>>(), ["low", "owner", "MSG-7", cases()["low_yields_s"].to_string().as_str()]);
+    }
+
+    #[test]
     fn a_worker_lowers_its_own_change_and_never_raises_it() {
-        let (n, h, l) = (0, 6 * 3600, -6 * 3600);
+        let (n, h, l) = (0, STEP_S, -STEP_S);
         assert!(allowed(false, Some("w"), true, n, l).is_ok());
         assert!(allowed(false, Some("w"), true, h, n).is_ok(), "giving up a head start is lowering");
         assert!(allowed(false, Some("w"), true, n, h).is_err());
