@@ -641,6 +641,9 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // Open a file in a native Mac app (file opener routing, api/file_openers.rs).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxFileOpen")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxFileOpen")
+        // The page's right-click menu, as a macOS menu (amux-pagemenu.swift, app.js _ctxMenuShow).
+        cfg.userContentController.removeScriptMessageHandler(forName: "amuxMenu")
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxMenu")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         themeObservation = webView.observe(\.themeColor, options: [.initial, .new]) { [weak self] wv, _ in
@@ -672,6 +675,16 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any], let w = window {
                 FilePrint.run(d, in: w)
             }
+            return
+        }
+        if message.name == "amuxMenu" {
+            guard let d = message.body as? [String: Any], let token = d["token"] as? String else { return }
+            // The dashboard, or the dashboard inside itself (Home shows a worker in a frame).
+            let o = message.frameInfo.securityOrigin, u = webView.url
+            let sameOrigin = o.protocol == u?.scheme && o.host == u?.host && (o.port == 0 ? nil : o.port) == u?.port
+            let own = (message.frameInfo.isMainFrame || sameOrigin) && (u.map({ app?.isSavedServer($0) ?? false }) ?? false)
+            if !own { dlog("verdict=page_menu_refused host=\(o.host) main=\(message.frameInfo.isMainFrame ? 1 : 0)") }
+            PageMenu.shared.show(own ? d["items"] as? [[String: Any]] ?? [] : [], token: token, in: webView, frame: message.frameInfo)
             return
         }
         if message.name == "amuxDictation" {

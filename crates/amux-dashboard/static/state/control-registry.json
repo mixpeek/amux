@@ -2004,6 +2004,60 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_ctxBeacon": {
+      "kind": "command._ctxBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxCardMenu": {
+      "kind": "command._ctxCardMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxLinkActions": {
+      "kind": "command._ctxLinkActions",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxMenuRoute": {
+      "kind": "command._ctxMenuRoute",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxMenuShow": {
+      "kind": "command._ctxMenuShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxOpenTab": {
+      "kind": "command._ctxOpenTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxSelectionActions": {
+      "kind": "command._ctxSelectionActions",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxTerminalActions": {
+      "kind": "command._ctxTerminalActions",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ctxTextActions": {
+      "kind": "command._ctxTextActions",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvActivityFeed": {
       "kind": "command._cvActivityFeed",
       "feedback_required": true,
@@ -6116,6 +6170,12 @@
     },
     "_openHashInNewTab": {
       "kind": "command._openHashInNewTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_openInAmuxBrowser": {
+      "kind": "command._openInAmuxBrowser",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

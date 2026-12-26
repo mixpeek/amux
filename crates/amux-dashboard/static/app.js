@@ -16154,7 +16154,7 @@ function _homeMenuShow(e, actions, by) {
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = (_madeByTitle(by) ? '<div class="home-menu-by">' + esc(_madeByTitle(by)) + '</div>' : '')
-    + actions.map((a, i) => '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '" data-i="' + i + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
+    + actions.map((a, i) => a.sep ? '<div class="card-menu-sep" role="separator"></div>' : '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '" data-i="' + i + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-i]'); if (!it) return;
     ev.stopPropagation(); _fileCtxClose(); actions[it.dataset.i].go();
@@ -27284,21 +27284,18 @@ function _fileCtxMenu(e, link) {
   const ctx = { raw, output, full: output ? _resolveOutputPath(raw) : raw };
   if (output) ctx.ready = _resolveLinkedPath(raw).then(f => { ctx.full = f; });
   _fileCtx = ctx;
-  const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
-  let h = item('open', _icon('external-link'), 'Open');
-  if (_fileCtxCanSplit() && !link.dataset.dir) h += item('split', _icon('columns-2'), 'Open in split pane');
-  h += item('window', _icon('app-window'), 'Open in new window');
-  h += '<div class="card-menu-sep"></div>' + item('copy', _icon('copy'), 'Copy path');
-  h += item('public', _icon('globe'), 'Make public');
-  const m = document.createElement('div');
-  m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = h;
-  m.addEventListener('click', ev => {
-    const it = ev.target.closest('[data-act]');
-    if (it) { ev.stopPropagation(); _fileCtxRun(it.dataset.act); }
-  });
-  document.body.appendChild(m);
-  _placeMenuAtPointer(m, e);
+  const item = (key, icon, label) => ({ key, icon: _icon(icon), label, go: () => { _fileCtx = ctx; _fileCtxRun(key); } });
+  _ctxMenuShow(e, [
+    item('open', 'external-link', 'Open'),
+    item('tab', 'plus', 'Open in new tab'),
+    item('window', 'app-window', 'Open in new window'),
+    _fileCtxCanSplit() && !link.dataset.dir ? item('split', 'columns-2', 'Open in split pane') : null,
+    { sep: true },
+    item('copy', 'copy', 'Copy path'),
+    item('public', 'globe', 'Make public'),
+    { sep: true },
+    ..._ctxSelectionActions(e),
+  ], 'file');
 }
 async function _fileCtxRun(act) {
   const c = _fileCtx; _fileCtxClose();
@@ -27307,10 +27304,11 @@ async function _fileCtxRun(act) {
     fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'file-link-menu', action: act, measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
   } catch (e) {}
-  if (act === 'window') {
+  if (act === 'window' || act === 'tab') {
     // Synchronous on purpose: after an await the browser no longer treats this
     // as the user's click and blocks the window.
-    window.open(location.origin + location.pathname + (c.output ? _linkViewerQuery() : '') + '#path=' + _encodeHashPath(c.full), '_blank');
+    const href = location.origin + location.pathname + (c.output ? _linkViewerQuery() : '') + '#path=' + _encodeHashPath(c.full);
+    if (act === 'tab') _ctxOpenTab(href); else _ctxOpenWindow(href);
     return;
   }
   if (act === 'split') return _fileCtxSplit(c);
@@ -27355,9 +27353,198 @@ async function _fileCtxSplit(c) {
   if (ms > 2000) console.warn('[amux] split_path_resolve_slow', { path: c.raw, resolve_ms: ms, timed_out: timedOut });
   return _peekSplitOpenFile(full);
 }
+// ── THE RIGHT-CLICK MENU ──
+// Owner, 2026-12-25: "make the highlighting more native in browser/Mac app ...
+// I want to be able to right click and use the native amux functions for
+// everything. Including links where I can open in a new tab, outside amux, or
+// if its a link to a page open it inside the amux browser".
+//
+// What good apps do, and what this does:
+// - The page decides WHAT is in the menu, from what is under the pointer (a
+//   link, a file, selected text, a terminal, a worker card). The shell decides
+//   how it LOOKS: the Mac app shows a real macOS menu (amuxMenu,
+//   desktop/amux-pagemenu.swift), a browser shows the page's one pointer menu
+//   (_homeMenuShow).
+// - The system menu is replaced only where amux has something to offer. A text
+//   box keeps it (spelling, paste), so do pictures, video and empty space.
+// - Shift + right-click always gives the system menu.
+// - A finger's long press stays the phone's own.
+let _ctxPending = null;   // {token, actions}: what the Mac app's open menu can run
+let _ctxHadSelection = false;
+let _ctxTermLink = '';    // the address under the pointer in an xterm, from its link addon
+function _ctxNativeMenu() {
+  return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxMenu) || null;
+}
+// Empty groups leave no stray separators.
+function _ctxTidy(actions) {
+  const out = [];
+  for (const a of actions) if (a && !(a.sep && (!out.length || out[out.length - 1].sep))) out.push(a);
+  while (out.length && out[out.length - 1].sep) out.pop();
+  return out;
+}
+// A macOS menu capitalises its items; the page's own menus do not.
+function _ctxTitleCase(s) {
+  return s.replace(/[A-Za-z][\w'’.]*/g, (w, at) => at && /^(a|an|and|the|in|to|of|for|with|on|amux)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1));
+}
+function _ctxBeacon(kind, action, shell) {
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'context-menu', verdict: action ? 'chosen' : 'shown', target: kind, action: action || '', shell, measured: true, n_considered: 1, ver: APP_VER }) })
+      .catch(err => console.warn('[menu] beacon not sent', err));
+  } catch (err) { console.warn('[menu] beacon not sent', err); }
+}
+// actions: {key, icon, label, go} or {sep: true}. `copy` is text to put on the
+// clipboard, `external` an address for the default browser and `paste` a paste
+// into the focused box: the Mac app does those three itself.
+function _ctxMenuShow(e, list, kind) {
+  const actions = _ctxTidy(list);
+  if (!actions.some(a => !a.sep)) return false;
+  const native = _ctxNativeMenu(), shell = native ? 'mac' : 'page';
+  const run = a => { _ctxBeacon(kind, a.key, shell); return a.go(); };
+  _peekHideSelPopover();   // one menu at a time
+  if (native) {
+    _fileCtxClose();
+    const token = Math.random().toString(36).slice(2, 10);
+    try {
+      native.postMessage({ token, items: actions.map((a, i) => a.sep ? { sep: true }
+        : { i, key: a.key, title: _ctxTitleCase(a.label), copy: a.copy || '', external: a.external || '', paste: !!a.paste }) });
+      e.preventDefault(); e.stopPropagation();
+      _ctxPending = { token, actions, run, kind };
+      _ctxBeacon(kind, '', shell);
+      return true;
+    } catch (err) { console.warn('[menu] the Mac app refused the menu; showing the page one', err); }
+  }
+  _homeMenuShow(e, actions.map(a => a.sep ? a : { ...a, go: () => run(a) }));
+  _ctxBeacon(kind, '', shell);
+  return true;
+}
+// The Mac app's answer: the item chosen, or -1 when the menu closed without one.
+// `done` when the app already did it (copy, default browser, paste).
+window._ctxMenuPicked = function(token, i, done) {
+  const p = _ctxPending;
+  if (!p || p.token !== token) return;
+  _ctxPending = null;
+  const a = p.actions[i];
+  if (!a || a.sep) return;
+  if (!done) { p.run(a); return; }
+  _ctxBeacon(p.kind, a.key, 'mac');
+  if (a.copy) showToast(a.copied || 'Copied');
+};
+function _ctxCopy(key, label, text, copied) {
+  return { key, icon: _icon('copy'), label, copy: text, copied, go: () => _copyTextWithToast(text, copied || 'Copied') };
+}
+function _ctxOpenTab(href) {
+  const hash = _ownLinkHash(href);
+  // Only the Mac app has tabs of its own; its web view opens none by itself.
+  if (_nativeTabs && hash && _openHashInNewTab(hash) === 'native') return;
+  window.open(href, '_blank', 'noopener');
+}
+function _ctxOpenWindow(href) {
+  // The Mac app makes a window of any new page. A browser needs a size to
+  // open a window rather than another tab.
+  window.open(href, '_blank', _nativeTabs ? '' : 'popup,width=' + Math.min(1280, screen.availWidth) + ',height=' + Math.min(860, screen.availHeight));
+}
+function _ctxLinkActions(href, el) {
+  let u;
+  try { u = new URL(href, location.href); } catch (err) { return []; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return [];
+  const native = !!_ctxNativeMenu(), hash = _ownLinkHash(u.href);
+  const url = hash ? (_ownLinkHere(u.href) || u.href) : u.href;
+  const outside = { key: 'outside', icon: _icon('external-link'), label: 'Open in default browser', external: url, go: () => window.open(url, '_blank', 'noopener') };
+  const copy = _ctxCopy('copy-link', 'Copy link', u.href, 'Link copied');
+  if (hash) return [
+    { key: 'open', icon: _icon('external-link'), label: 'Open', go: () => el ? el.click() : _openOwnLink(url, 'menu') },
+    { key: 'tab', icon: _icon('plus'), label: 'Open in new tab', go: () => _ctxOpenTab(url) },
+    { key: 'window', icon: _icon('app-window'), label: 'Open in new window', go: () => _ctxOpenWindow(url) },
+    _fileCtxCanSplit() ? { key: 'split', icon: _icon('columns-2'), label: 'Open in split pane', go: () => _nativePaneBridge().postMessage({ op: 'split', url }) } : null,
+    native ? outside : null,
+    { sep: true }, copy,
+  ];
+  return [
+    { key: 'amux-browser', icon: _icon('globe'), label: 'Open in amux Browser', go: () => _openInAmuxBrowser(url) },
+    // In the Mac app a tab is an amux tab, so the page opens in its Browser.
+    { key: 'tab', icon: _icon('plus'), label: 'Open in new tab', go: () => _nativeTabs ? _openInAmuxBrowser(url, true) : _ctxOpenTab(url) },
+    native ? outside : { key: 'window', icon: _icon('app-window'), label: 'Open in new window', go: () => _ctxOpenWindow(url) },
+    { sep: true }, copy,
+  ];
+}
+function _ctxTextActions(text) {
+  const t = text.trim();
+  if (!t) return [];
+  const q = 'https://www.google.com/search?q=' + encodeURIComponent(t.slice(0, 1500));
+  return [
+    _ctxCopy('copy', 'Copy', text),
+    { key: 'lookup', icon: _icon('search'), label: 'Look up', go: () => _peekLookupSelection(t) },
+    { key: 'read', icon: _icon('volume-2'), label: 'Read aloud', go: () => _ttsSpeak(t) },
+    peekSession ? { key: 'pin', icon: _icon('pin'), label: 'Pin to worker', go: () => _pmPinPassage(text) } : null,
+    { key: 'search', icon: _icon('globe'), label: 'Search with Google', external: q, go: () => window.open(q, '_blank', 'noopener') },
+  ];
+}
+// The selected text, when the pointer is on it.
+function _ctxSelectedText(e) {
+  const sel = window.getSelection && window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !String(sel).trim()) return '';
+  const on = [...sel.getRangeAt(0).getClientRects()].some(r => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2);
+  return on ? String(sel) : '';
+}
+// On a link or a file, only text the person had selected before: WebKit selects
+// the word under a right-click by itself.
+function _ctxSelectionActions(e) { return _ctxHadSelection ? _ctxTextActions(_ctxSelectedText(e)) : []; }
+function _ctxTerminalActions(el) {
+  const main = !!(_term && _term.element && _term.element.contains(el));
+  const term = main ? _term : (Object.values(_wsTerm).find(p => p.term && p.term.element && p.term.element.contains(el)) || {}).term;
+  if (!term) return [];
+  return [
+    ...(_ctxTermLink ? _ctxLinkActions(_ctxTermLink) : []), { sep: true },
+    ..._ctxTextActions(term.getSelection()), { sep: true },
+    { key: 'paste', icon: _icon('file-text'), label: 'Paste', paste: true, go: () => {
+      if (!navigator.clipboard || !navigator.clipboard.readText) { showToast('Paste with the keyboard here'); return; }
+      navigator.clipboard.readText().then(t => { if (t) term.paste(t); term.focus(); }, () => showToast('Paste failed'));
+    } },
+    main ? { key: 'find', icon: _icon('search'), label: 'Find', go: _termSearchOpen } : null,
+    { key: 'clear', icon: _icon('x'), label: 'Clear', go: () => main ? _termClear() : term.clear() },
+  ];
+}
+// A right-click on a worker's card opens the card's own ⋯ menu at the pointer.
+function _ctxCardMenu(e, card) {
+  const menu = document.getElementById('menu-' + card.dataset.session);
+  if (!menu) return false;
+  e.preventDefault(); e.stopPropagation();
+  // WebKit selects the word under a right-click; it is not what was asked for.
+  window.getSelection()?.removeAllRanges();
+  closeAllMenus();
+  toggleMenu(card.dataset.session);
+  menu.style.bottom = 'auto';
+  menu.style.maxHeight = Math.min(500, innerHeight / _uiZoomFactor() - 12) + 'px';
+  _placeMenuAtPointer(menu, e);
+  _ctxBeacon('card', '', 'page');
+  return true;
+}
+function _ctxMenuRoute(e) {
+  const t = e.target && e.target.closest ? e.target : e.target && e.target.parentElement;
+  if (e.defaultPrevented || e.shiftKey || !t || e.pointerType === 'touch' || !matchMedia('(any-pointer: fine)').matches) return;
+  if (t.closest('#file-ctx-menu, .card-menu, [role="menu"]')) { e.preventDefault(); return; }
+  if (t.closest('.xterm')) { _ctxMenuShow(e, _ctxTerminalActions(t), 'terminal'); return; }
+  if (t.closest('input, textarea, select, img, video, audio, canvas, [contenteditable=""], [contenteditable="true"]')) return;
+  const a = t.closest('a[href]'), raw = a ? a.getAttribute('href') || '' : '';
+  if (a && raw !== '#' && !a.hasAttribute('download')) {
+    if (_ctxMenuShow(e, [..._ctxLinkActions(a.href, a), { sep: true }, ..._ctxSelectionActions(e)], 'link')) return;
+  }
+  const card = t.closest('.card[data-session]');
+  if (card && !_ctxHadSelection && _ctxCardMenu(e, card)) return;
+  const text = _ctxSelectedText(e), plain = text.trim();
+  // An address written as plain text is a link to whoever selected it.
+  _ctxMenuShow(e, [...(/^https?:\/\/\S+$/i.test(plain) ? _ctxLinkActions(plain) : []), { sep: true }, ..._ctxTextActions(text)], 'text');
+}
+window.addEventListener('mousedown', e => {
+  if (e.button === 2 || e.ctrlKey) _ctxHadSelection = !!String(window.getSelection() || '').trim();
+}, true);
 document.addEventListener('contextmenu', (e) => {
+  if (e.shiftKey) { _fileCtxClose(); return; }
   const link = e.target.closest && e.target.closest('.file-link[data-path], .md-link[data-path], .md-file-link[data-file]:not([data-dir]), .fe-row[data-type="file"][data-path]');
-  if (link) _fileCtxMenu(e, link); else _fileCtxClose();
+  if (link) { _fileCtxMenu(e, link); return; }
+  _fileCtxClose();
+  _ctxMenuRoute(e);
 });
 document.addEventListener('click', () => { if (_fileCtx) _fileCtxClose(); });
 // A click in a terminal beside it lands in another page: this one only loses focus.
@@ -55311,7 +55498,7 @@ function _peekShowSelPopover() {
   // A focused box reports its selection through getSelection() with the
   // anchor on its parent, so the focused element is checked as well.
   const editing = !!((el && el.closest && el.closest(boxSel + ', #peek-sel-popover')) || (ae && ae !== document.body && ae.matches && ae.matches(boxSel)));
-  if (!text || !inView || editing || !sel.rangeCount) {
+  if (!text || !inView || editing || !sel.rangeCount || _ctxPending || document.getElementById('file-ctx-menu')) {
     _peekHideSelPopover();
     return;
   }
@@ -55319,7 +55506,6 @@ function _peekShowSelPopover() {
   if (!pop) {
     pop = document.createElement('div');
     pop.id = 'peek-sel-popover';
-    pop.style.cssText = 'position:fixed;z-index:10000;background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-lg);box-shadow:var(--shadow-md);padding:var(--space-1);display:flex;gap:var(--space-0-5);font-size:var(--fs-base);';
     pop.innerHTML = ('<button id="peek-sel-lookup" class="peek-sel-btn">' + _icon('search') + ' Look up</button><button id="peek-sel-copy" class="peek-sel-btn">Copy</button><button id="peek-sel-read" class="peek-sel-btn">' + _icon('volume-2') + ' Read aloud</button><button id="peek-sel-pin" title="Pin this to the worker" class="peek-sel-btn">' + _icon('pin') + ' Pin</button>');
     document.body.appendChild(pop);
     pop.querySelector('#peek-sel-lookup').onclick = (e) => { e.stopPropagation(); _peekLookupSelection(); };
@@ -55375,8 +55561,8 @@ function _peekHideSelPopover() {
   const pop = document.getElementById('peek-sel-popover');
   if (pop) pop.style.display = 'none';
 }
-async function _peekLookupSelection() {
-  const text = window.getSelection()?.toString().trim() || '';
+async function _peekLookupSelection(given) {
+  const text = given || window.getSelection()?.toString().trim() || '';
   if (!text) return;
   _peekHideSelPopover();
   _peekShowLookupModal(text, null, true);
@@ -73012,7 +73198,7 @@ async function _initWsTermPane(pid) {
 
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
+  term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen, { hover: (_e, uri) => { _ctxTermLink = uri; }, leave: () => { _ctxTermLink = ''; } }));
   _xtermAddons(term);
   term.open(container);
   _xtermWebgl(term);
@@ -79561,12 +79747,15 @@ async function _handleDeeplink(hash) {
     const raw = hash.slice(9);
     const amp = raw.indexOf('&');
     const sess = decodeURIComponent(amp < 0 ? raw : raw.slice(0, amp));
+    const handoff = amp < 0 ? '' : new URLSearchParams(raw.slice(amp + 1)).get('open') || '';
     const tryOpen = (attempt) => {
       // Defer the _bwSession assignment into the poll: at initial page load
       // _handleDeeplink runs (line ~26113) BEFORE the `let _bwSession` at ~29910
       // is initialized, so a direct assign here throws in the temporal dead
       // zone. By the time this setTimeout fires the whole script has executed.
       if (document.getElementById('browser-view') && document.getElementById('tab-browser')) {
+        const page = handoff ? _bwHandoffTake(handoff) : '';
+        if (page) { _openInAmuxBrowser(page); return; }
         if (sess) { try { _bwSession = sess; } catch(e) {} }
         try { switchView('browser'); } catch(e) {}   // calls _bwInit()
         setTimeout(() => { try { _bwSetLive(true); } catch(e) {} }, 250);
@@ -83833,7 +84022,7 @@ async function _termMake() {
   _themeXterms.add(_term);
   _termFit = new FitAddon.FitAddon();
   _term.loadAddon(_termFit);
-  _term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
+  _term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen, { hover: (_e, uri) => { _ctxTermLink = uri; }, leave: () => { _ctxTermLink = ''; } }));
   _term.open(container);
   const made = _term;
   extras.then(() => {
@@ -89177,6 +89366,46 @@ function _bwNewTab() {
   while (_bwTabRows().some(o => o.session === 'owner-tab-' + n)) n++;
   _bwWatch('owner-tab-' + n);
   document.getElementById('bw-url').focus();
+}
+// A link opened in the amux browser (the right-click menu). It never replaces
+// a page that is already open: it takes an unused tab of the owner's.
+// newTab: in a new amux tab. The address crosses in storage under a one-time
+// token and not in the hash, so no link from outside can drive this browser,
+// and reopening the tab does not load the page again.
+const _BW_HANDOFF_KEY = 'amux_bw_open_';
+async function _openInAmuxBrowser(url, newTab) {
+  if (!/^https?:\/\//i.test(url)) { showToast('Only web pages open in the amux browser'); return; }
+  if (newTab) {
+    const token = Math.random().toString(36).slice(2, 12);
+    try {
+      localStorage.setItem(_BW_HANDOFF_KEY + token, JSON.stringify({ url, at: Date.now() }));
+      _openHashInNewTab('#browser=amux&open=' + token);
+      return;
+    } catch (e) { console.warn('[browser] no storage for a new tab; opening here', e); }
+  }
+  // A worker's page inside another page (Home, a tile): the outer page has the browser.
+  if ((window._peekEmbed || _isInTab) && window.parent !== window) {
+    try { if (typeof window.parent._openInAmuxBrowser === 'function') return window.parent._openInAmuxBrowser(url); }
+    catch (e) { console.warn('[browser] the outer page is not this amux; opening here', e); }
+  }
+  if (peekSession) closePeek();
+  switchView('browser');
+  await _bwLoadWatch();   // which tabs hold a page
+  if (_bwOpenHere() || _bwHasFrame || !_bwOwn(_bwSession)) {
+    if (!_bwOpen.some(o => o.session === 'amux') && _bwSession !== 'amux') _bwWatch('amux'); else _bwNewTab();
+  }
+  const el = document.getElementById('bw-url');
+  el.blur();
+  el.value = url; delete el.dataset.site;
+  await _bwGo();
+}
+function _bwHandoffTake(token) {
+  const key = _BW_HANDOFF_KEY + token;
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || 'null');
+    localStorage.removeItem(key);
+    return v && Date.now() - v.at < 120000 ? v.url : '';
+  } catch (e) { console.warn('[browser] the page to open was not readable', e); return ''; }
 }
 async function _bwCloseTab(session) {
   const open = _bwOpen.find(o => o.session === session);

@@ -2418,7 +2418,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | m | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |
-| app.js | m | `ev` | addEventListener |
 | index.html | button | `exitGridMode` | onclick |
 | index.html | JSON | `exportBoard` | onclick |
 | index.html | MD | `exportBoard` | onclick |

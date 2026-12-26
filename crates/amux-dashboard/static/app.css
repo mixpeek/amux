@@ -13758,13 +13758,20 @@ span.box-grants { padding-left:var(--space-2); }
 .peek-sel-btn {
   background: none;
   border: none;
-  color: color-mix(in srgb, var(--accent) 25%, var(--text));
+  color: var(--text);
   padding: var(--space-1-5) var(--space-2-5);
   cursor: pointer;
   border-radius: var(--radius-md);
   white-space: nowrap;
 }
-#peek-sel-popover { max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
+.peek-sel-btn:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+/* The same surface as .card-menu. Not in that rule's :is() list: an id there
+   would raise the weight of every menu in it. */
+#peek-sel-popover {
+  position: fixed; z-index: 10000; display: flex; gap: var(--space-0-5); padding: var(--space-1); font-size: var(--control-font);
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+  max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center;
+}
 /* A finger needs a 44px target; the menu shows on phones too (2026-12-23). */
 @media (pointer: coarse), (max-width: 600px) {
   .peek-sel-btn { min-height: 44px; min-width: 44px; }

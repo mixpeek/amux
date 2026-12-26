@@ -1312,6 +1312,8 @@ extension AppDelegate {
             }
         // A link's right-click menu (amux-linkmenu.swift, link-context-menu-e2e.py).
         case "/link-menu": linkMenuTestHook(q)
+        // The page's own right-click menu (amux-pagemenu.swift, page-context-menu-e2e.py).
+        case "/page-menu": PageMenu.shared.testChoose(q.first { $0.name == "choose" }?.value)
         case "/menu-move-tab": arrangeTarget?.moveTabToNewWindow(NSMenuItem())
         case "/close-tab": arrangeTarget?.performClose(nil)
         case "/new-window": newWindow(nil)

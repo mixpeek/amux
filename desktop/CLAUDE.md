@@ -3,7 +3,7 @@
 
 A Swift app (`amux-*.swift`) that shows the dashboard in WebKit windows, tabs and panes, with
 native panes, hotkeys, dictation, the recorder and workspaces. It talks to the page through
-script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`,
+script message handlers (`amuxPane`, `amuxMenu`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`,
 `amuxRecorder`, `amuxDictation`).
 
 - Build: `AMUX_DESKTOP_NO_INSTALL=1 bash desktop/build-desktop.sh` builds `Amux.app` in the
@@ -119,6 +119,13 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   the page posts the href over `amuxLinkMenu`). A link elsewhere keeps WebKit's menu, since the
   app opens it in the browser (`verdict=link_menu_shown|link_menu_external|link_menu_opened mode=`).
   `link-context-menu-e2e.py` proves it through `amux://test/link-menu?choose=`.
+  This is the menu for links inside embedded pages; the dashboard's own links use the next one.
+- Right-click in the dashboard shows amux's items as a macOS menu (`amux-pagemenu.swift`). The page
+  picks them from what is under the pointer (app.js `_ctxMenuRoute`), posts them over `amuxMenu`
+  and runs the one chosen; the app itself does Copy, Open in Default Browser and Paste. A text
+  box, a picture, empty space and Shift + right-click keep WebKit's menu
+  (`verdict=page_menu_shown|page_menu_chosen|page_menu_external`). `page-context-menu-e2e.py`
+  proves it through `amux://test/page-menu?choose=`.
 - Settings' zoom row (+, − and Reset) puts every tab of the amux window it belongs to (the one
   Arrange acts on) at the level; other windows follow View > Zoom All Windows, and Reset reaches
   them all (`zoomFromSettings`, `verdict=settings_zoom_window ... n_considered= reached=`).
