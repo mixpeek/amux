@@ -23,7 +23,7 @@ const RECENT: usize = 400;
 /// 53 week columns of 7 days, the calendar's width.
 pub(crate) const CALENDAR_DAYS: i64 = 53 * 7;
 /// What one commit prints: sha, commit time, author, worker trailer, request trailer, subject.
-const LOG_FORMAT: &str = "--format=%H%x1f%ct%x1f%an%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2C)%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)%x1f%s";
+const LOG_FORMAT: &str = "--format=%H%x1f%ct%x1f%an%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2C)%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)%x1f%(trailers:key=Amux-Trace,valueonly,separator=%x2C)%x1f%(trailers:key=Amux-Conversation,valueonly,separator=%x2C)%x1f%s";
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -84,6 +84,9 @@ pub(crate) struct Commit {
     pub author: String,
     pub worker: String,
     pub requests: Vec<String>,
+    /// The turn it was made in, which the message that began the turn carries too.
+    pub trace: String,
+    pub conversation: String,
     pub subject: String,
 }
 
@@ -121,14 +124,17 @@ pub(crate) fn request_ids(trailer: &str) -> Vec<String> {
 pub(crate) fn parse_log(text: &str) -> Vec<Commit> {
     text.lines()
         .filter_map(|l| {
-            let mut f = l.splitn(6, '\u{1f}');
-            let (sha, ts, author, worker, req, subject) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+            let mut f = l.splitn(8, '\u{1f}');
+            let (sha, ts, author, worker, req, trace, conversation, subject) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+            let first = |t: &str| t.split(',').next().unwrap_or("").trim().to_string();
             Some(Commit {
                 sha: sha.trim().to_string(),
                 ts: ts.parse().ok()?,
                 worker: worker_of(worker, author),
                 author: author.to_string(),
                 requests: request_ids(req),
+                trace: first(trace),
+                conversation: first(conversation),
                 subject: subject.to_string(),
             })
         })

@@ -77,6 +77,9 @@ async fn every_land_is_listed_with_who_where_and_when() {
     let home = tmp.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::env::set_var("AMUX_HOME", &home);
+    // This test writes a record and reads it back, so it waits for each new answer.
+    std::env::set_var("AMUX_PIPELINES_WAIT_MS", "60000");
+    std::env::set_var("AMUX_PIPELINES_FRESH_MS", "0");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let repo = tmp.path().join("widgets");
     std::fs::create_dir_all(&repo).unwrap();
@@ -91,7 +94,7 @@ async fn every_land_is_listed_with_who_where_and_when() {
     let old = land(now - 20 * day, "chore: before workers were named", "Reviewed-by: nobody");
     let a = land(now - 3 * day, "feat: a", "Amux-Session: pw-ops\nAmux-Request: MSG-11, MSG-12");
     let b = land(now - 7200, "fix: b", "Amux-Session: pw-gtm\nAmux-Request: MSG-13");
-    let c = land(now - 600, "fix: hidden", "Amux-Session: pw-iso");
+    let c = land(now - 600, "fix: hidden", "Amux-Session: pw-iso\nAmux-Trace: tr-9");
     git(&repo, now, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
 
     let dir = repo.display();
@@ -120,6 +123,16 @@ async fn every_land_is_listed_with_who_where_and_when() {
     put(&home, &format!("locks/land-gate-ci/wait-{:012}-{me}", now - 30), &format!("{me}\nx\npw-gtm\n"));
 
     let store = std::sync::Arc::new(Store::open(&home.join("t.db")).unwrap());
+    // What the owner asked: one a commit cites, one whose turn made a commit, one nobody has acted on.
+    store.write(move |c| {
+        // The server adds this at boot, which this test does not do.
+        c.execute("ALTER TABLE cmd_history ADD COLUMN trace_id TEXT", [])?;
+        c.execute("INSERT INTO issues (id,title,desc,status,session,type,creator,owner_type,source,created,updated) VALUES ('W-1','Fix b properly','','doing','pw-gtm','code','command-lifecycle','agent','capture',1,1)", [])?;
+        for (id, text, worker, at, trace, card) in [(13, "fix b please", "pw-gtm", now - 7300, "tr-1", "W-1"), (21, "hide it", "pw-iso", now - 700, "tr-9", ""), (22, "start this", "pw-ops", now - 100, "tr-5", "")] {
+            c.execute("INSERT INTO cmd_history (id,text,type,session,ts,origin,card_id,trace_id) VALUES (?1,?2,'user',?3,?4,'',NULLIF(?6,''),?5)", rusqlite::params![id, text, worker, at * 1000, trace, card])?;
+        }
+        Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+    }).unwrap();
     let app = router(AppState {
         store,
         started: std::time::Instant::now(),
@@ -150,6 +163,17 @@ async fn every_land_is_listed_with_who_where_and_when() {
     let rc = row(&v, &c);
     assert_eq!((rc["state"].as_str(), rc["stage"].as_str(), &rc["live_at"]), (Some("active"), Some("build"), &Value::Null), "main has it, the server does not");
     assert_eq!(row(&v, &a)["requests"], json!(["MSG-11", "MSG-12"]));
+    // The trail: what was asked, the task made from it, the commit, and on to live.
+    let trail = |r: &Value| r["trail"].as_array().unwrap().iter().map(|s| format!("{}:{}", s["name"].as_str().unwrap(), s["state"].as_str().unwrap())).collect::<Vec<_>>().join(" ");
+    assert_eq!(trail(&rb), "message:done task:done commit:done checks:done review:gap main:done deploy:done live:done", "{rb}");
+    assert_eq!((&rb["messages"][0]["how"], &rb["tasks"][0]["title"], &rb["tasks"][0]["kind"], &rb["tasks"][0]["messages"]), (&json!("cited"), &json!("Fix b properly"), &json!("card_amux"), &json!(["MSG-13"])));
+    assert_eq!(rc["tasks"], json!([]), "no card and no generated title: a gap, never a guess");
+    assert_eq!((&rc["messages"][0]["id"], &rc["messages"][0]["how"]), (&json!("MSG-21"), &json!("turn")), "it cites nothing, and its turn began with this message");
+    let (_, m) = get(&app, &format!("{q}&parts=asked"), None).await;
+    let said: Vec<(String, String, u64)> = m["asked"]["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().into(), r["state"].as_str().unwrap().into(), r["n_releases"].as_u64().unwrap())).collect();
+    assert_eq!(said, [("MSG-22".into(), "Not started".into(), 0), ("MSG-21".into(), "On its way".into(), 1), ("MSG-13".into(), "Live".into(), 1)], "{m}");
+    let (_, m) = get(&app, &format!("{q}&parts=asked"), Some("pw-gtm")).await;
+    assert!(!m.to_string().contains("hide it"), "a peer does not read what an isolated worker was asked");
     // A try that fell short of a change that has not landed since is that change, stopped.
     let failed: Vec<&Value> = v["lands"].as_array().unwrap().iter().filter(|r| r["state"] == json!("failed")).collect();
     assert_eq!(failed.len(), 0, "both failed tries belong to the change that landed: {failed:?}");
@@ -210,14 +234,14 @@ async fn every_land_is_listed_with_who_where_and_when() {
     let first = &up["lands"][0];
     assert_eq!((first["sha"].clone(), first["status"].as_str()), (json!(c), Some("Going live")), "{first}");
     assert_eq!(first["track"].as_array().map(Vec::len), Some(6));
-    assert_eq!(first["messages"], json!([]), "it cites none and its worker was never written to");
+    assert_eq!((&first["messages"][0]["id"], &first["messages"][0]["how"]), (&json!("MSG-21"), &json!("turn")), "it cites none, and its turn began with that message");
     assert!(first["estimate"]["why"].is_string(), "no audit here, so no estimate, and it says why");
     let (_, rel) = get(&app, &format!("{q}&state=released&compact=1"), None).await;
     assert!(rel["lands"].as_array().unwrap().iter().all(|r| r["status"] == json!("Released")), "{rel}");
     let (_, page) = get(&app, &format!("{q}&land=commit/{b}"), None).await;
     let detail = &page["lands"][0]["detail"];
     assert_eq!((detail["commit"]["measured"].clone(), detail["commit"]["author"].as_str()), (json!(true), Some("Ethan")), "{detail}");
-    assert_eq!(page["lands"][0]["messages"][0]["why"], json!("this message is no longer in the history"));
+    assert_eq!(page["lands"][0]["messages"][0]["text"], json!("fix b please"));
 
     // In flight, where the record names no repository.
     let (_, act) = get(&app, "/api/pipelines?state=queued", None).await;
