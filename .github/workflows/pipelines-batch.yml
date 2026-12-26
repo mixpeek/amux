@@ -1,0 +1,29 @@
+name: pipelines-batch
+on:
+  push:
+    branches: ['land-ci/pipelines-batch-*']
+permissions: { contents: read }
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '3' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo fallocate -l 16G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - uses: Swatinem/rust-cache@v2
+        if: always()
+        with: { save-if: false, shared-key: server-bin }
+      - run: cargo build -p amux-server
+        if: always()
+      - uses: actions/setup-node@v4
+        if: always()
+        with: { node-version: '22.23.5' }
+      - name: browser
+        if: always()
+        run: |
+          npm ci --ignore-scripts && npx playwright install --with-deps chromium webkit && sudo apt-get install -y --no-install-recommends tmux lsof unzip rsync
+          AMUX_E2E_SERVER_BIN=$PWD/target/debug/amux-server AMUX_E2E_WORKING_TREE=1 npx playwright test --config e2e/playwright.config.ts --workers=3 pipelines-tab pipelines-reach
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: spec-results, path: test-results }
