@@ -15232,3 +15232,5 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .person-spend-title { margin-top: var(--space-2); }
 .ws-dialog-title { margin: 0 0 var(--space-2); font-size: var(--fs-2xl); }
 #settings-team-section .btn[hidden] { display: none; }
+.strict-list { margin: var(--space-1) 0 var(--space-1-5); padding-left: var(--space-4); font-size: var(--fs-sm); color: var(--dim); }
+.strict-list.strict-stop { color: var(--red); }

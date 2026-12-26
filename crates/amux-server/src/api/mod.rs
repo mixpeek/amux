@@ -194,6 +194,7 @@ pub mod governance;
 pub mod compliance;
 pub mod mfa;
 pub mod scim;
+pub mod security_posture;
 pub mod sso;
 pub mod log_search;
 pub mod lookup;
@@ -676,6 +677,7 @@ pub fn router_with_connector_transport(
         .merge(schedule_authority::routes())
         .merge(mfa::routes())
         .merge(sso::routes())
+        .merge(security_posture::routes())
         .merge(scim::routes())
         .merge(compliance::routes())
         .merge(bridge::routes())

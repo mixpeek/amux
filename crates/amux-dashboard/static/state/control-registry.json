@@ -8940,8 +8940,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_stepUpAsk": {
+      "kind": "command._stepUpAsk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_stopKeyBeacon": {
       "kind": "command._stopKeyBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_strictSet": {
+      "kind": "command._strictSet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -5801,6 +5801,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["PUT"],
     },
     RouteEntry {
+        path: "/api/security/posture",
+        methods: &["GET", "PUT"],
+    },
+    RouteEntry {
         path: "/api/sso/status",
         methods: &["GET"],
     },

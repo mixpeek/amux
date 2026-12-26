@@ -77479,6 +77479,7 @@ async function loadTeamSection() {
       }
       list.innerHTML = html || '<span style="color:var(--dim);font-size:var(--fs-sm);">No members yet — invite someone!</span>';
       _loadSignIn();
+      _loadStrict();
     }
   } catch(e) {}
 }
@@ -77486,6 +77487,60 @@ async function loadTeamSection() {
 // Settings → Workspace access → Sign-in: the identity provider, who is signed
 // in now, and the record of sign-ins. The owner's; hidden for everyone else.
 const _SIGNIN_ACTIONS = { sso_signin: 'Signed in', member_provisioned: 'Added on first sign-in', session_ended: 'Signed out by the owner', mfa_verify: 'Second factor' };
+// Settings → Workspace access → Security (api/security_posture.rs): one switch for a server that has to be strict.
+// A computer of your own is asked nothing; this says what the switch would do and what it would stop, before it does.
+async function _loadStrict() {
+  const box = document.getElementById('settings-strict');
+  if (!box) return;
+  const r = await fetch(API + '/api/security/posture', { headers: _authHeaders() }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => null) : null;
+  box.hidden = !d;
+  if (!d) return;
+  const li = (items, cls) => items.length ? `<ul class="strict-list ${cls}">${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+  const state = !d.strict ? 'Strict security is off' : d.exceptions.length ? 'Strict security is on, with exceptions' : 'Strict security is on';
+  box.innerHTML = '<div class="ui-help">Security</div>'
+    + `<div class="signin-row"><span class="signin-main">${state}<span class="ui-help">For regulated work: every protection refuses instead of only reporting.</span></span>`
+    + `<button class="btn btn-sm" id="strict-btn"${!d.strict && !d.can_turn_on ? ' disabled' : ''} onclick="_strictSet(${!d.strict})">${d.strict ? 'Turn off' : 'Turn on'}</button></div>`
+    + (d.strict ? '' : li(d.stops, 'strict-stop'))
+    + (d.strict ? li(d.exceptions.map(x => `${x.says}: set to "${x.now || 'nothing'}" by hand`), 'strict-stop') : '')
+    + `<details class="settings-fold"><summary>What it does</summary>${li(d.lines.filter(l => l.used).map(l => l.says + (l.holds ? ' (on now)' : '')), '')}`
+    + (!d.strict && d.changes.length ? `<div class="ui-help">When you turn it on</div>${li(d.changes, '')}` : '')
+    + `<div class="ui-help">Not covered yet</div>${li(d.not_covered, '')}</details>`;
+  box._d = d;
+}
+async function _strictSet(on) {
+  const d = (document.getElementById('settings-strict') || {})._d || {};
+  const say = on ? ['Turn on strict security?', ...(d.changes || [])].join('\n\n') : 'Turn off strict security? Protections that nobody set by hand go back to only reporting.';
+  if (!await showConfirm(say, on ? 'Turn on' : 'Turn off', !on)) return;
+  const r = await fetch(API + '/api/security/posture', { method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ strict: on }) }).catch(() => null);
+  const a = r ? await r.json().catch(() => ({})) : {};
+  showToast(r && r.ok ? (on ? 'Strict security is on' : 'Strict security is off') : 'Not changed: ' + (a.error || 'the server did not answer'));
+  _loadStrict();
+}
+// An action that needs a fresh second factor answers 403 step_up_required (api/mfa.rs). Ask for the code, then do it.
+let _stepUpToken = '';
+async function _stepUpAsk(what) {
+  const ok = await showFormModal('Enter a code from your authenticator app', `<label class="ui-field">Code<input class="input" id="step-up-code" inputmode="numeric" autocomplete="one-time-code" maxlength="24"><span class="ui-help">${esc(what || 'This change')} asks for it again.</span></label>`, 'Continue');
+  if (!ok) return '';
+  const code = document.getElementById('step-up-code').value.trim();
+  const r = await _origFetch(API + '/api/mfa/step-up', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ code }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!d.token) showToast(d.error || 'That code did not work');
+  return d.token || '';
+}
+(function stepUpFetch() {
+  const inner = window.fetch;
+  window.fetch = async function(input, init) {
+    const withToken = i => _stepUpToken ? { ...i, headers: (h => { h.set('X-Amux-Step-Up', _stepUpToken); return h; })(new Headers((i || {}).headers || {})) } : i;
+    const changes = typeof input === 'string' && init && init.method && init.method !== 'GET';
+    const r = await inner.call(this, input, changes ? withToken(init) : init);
+    if (r.status !== 403 || !changes) return r;
+    const d = await r.clone().json().catch(() => null);
+    if (!d || d.code !== 'step_up_required') return r;
+    _stepUpToken = await _stepUpAsk(d.action);
+    return _stepUpToken ? inner.call(this, input, withToken(init)) : r;
+  };
+})();
 async function _loadSignIn() {
   const box = document.getElementById('settings-signin');
   if (!box) return;

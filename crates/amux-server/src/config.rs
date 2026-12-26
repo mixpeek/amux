@@ -237,6 +237,7 @@ impl ServerConfig {
             .get(ENV_FROM_FILE_MARKER)
             .cloned()
             .or_else(|| std::env::var(ENV_FROM_FILE_MARKER).ok());
+        crate::api::security_posture::overlay(&mut env, process_env, prev_marker.as_deref());
         let plan = plan_env(
             &env,
             env_path.exists(),
