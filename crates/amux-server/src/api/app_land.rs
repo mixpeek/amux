@@ -271,7 +271,8 @@ fn tidy(home: &Path, id: &str) {
 
 /// End every land no process is running. Before the push nothing left this
 /// server. During it, the branch itself says whether the commit arrived.
-pub async fn recover(store: &SharedStore, home: &Path) -> usize {
+/// None when the unfinished ones could not be read.
+pub async fn recover(store: &SharedStore, home: &Path) -> Option<usize> {
     let rows = store.read_async(|c| {
         let mut q = c.prepare("SELECT id, app, repo, branch, linked_by, stage, sha, stages FROM app_lands WHERE finished_at IS NULL")?;
         let rows = q.query_map([], |r| {
@@ -283,7 +284,7 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(target: "amux::apps", error = %e, measured = false, verdict = "app_land_recovery_unread", "unfinished App lands could not be read");
-            return 0;
+            return None;
         }
     };
     let mut ended = 0;
@@ -317,7 +318,7 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
         }
         tidy(home, &id);
     }
-    ended
+    Some(ended)
 }
 
 #[cfg(test)]

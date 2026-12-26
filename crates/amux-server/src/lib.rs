@@ -730,8 +730,11 @@ async fn async_main() {
             crate::api::app_run::spawn(store.clone());
             // Last: a land cut off in its push asks the remote what arrived.
             let lands = crate::api::app_land::recover(&store, &home).await;
-            tracing::info!(releases, lands, measured = true, n_considered = releases + lands, verdict = "app_release_recovery_pass",
-                "App releases and lands a restart cut off were looked for once");
+            // An unread table already logged its own warning; it must not also read as a clean pass.
+            if let (Some(releases), Some(lands)) = (releases, lands) {
+                tracing::info!(releases, lands, measured = true, n_considered = releases + lands, verdict = "app_release_recovery_pass",
+                    "App releases and lands a restart cut off were looked for once");
+            }
         });
     }
     // Chat workers have no tmux to outlive this exec(): report turns it cut

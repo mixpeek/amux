@@ -466,7 +466,7 @@ async fn a_land_cut_off_in_its_push_is_answered_by_the_branch() {
             Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
         }).unwrap();
     }
-    assert_eq!(amux_server::api::app_land::recover(&store, d.path()).await, 3);
+    assert_eq!(amux_server::api::app_land::recover(&store, d.path()).await, Some(3));
     let c = store.read().unwrap();
     let states: Vec<String> = c.prepare("SELECT state FROM app_lands ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
     assert_eq!(states, ["landed", "interrupted", "interrupted"]);
@@ -734,7 +734,7 @@ async fn a_crash_after_the_port_moved_moves_it_back() {
             VALUES ('01P', 'svc-crash', '/r', 'main', 'true', '', 'owner', 'owner', 'port', 'health', 45999, ?1, 1)", [start])?;
         Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
     }).unwrap();
-    assert_eq!(app_release::recover(&store, &env().home).await, 1);
+    assert_eq!(app_release::recover(&store, &env().home).await, Some(1));
     let state: String = store.read().unwrap().query_row("SELECT state FROM app_releases", [], |r| r.get(0)).unwrap();
     assert_eq!((state.as_str(), linked_port()), ("rolled_back", start));
     std::fs::remove_file(links_file()).unwrap();
@@ -780,14 +780,29 @@ async fn crash_child() {
     app_release::run(store, home, job).await;
 }
 
+/// "Could not look" and "nothing to end" are different answers: startup logs a pass only for the second.
+#[tokio::test]
+async fn an_unread_table_is_not_a_clean_recovery() {
+    let d = tempfile::tempdir().expect("a folder");
+    let store = Arc::new(Store::open(&d.path().join("t.db")).expect("a store"));
+    assert_eq!(app_release::recover(&store, d.path()).await, Some(0));
+    assert_eq!(amux_server::api::app_land::recover(&store, d.path()).await, Some(0));
+    store.write(|c| {
+        c.execute_batch("ALTER TABLE app_releases RENAME TO gone_releases; ALTER TABLE app_lands RENAME TO gone_lands;")?;
+        Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+    }).expect("the tables are renamed");
+    assert_eq!(app_release::recover(&store, d.path()).await, None);
+    assert_eq!(amux_server::api::app_land::recover(&store, d.path()).await, None);
+}
+
 /// The restart: a new process on the same files.
 #[tokio::test]
 #[ignore = "the restart half of the crash tests"]
 async fn recover_child() {
     let Ok(home) = std::env::var("CRASH_HOME").map(PathBuf::from) else { return };
     let store = Arc::new(Store::open(&home.join("t.db")).unwrap());
-    assert_eq!(app_release::recover(&store, &home).await, 1);
-    assert_eq!(app_release::recover(&store, &home).await, 0, "a second start finds nothing to do");
+    assert_eq!(app_release::recover(&store, &home).await, Some(1));
+    assert_eq!(app_release::recover(&store, &home).await, Some(0), "a second start finds nothing to do");
 }
 
 fn child(home: &Path, test: &str, checks: &str, health: &str) -> std::process::Child {

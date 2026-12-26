@@ -734,8 +734,9 @@ fn tidy(home: &Path, app: &str, id: &str, keep: &[String]) {
 
 /// End every release no process is running: one amux was in the middle of when
 /// it stopped. Before the switch nothing changed. After it, the new version's
-/// health is unknown, so the saved one goes back. Returns how many were ended.
-pub async fn recover(store: &SharedStore, home: &Path) -> usize {
+/// health is unknown, so the saved one goes back. Returns how many were
+/// ended; None when the unfinished ones could not be read, which is not "none".
+pub async fn recover(store: &SharedStore, home: &Path) -> Option<usize> {
     let rows = store.read_async(|c| {
         let mut q = c.prepare("SELECT id, app, artifact_sha256, previous_sha256, stages, kind, port, previous_port FROM app_releases WHERE finished_at IS NULL")?;
         let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, u16>(6)?, r.get::<_, u16>(7)?)))?
@@ -746,7 +747,7 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(target: "amux::apps", error = %e, measured = false, verdict = "app_release_recovery_unread", "unfinished App releases could not be read");
-            return 0;
+            return None;
         }
     };
     let mut ended = 0;
@@ -795,7 +796,7 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
         let keep = store.read_async(move |c| Ok(app_run::versions(c, &a)?)).await.unwrap_or_default().into_iter().map(|v| v.id).collect::<Vec<_>>();
         tidy(home, &app, &id, &keep);
     }
-    ended
+    Some(ended)
 }
 
 /// Put back the page the App's live release replaced. Refused when the page was
