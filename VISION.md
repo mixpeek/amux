@@ -329,6 +329,17 @@ Each is built once and used by reference, never copied, so work on one part pays
   question and answer that helps a person use amux, with no tools, no memory and no action taken.
   They share one helper call and one model setting, so they improve together too.
 
+### A25. Every stage of work is an event
+
+Work moves through a pipeline of any number of stages, named by whoever set it up (owner, 2026-12-26). Each
+change of stage is one event, written once by the part that did it: a worker's hook, git, the gate, a runner,
+the builder, Analytics. It says when it happened, whose work it is, which request it serves and, when the work
+waits, what it waits for. A worker's status, its card, Pipelines and every wake read those events. None of
+them works out a stage of its own from logs, timers or terminal text.
+
+A hook reports what a worker did; only the stage's own runner says that it passed. A stage nobody reported
+reads "not reported". An event starts a model turn only when there is something to decide (A2).
+
 ## How a change keeps this
 
 Every change names the invariants it serves in its commit body (`Vision: A12, A17`). Each
@@ -348,6 +359,7 @@ write (A14).
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
 | A24 | none yet; the plan has CI count model calls that are neither a worker's nor a listed meta call, and the count may only fall |
 | A23 | none yet; the plan's scorecards are to count old paths still present |
+| A25 | none yet; `docs/design/pipeline-placement.md` step 1 compares events with processes, git and GitHub each minute |
 | A18, A19, A20, A21, A22 | none yet; the five journeys are the acceptance tests to write first. Page apps refuse `ATTACH` (`api/pages.rs`) and keep refusing it: tables are shared through the decision function A19 names |
 
 `amux land` refuses a commit whose body has no `Vision:` line. After a land, a fresh model
