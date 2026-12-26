@@ -41,12 +41,12 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::pipelines_data::{self as data, Active, Commit, Deploy, InFlight, Live, LogRow, Logs, Receipt, Repo, Workers};
-use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, AppState};
+use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, pipelines_usage as usage, AppState};
 
 const STAGES: [&str; 7] = ["queued", "gate", "pool", "review", "push", "build", "live"];
 /// Where a stage can have run. `local` is the machine this server is on.
 const PLACES: [&str; 5] = ["local", "gke", "github", "hetzner", "unknown"];
-const PARTS: [&str; 11] = ["asked", "bottleneck", "overview", "lands", "calendar", "capacity", "workflows", "reconciliation", "releases", "audit", "spend"];
+const PARTS: [&str; 12] = ["asked", "usage", "bottleneck", "overview", "lands", "calendar", "capacity", "workflows", "reconciliation", "releases", "audit", "spend"];
 /// A land this long in one stage is called out as stuck.
 const STUCK_S: i64 = 1800;
 /// The owner's target for a land, from its start to live.
@@ -1006,12 +1006,26 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         }
     }
 
+    if viewer.whole() {
+        for r in rows.iter_mut().filter(|_| filter.land.is_none()) {
+            let (worker, subject) = (r["worker"].as_str().unwrap_or(""), r["subject"].as_str().unwrap_or(""));
+            let tries: Vec<&Receipt> = receipts.iter().filter(|x| !subject.is_empty() && x.subject == subject && cx.workers.current(&x.worker) == worker).collect();
+            r["cost"] = spend::release_cost(&tries, &home, &gh["runner_of"]);
+        }
+    }
     releases_view::messages(&state, &mut rows, filter.land.is_some()).await;
     if let (Some(_), Some(r)) = (&filter.land, rows.first_mut()) {
         let repo = repos.iter().find(|x| r["repo"] == json!(x.name)).map(|x| x.as_ref());
         let (worker, subject, sha) = (r["worker"].as_str().unwrap_or("").to_string(), r["subject"].as_str().unwrap_or("").to_string(), r["sha"].as_str().unwrap_or("").to_string());
         let tries: Vec<&Receipt> = receipts.iter()
             .filter(|x| cx.workers.current(&x.worker) == worker && ((!subject.is_empty() && x.subject == subject) || (!sha.is_empty() && x.head == sha))).collect();
+        // The runner's step shows the check that last finished on it.
+        if let Some(u) = tries.iter().max_by_key(|x| x.at).and_then(|x| usage::longest(&x.usage)) {
+            if let Some(s) = r["stages"].as_array_mut().and_then(|a| a.iter_mut().find(|s| s["name"] == json!("pool") && matches!(s["state"].as_str(), Some("done" | "failed")))) {
+                s["usage"] = u.clone();
+            }
+        }
+        r["cost"] = spend::release_cost(&tries, &home, &gh["runner_of"]);
         r["detail"] = releases_view::detail(r, repo, tries, related).await;
         own_tasks(r).await;
     }
@@ -1092,6 +1106,9 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     }
     if filter.part("asked") {
         out["asked"] = from_messages;
+    }
+    if filter.part("usage") {
+        out["usage"] = if viewer.whole() { usage::rollup(files.receipts.as_deref(), now - 7 * 86400, &|w| cx.workers.current(w).to_string()) } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "outside your access"}) };
     }
     if filter.part("spend") {
         out["spend"] = money;
