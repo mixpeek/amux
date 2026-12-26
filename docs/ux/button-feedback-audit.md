@@ -899,6 +899,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Show … more of … | `_pipeMore` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `_pipeOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_pipeOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Undo: take the priority off | `_pipePrioSet` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
+| app.js | button | `_pipePrioSet` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Send | `_pipeSend` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | … | `_pipeSet` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … … | `_pipeStand` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -2123,6 +2125,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Edit | `_pipeBudgetEdit` | onclick |
 | app.js | Download | `_pipeDownload` | onclick |
 | app.js | Filters | `_pipeFilters` | onclick |
+| app.js | + (v ? | `_pipePrioOpen` | onclick |
 | app.js | Send to worker | `_pipeSendSheet` | onclick |
 | app.js | Send or copy this list | `_pipeShareView` | onclick |
 | app.js | ov.querySelector('.present-close') | `_presentClose` | addEventListener |
