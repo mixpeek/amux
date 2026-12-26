@@ -6,6 +6,7 @@ const source=fs.readFileSync('crates/amux-dashboard/static/app.js','utf8');
 // The badge reads the one client status function, _workerStatus.
 const code=source.match(/^function _workStarting\(.*$/m)[0]+'\n'
  +source.slice(source.indexOf('function _workerStatus('),source.indexOf('function _sessStatusKey('))
+ +source.slice(source.indexOf('const _LAND_STEPS = ['),source.indexOf('function _homeGroupedHtml('))   // the marks for how far its change has got
  +source.slice(source.indexOf('const _workerLifecyclePending ='),source.indexOf('function updatePeekStatus()'));
 function badge(worker) {
  const ctx=vm.createContext({esc:String,escJs:String,_icon:n=>`<svg data-ic="${n}"></svg>`,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
@@ -70,4 +71,13 @@ test('the worker-details header pill is the status-evidence button, with no sepa
  assert.match(peek,/_workerExecutionBadge\(s, runtimeBoard, \{ inspect: false \}\)/);
  assert.match(peek,/el\.onclick = \(\) => _openStatusDetail\(s\.name\)/);
  assert.match(peek,/el\.setAttribute\('role', 'button'\)/);
+});
+
+test('an idle worker whose change is on its way says how far it has got',()=>{
+ const html=badge({running:true,status:'idle',landing:1,landing_step:{step:'in_line',place:3}});
+ assert.match(html,/>idle/);
+ assert.match(html,/aria-label="Step 2 of 3: checks, line, merge"/);
+ assert.match(html,/In line to merge, 2 ahead/);
+ assert.ok(html.indexOf('worker-journey')>html.indexOf('</button>'),'beside the pill, never inside it');
+ assert.doesNotMatch(badge({running:true,status:'idle'}),/worker-journey/);
 });
