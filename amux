@@ -13558,23 +13558,23 @@ cmd_review() {
       *) pos+=("$1") ;;
     esac; shift
   done
-  local first="${pos[0]:-}" rest="${pos[*]:1}" body=""
+  local first="${pos[0]:-}" why="${pos[*]:1}" body=""
   case "$verb" in
     request)
-      [[ -n "$first" && -n "$from" && -n "$rest" ]] || die "usage: amux review request <commit> --from <worker|owner|email> \"<why>\" [--dir <checkout>] [--replaces REV-<n>] [--source MSG-<id>]"
+      [[ -n "$first" && -n "$from" && -n "$why" ]] || die "usage: amux review request <commit> --from <worker|owner|email> \"<why>\" [--dir <checkout>] [--replaces REV-<n>] [--source MSG-<id>]"
       repo="$(git -C "${repo:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "amux review: run it in the change's checkout, or name it with --dir"
       # The name is resolved here, so HEAD means this checkout's.
       first="$(git -C "$repo" rev-parse --verify --quiet "$first^{commit}")" || die "amux review: no such commit in $repo"
-      body="$(python3 -c 'import json,sys;k=["dir","commit","reviewer","why","replaces","source"];print(json.dumps({a:b for a,b in zip(k,sys.argv[1:]) if b}))' "$repo" "$first" "$from" "$rest" "$replaces" "$source")"
+      body="$(python3 -c 'import json,sys;k=["dir","commit","reviewer","why","replaces","source"];print(json.dumps({a:b for a,b in zip(k,sys.argv[1:]) if b}))' "$repo" "$first" "$from" "$why" "$replaces" "$source")"
       _review_call "$raw" one POST "$url/api/reviews" "$me" "$body" ;;
     approve|changes|decline)
-      [[ -n "$first" && -n "$rest" ]] || die "usage: amux review $verb REV-<n> \"<why>\""
+      [[ -n "$first" && -n "$why" ]] || die "usage: amux review $verb REV-<n> \"<why>\""
       local v; case "$verb" in approve) v=approved ;; changes) v=changes_requested ;; *) v=declined ;; esac
-      body="$(python3 -c 'import json,sys;d={"verdict":sys.argv[1],"reason":sys.argv[2]};d.update({"findings":int(sys.argv[3])} if sys.argv[3] else {});print(json.dumps(d))' "$v" "$rest" "$findings")" || die "amux review: --findings is a number"
+      body="$(python3 -c 'import json,sys;d={"verdict":sys.argv[1],"reason":sys.argv[2]};d.update({"findings":int(sys.argv[3])} if sys.argv[3] else {});print(json.dumps(d))' "$v" "$why" "$findings")" || die "amux review: --findings is a number"
       _review_call "$raw" one POST "$url/api/reviews/$first/decide" "$me" "$body" ;;
     withdraw)
       [[ -n "$first" ]] || die "usage: amux review withdraw REV-<n> [\"<why>\"]"
-      body="$(python3 -c 'import json,sys;print(json.dumps({"reason":sys.argv[1]}))' "$rest")"
+      body="$(python3 -c 'import json,sys;print(json.dumps({"reason":sys.argv[1]}))' "$why")"
       _review_call "$raw" one POST "$url/api/reviews/$first/withdraw" "$me" "$body" ;;
     show)
       [[ -n "$first" ]] || die "usage: amux review show REV-<n>"
