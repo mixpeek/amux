@@ -106,3 +106,31 @@ test('tapping the chip opens the full block with both clocks, and it fits at 375
   const c = (await chip.boundingBox())!;
   expect(c.width, 'the inline chip stays small enough to sit beside the time').toBeLessThan(vw / 2);
 });
+
+// mixpeek-security, 2026-12-26: an empty send submits the composer's suggested
+// prompt, which nobody typed. Its row says so on the chip, and the block names
+// the sender the server verified.
+test('a suggestion an empty send submitted reads as a suggestion, with the verified sender', async ({ page }) => {
+  const SUGGESTED = {
+    id: 91003, text: 'u have more budget for the sweep', type: 'user', session: 'ctx-fixture',
+    ts: Date.UTC(2026, 11, 26, 14, 22, 58),
+    client_meta: { device: 'iPhone', author_key: 'owner-token', accepted_suggestion: true },
+  };
+  const surfaces = await renderSurfaces(page, [SUGGESTED, NO_META]);
+  for (const [name, byId] of Object.entries(surfaces)) {
+    expect(byId['91003'], `${name}: the chip names it a suggestion`).toMatch(/msg-ctx-chip[^>]*>Suggestion</);
+  }
+  await page.evaluate((row) => {
+    const w = window as any;
+    const host = document.createElement('div');
+    host.id = 'ctx-probe';
+    host.innerHTML = w._cmdHistItemHTML(row, w._msgCtxMessages());
+    document.body.appendChild(host);
+  }, SUGGESTED);
+  await page.locator('#ctx-probe .msg-ctx-chip').click();
+  const text = (await page.locator('.msg-ctx-overlay .msg-ctx-box').innerText()).replace(/\s+/g, ' ');
+  expect(text).toContain('Verified sender');
+  expect(text).toContain('owner-token');
+  expect(text).toContain('suggested prompt');
+  expect(text).toContain('iPhone');
+});

@@ -9092,6 +9092,56 @@ const CLIENT_META_MAX_BYTES: usize = 2048;
 /// argument-count lint this struct was introduced to satisfy — a practical
 /// reason, stated as one, rather than a claim that the fields belong together.
 #[derive(Default, Clone, Copy)]
+/// The suggested prompt an empty send submitted, per worker, until the send's
+/// history row takes it. An empty send from the dashboard or the iPhone app
+/// submits the composer's suggestion, which Claude Code wrote, and the row
+/// recorded the EMPTY text the client sent: no row at all, since an empty row
+/// is skipped. On 2026-12-26 a budget grant reached tubescience-decomp-app
+/// that way and no lane could tell who wrote it (mixpeek-security). The row now
+/// carries the delivered words and says they were the suggestion.
+fn accepted_suggestions() -> &'static std::sync::Mutex<std::collections::HashMap<String, (f64, String)>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (f64, String)>>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+pub(crate) fn note_accepted_suggestion(name: &str, text: &str) {
+    if let Ok(mut m) = accepted_suggestions().lock() {
+        m.insert(name.to_string(), (now_f64(), text.to_string()));
+    }
+}
+/// The suggestion an empty send to `name` submitted at or after `since`, once.
+pub(crate) fn take_accepted_suggestion(name: &str, since: f64) -> Option<String> {
+    let mut m = accepted_suggestions().lock().ok()?;
+    match m.remove(name) {
+        Some((at, text)) if at >= since => Some(text),
+        _ => None,
+    }
+}
+
+/// The sender context a human send's history row carries, with the author the
+/// SERVER verified on this request: `author_key` is `owner-token`, a member's
+/// `member:<email>`, a policy's name, or `anonymous` (human_proof::proven: a
+/// client cannot assert any of them). With `accepted_suggestion` the words were
+/// the composer's suggestion, submitted by an empty send. A client context that
+/// is not a JSON object is kept under `client`.
+pub(crate) fn attributed_client_meta(raw: Option<&str>, headers: &HeaderMap, accepted_suggestion: bool) -> String {
+    let mut obj = match raw.map(serde_json::from_str::<Value>) {
+        Some(Ok(Value::Object(o))) => o,
+        Some(_) => {
+            let mut o = serde_json::Map::new();
+            o.insert("client".into(), json!(raw.unwrap_or("")));
+            o
+        }
+        None => serde_json::Map::new(),
+    };
+    let author = super::human_proof::proven(headers).map(|p| p.actor()).unwrap_or_else(|| "anonymous".to_string());
+    obj.insert("author_key".into(), json!(author));
+    if accepted_suggestion {
+        obj.insert("accepted_suggestion".into(), json!(true));
+    }
+    Value::Object(obj).to_string()
+}
+
 pub(crate) struct DeliveryMeta<'a> {
     pub delivery: Option<Delivery>,
     pub queued_at_ms: Option<i64>,
@@ -16486,6 +16536,7 @@ async fn send_text_inner_bound_body(
                         );
                     }
                     text = suggested.to_string();
+                    note_accepted_suggestion(name, &text);
                     tracing::info!(
                         session = %name, chars = text.chars().count(),
                         measured = true, n_considered = 1,
@@ -34993,6 +35044,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     if maybe_repeat && !is_slash_command(&text) {
         text = format!("{MAYBE_REPEAT}\n\n{text}");
     }
+    let send_started = now_f64();
     let mut origin = String::new();
     // The Chat-tab companion that relayed the owner's words, when it did. The
     // send is delivered as the owner's (origin cleared below), but its row
@@ -35368,6 +35420,16 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             client_meta: None,
             repeat_of,
         };
+        // An empty send that submitted the composer's suggestion records the
+        // suggestion's words, marked as such, rather than no row.
+        let suggestion = if orig_text.trim().is_empty() { take_accepted_suggestion(name, send_started) } else { None };
+        let orig_text = suggestion.clone().unwrap_or_else(|| orig_text.clone());
+        let human_meta = attributed_client_meta(client_meta_raw.as_deref(), headers, suggestion.is_some());
+        if suggestion.is_some() {
+            tracing::info!(session = name, record_history, measured = true, n_considered = 1,
+                verdict = "send_suggestion_recorded",
+                "an empty send submitted the composer's suggestion; its row records those words, marked accepted_suggestion");
+        }
         if record_history {
             let email = headers
                 .get("x-amux-user-email")
@@ -35375,7 +35437,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                 .unwrap_or("");
             let author = member_actor.as_deref().unwrap_or(email);
             let meta = DeliveryMeta {
-                client_meta: client_meta_raw.as_deref(),
+                client_meta: Some(human_meta.as_str()),
                 ..meta
             };
             let row_id =
@@ -35454,6 +35516,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             tracing::warn!(session = name, user_agent = %agent, measured = true, n_considered = 1,
                 verdict = "send_unidentified_recorded",
                 "a send with no worker identity and no record_history was delivered; recorded as owner input via the API");
+            let meta = DeliveryMeta { client_meta: Some(human_meta.as_str()), ..meta };
             let row_id = cmd_hist_record_with_id(
                 state, name, &orig_text, "user", UNIDENTIFIED_SEND_ORIGIN, skip_board, meta,
             )
@@ -66534,5 +66597,41 @@ mod fast_start_and_send_tests {
         assert_eq!(out.next().unwrap().unwrap(), "gone", "the pane's own shell goes on");
         let _ = shell.kill();
         let _ = shell.wait();
+    }
+}
+
+#[cfg(test)]
+mod direct_send_attribution_tests {
+    use super::*;
+
+    // mixpeek-security, 2026-12-26: a lane could not tell the owner's words
+    // from text another process put in its terminal.
+    #[test]
+    fn a_human_row_names_the_author_the_server_verified() {
+        let none = HeaderMap::new();
+        let v: Value = serde_json::from_str(&attributed_client_meta(Some(r#"{"device":"iPhone"}"#), &none, false)).unwrap();
+        assert_eq!(v["author_key"], "anonymous", "no proof is anonymous, never the owner");
+        assert_eq!(v["device"], "iPhone", "the client's own context is kept");
+        assert!(v.get("accepted_suggestion").is_none());
+
+        let mut owner = HeaderMap::new();
+        owner.insert(super::super::human_proof::OWNER_PROOF_HEADER, "1".parse().unwrap());
+        let v: Value = serde_json::from_str(&attributed_client_meta(None, &owner, true)).unwrap();
+        assert_eq!(v["author_key"], super::super::auth::OWNER_TOKEN_ACTOR);
+        assert_eq!(v["accepted_suggestion"], true);
+
+        let v: Value = serde_json::from_str(&attributed_client_meta(Some("not json"), &none, false)).unwrap();
+        assert_eq!(v["client"], "not json", "a context that is not an object is kept, not dropped");
+    }
+
+    #[test]
+    fn an_accepted_suggestion_is_taken_once_and_only_by_a_send_that_started_before_it() {
+        let name = "zz-suggestion-test";
+        let t0 = now_f64();
+        note_accepted_suggestion(name, "u have more budget");
+        assert_eq!(take_accepted_suggestion(name, t0 + 3600.0), None, "a send that started after it does not take it");
+        note_accepted_suggestion(name, "u have more budget");
+        assert_eq!(take_accepted_suggestion(name, t0).as_deref(), Some("u have more budget"));
+        assert_eq!(take_accepted_suggestion(name, t0), None, "taken once");
     }
 }

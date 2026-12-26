@@ -37172,6 +37172,8 @@ function _msgToggleCollapse(btn, key, ev) {
 /// exists in this codebase today (checked: no places table, no radius logic).
 /// Reading it here means the chip needs no change on the day one lands.
 function _msgContextShort(m) {
+  // Words the composer suggested and an empty send submitted are not words anyone typed: say so first.
+  if (m && m.accepted_suggestion === true) return 'Suggestion';
   if (m && typeof m.place === 'string' && m.place.trim()) return m.place.trim();
   if (m && typeof m.device === 'string' && m.device.trim()) return m.device.trim();
   return '';
@@ -37231,7 +37233,11 @@ function _msgContextOpen(enc) {
     loc = _msgCtxRow('Coordinates', `${m.geo.lat.toFixed(5)}, ${m.geo.lon.toFixed(5)}${acc}`);
   }
 
-  const body = _msgCtxRow('Device', m.device)
+  // author_key is what the server verified on the send (owner-token, member:<email>, anonymous);
+  // accepted_suggestion means an empty send submitted the composer's suggested prompt.
+  const body = _msgCtxRow('Verified sender', m.author_key)
+    + _msgCtxRow('Words', m.accepted_suggestion ? 'the composer\'s suggested prompt, sent with an empty message' : '')
+    + _msgCtxRow('Device', m.device)
     + _msgCtxRow('Platform', m.platform)
     + _msgCtxRow('App version', m.app_ver)
     + _msgCtxRow('Timezone', tz)
