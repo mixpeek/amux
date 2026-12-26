@@ -47,7 +47,7 @@ const makePage = (localStorage, search = '', sessionStorage = mem()) => {
   const window = { addEventListener: (ev, fn) => { (on[ev] ||= []).push(fn); } };
   const p = new Function('localStorage', 'sessionStorage', 'location', 'window', 'setInterval', 'amuxTrack', `
     let activeTag = '', hiddenTags = new Set(), filterProviders = new Set(), filterModels = new Set(),
-        filterStatuses = new Set(), searchQuery = '', logSearchMode = false;
+        filterStatuses = new Set(), searchQuery = '', logSearchMode = false, msgSearchMode = false;
     ${listViewBody()}
     return { _restoreListView, _saveListView,
       set(v) { activeTag = v.tag || ''; hiddenTags = new Set(v.hidden || []); filterStatuses = new Set(v.statuses); searchQuery = v.q; },

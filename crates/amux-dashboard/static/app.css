@@ -2440,7 +2440,7 @@
   .card-log-hit:hover { opacity: 0.8; }
   .card-log-more { color: var(--dim); font-style: italic; }
   .filter-toggle-gap { margin-top: var(--space-2); }
-  .card-msg-hit .log-hit-loc { color: var(--green, #22c55e); }
+  .card-msg-hit .log-hit-loc { color: var(--green); }
   .card-msg-hit .log-hit-text b { color: var(--text); font-weight: 600; }
   .log-hit-loc { color: var(--accent); font-weight: 600; font-family: var(--font-mono); flex-shrink: 0; margin-right: var(--space-1-5); }
   .log-hit-text { color: var(--dim); }

@@ -1497,6 +1497,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | + (x.kind === new_worker ? Started  : Sent to )  | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + _icon(bot) + esc(b.owner) + | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + dot(s) + esc(s.name) + | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | +${(hits.length - 2)} more | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | +${_logMore[s.name].toLocaleString()} more match | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | No output yet · open | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Open | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1506,6 +1507,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Open worker | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Open worker | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Worker: … | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | div | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | div | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | div | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `openPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1580,6 +1582,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Set as worker directory | `setFilesSessionDir` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | files-session-oitem | `setFilesSessionDir` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Logs search | `setLogSearchMode` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Messages search | `setMsgSearchMode` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Board view | `setPeekIssuesView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | List view | `setPeekIssuesView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Terminal | `setPeekTab` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1733,6 +1736,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${_workerLifecyclePendingLabel(s) \|\| (s.running  | `` | onclick |
 | app.js | ${caret} | `` | onclick |
 | app.js | ${editing ?  | `` | onclick |
+| app.js | ${esc(f.label)} | `` | onclick |
+| app.js | ${esc(label)} | `` | onclick |
 | app.js | ${esc(label)}${note ? | `` | onclick |
 | app.js | ${esc(s)} | `` | onclick |
 | app.js | ${esc(v)} | `` | onclick |
@@ -1761,7 +1766,9 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Cc Bcc | `` | onclick |
 | app.js | Choose a folder | `` | onclick |
 | app.js | Choose files | `` | onclick |
+| app.js | Clear all | `` | onclick |
 | app.js | Clear history | `` | onclick |
+| app.js | Clear search | `` | onclick |
 | app.js | Close | `` | onclick |
 | app.js | Close | `` | onclick |
 | app.js | Close | `` | onclick |
@@ -2287,6 +2294,10 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | button | `_sxNewPick` | onclick |
 | app.js | More actions | `_sxOpenMenu` | onclick |
 | app.js | More actions for ${esc(s.title)} | `_sxOpenMenu` | onclick |
+| app.js | ${esc(_sxFilters.worker === __none ? No worker : | `_sxRenderChips` | onclick |
+| app.js | ${esc(labels[_sxFilters.status] \|\| _sxFilters.st | `_sxRenderChips` | onclick |
+| app.js | ${esc(labels[_sxFilters.type] \|\| _sxFilters.type | `_sxRenderChips` | onclick |
+| app.js | Clear all | `_sxRenderChips` | onclick |
 | app.js | ${p.label}${p.n == null ?  : | `_sxSetGroup` | onclick |
 | app.js | Show ${more} more | `_sxSetGroup` | onclick |
 | app.js | View all | `_sxSetGroup` | onclick |
@@ -2509,7 +2520,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `removeGridPane` | onclick |
 | app.js | … | `removeServer` | onclick |
 | app.js | div | `renderPeekFiles` | onclick |
-| index.html | Clear search | `renderScheduler` | onclick |
 | index.html | Save | `saveNewServer` | onclick |
 | index.html | Edit | `schedCmdSwitchMode` | onclick |
 | index.html | Preview | `schedCmdSwitchMode` | onclick |
