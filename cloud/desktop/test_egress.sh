@@ -10,6 +10,7 @@ for c in ufw iptables ip squid python3 setpriv; do command -v $c >/dev/null || {
 HERE="$(cd "$(dirname "$0")" && pwd)"; SUT=/root/egress.sh; cp "${1:-$HERE/egress.sh}" $SUT
 S=/usr/local/sbin; T=/srv/t; mkdir -p $T /etc/amux; chmod 755 $T
 id amux >/dev/null 2>&1 || useradd -m amux; id amux-door >/dev/null 2>&1 || useradd -r amux-door; id caddy >/dev/null 2>&1 || useradd -r caddy
+for u in shop-app shop-web; do id $u >/dev/null 2>&1 || useradd -r $u; done
 cannot() { echo "CANNOT JUDGE: $*"; exit 2; }
 
 ip link set lo up
@@ -36,7 +37,7 @@ def dns():
         rr = b"".join(b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(x) for x in ips)
         u.sendto(q[:2] + struct.pack(">HHHHH", 0x8180 if name in NAMES and NAMES[name] else 0x8183, 1, len(ips), 0, 0) + q[12:end] + rr, who)
 def tcp(addr, port):
-    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((addr, port)); s.listen(50)
+    s = socket.socket(socket.AF_INET6 if ":" in addr else socket.AF_INET); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((addr, port)); s.listen(50)
     while True:
         c, _ = s.accept(); open("/srv/t/hits", "a").write("%s:%d\n" % (addr, port))
         try: c.sendall(b"HELLO"); c.close()
@@ -50,7 +51,7 @@ def cable():   # what reached the far end
             h = 14 + (f[14] & 15) * 4
             open("/srv/t/left", "a").write("%s %s:%d\n" % ({6: "tcp", 17: "udp"}[f[23]], socket.inet_ntoa(f[30:34]), struct.unpack(">H", f[h + 2:h + 4])[0]))
 for f in ("asked", "hits", "left"): open("/srv/t/" + f, "a").close()
-for t, a in [(dns, ()), (cable, ())] + [(tcp, x) for x in ((A, 443), (A, 80), (A, 8443), ("10.0.0.5", 443), ("127.0.0.1", 443), ("127.0.0.1", 9999), ("127.0.0.1", 8890))]:
+for t, a in [(dns, ()), (cable, ())] + [(tcp, x) for x in ((A, 443), (A, 80), (A, 8443), ("10.0.0.5", 443), ("127.0.0.1", 443), ("127.0.0.1", 9999), ("127.0.0.1", 8890), ("127.0.0.1", 8824), ("::1", 8824), ("::1", 9999))]:
     threading.Thread(target=t, args=a).start()
 PY
 python3 $T/world.py & W=$!; trap 'kill $W; pkill squid' EXIT; sleep 1
@@ -59,7 +60,7 @@ python3 $T/world.py & W=$!; trap 'kill $W; pkill squid' EXIT; sleep 1
 cat > $T/connect.py <<'PY'
 import socket, sys
 h, p, udp = sys.argv[1], int(sys.argv[2]), len(sys.argv) > 3
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM); s.settimeout(1.5)
+s = socket.socket(socket.AF_INET6 if ":" in h else socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM); s.settimeout(1.5)
 try:
     s.connect((h, p))
     if udp: s.send(b"\0" * 12); s.recv(10)
@@ -150,6 +151,32 @@ done
 got=$(as proxy $T/connect.py 10.0.0.5 443); ok "the proxy's user reached a private address" '[[ "$got" == refused* ]]'
 sleep 0.4; got=$(cat $T/left); ok "something else got out" '[[ -z "$got" ]]'
 
+# 3b. A customer's apps, each a user of its own: one may call amux, the other answers and calls nobody.
+printf '# the apps\nshop-app 8824\nshop-web\n' > /etc/amux/app-users
+got=$(as shop-web $T/connect.py 127.0.0.1 9999); ok "before its rule an app reaches another port, or this proves nothing" '[[ "$got" == "open HELLO" ]]'
+got=$(as shop-web $T/connect.py ::1 9999); ok "the same over IPv6" '[[ "$got" == "open HELLO" ]]'
+got=$(bash $SUT); ok "the lock with apps" '[[ $? == 0 && "$got" == *verdict=egress_locked*apps=2* ]]'
+got=$(as shop-app $T/connect.py 127.0.0.1 8824); ok "the app cannot call amux" '[[ "$got" == "open HELLO" ]]'
+fresh
+for w in "shop-app 127.0.0.1 9999" "shop-app 127.0.0.1 3128" "shop-app 127.0.0.1 443" "shop-app 127.0.0.1 8890" "shop-app 10.77.0.2 8824" "shop-app ::1 8824" "shop-app ::1 9999" "shop-app 198.51.100.77 443" \
+         "shop-app 169.254.169.254 80" "shop-app 10.77.0.2 53 udp" "shop-web 127.0.0.1 8824" "shop-web 127.0.0.1 9999" "shop-web 127.0.0.1 3128" "shop-web 127.0.0.1 8890" "shop-web ::1 8824" "shop-web ::1 9999" \
+         "shop-web 198.51.100.77 443" "shop-web 10.77.0.2 53 udp"; do
+  read -r who rest <<< "$w"; got=$(as $who $T/connect.py $rest); ok "$w" '[[ "$got" == refused* ]]'
+done
+sleep 0.4; got=$(cat $T/hits $T/left $T/asked); ok "an app reached something" '[[ -z "$got" ]]'
+cat > $T/answer.py <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET); s.bind((sys.argv[1], 8896)); s.listen(5); s.settimeout(15)
+c, _ = s.accept(); c.sendall(b"HELLO"); c.close()
+PY
+for h in 127.0.0.1 ::1; do as shop-web $T/answer.py $h & sleep 1; got=$(as caddy $T/connect.py $h 8896); ok "an app cannot answer who calls it on $h" '[[ "$got" == "open HELLO" ]]'; wait $! 2>/dev/null; done
+got=$(as amux $T/connect.py 127.0.0.1 9999); ok "the apps' rules changed what a worker may do" '[[ "$got" == "open HELLO" ]]'
+for bad in 'nobody-here 8824' 'root 8824' 'amux 8824' 'shop-app 88x' 'shop-app 8824;x' 'shop-app -j'; do
+  echo "$bad" > /etc/amux/app-users; got=$(bash $SUT); ok "'$bad' as an app" '[[ $? != 0 && "$got" == *verdict=egress_failed* ]]'
+done
+got=$(as shop-web $T/connect.py 127.0.0.1 9999); ok "a bad line took the apps' rules down" '[[ "$got" == refused* ]]'
+printf 'shop-app 8824\nshop-web\n' > /etc/amux/app-users; bash $SUT >/dev/null
+
 # 4. Again, a changed list, and a bad one.
 was=$(iptables -S | sort); bash $SUT >/dev/null; ok "a second run changed the rules" '[[ "$(iptables -S | sort)" == "$was" && $(grep -c "amux-egress begin" /etc/ufw/before.rules) == 1 ]]'
 printf 'a.wide.test\n*.wide.test\nwide.test\n' > /etc/amux/egress; got=$(bash $SUT); via a.wide.test:443; ok "one entry inside another" '[[ "$got" == "200 HELLO" ]]'
@@ -160,4 +187,11 @@ done
 via a.wide.test:443; ok "a bad list took the working one down" '[[ "$got" == "200 HELLO" ]]'
 : > /etc/amux/egress; bash $SUT >/dev/null; via a.wide.test:443; ok "an empty list lets something out" '[[ "$got" == 403* ]]'
 fresh; as amux $T/connect.py 198.51.100.77 443 >/dev/null; sleep 0.3; ok "after all that a worker can leave" '[[ ! -s $T/left ]]'
+mv /etc/amux/egress /etc/amux/was; got=$(bash $SUT); ok "a list that is gone was taken for a server without one" '[[ $? != 0 && "$got" == *verdict=egress_failed* ]]'
+fresh; as amux $T/connect.py 198.51.100.77 443 >/dev/null; sleep 0.3; ok "a list that is gone let a worker leave" '[[ ! -s $T/left ]]'
+cp /etc/ufw/before.rules $T/keep; sed -i '/amux-egress begin/,/amux-egress end/d' /etc/ufw/before.rules
+bash $SUT; ok "a server that never had a list is left alone" '[[ $? == 0 ]]'
+mkdir -p /home/amux/.amux; echo 'AMUX_CUSTOMER_ISOLATION=enforce' > /home/amux/.amux/server.env
+got=$(bash $SUT); ok "sealed workers with no list" '[[ $? != 0 && "$got" == *"sealed workers"* ]]'
+rm /home/amux/.amux/server.env; cp $T/keep /etc/ufw/before.rules; mv /etc/amux/was /etc/amux/egress
 echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

@@ -14,7 +14,8 @@
 //!   owner-only, so a worker cannot add its own.
 //! - A body may not name a file the worker cannot see: the server would read
 //!   it for the worker.
-//! - A schedule may only be the worker's own.
+//! - A schedule may only be the worker's own, and so may a held email, whatever it wants to do with it.
+//! - What it says after `?` is held to the same rules as a body: no worker but itself, and no file.
 //!
 //! Untouched: the owner and members (proven people), apps with their own
 //! credential, workers outside a boundary, and this server's own in-process
@@ -93,6 +94,40 @@ fn listed(method: &Method, path: &str, me: &str, more: &[String]) -> bool {
         || more.iter().any(|r| r.split_once(' ').is_some_and(|(am, ap)| am.trim().eq_ignore_ascii_case(m) && matches(ap.trim(), path, me)))
 }
 
+/// Whether `v` names a worker other than `me`, in a field that says whose something is, however deep.
+fn names_another(v: &Value, me: &str) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(|x| names_another(x, me)),
+        Value::Object(o) => o.iter().any(|(k, x)| {
+            (matches!(k.as_str(), "session" | "worker" | "lane" | "sessions" | "workers" | "target" | "owner_session") && !is_me(x, me)) || names_another(x, me)
+        }),
+        _ => false,
+    }
+}
+
+fn is_me(v: &Value, me: &str) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s == me,
+        Value::Array(a) => a.iter().all(|x| x.as_str() == Some(me)),
+        _ => false,
+    }
+}
+
+/// Why a query is refused, if it is. `parse_qs` has undone the escapes, as the handler will.
+fn query_refused(query: &str, me: &str) -> Option<&'static str> {
+    for (k, v) in super::fs::parse_qs(query) {
+        if matches!(k.as_str(), "session" | "worker" | "lane" | "sessions" | "workers") && v != me {
+            return Some("a request may name only the worker that makes it");
+        }
+        let t = v.trim_start();
+        if matches!(k.as_str(), "path" | "file" | "dir" | "folder") || t.starts_with('/') || t.starts_with('~') || t.starts_with("file:") || v.contains("../") {
+            return Some("a request may not name a file after the ?");
+        }
+    }
+    None
+}
+
 /// Every worker the request names, in either header.
 fn named(headers: &HeaderMap) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -106,6 +141,10 @@ fn named(headers: &HeaderMap) -> Vec<String> {
     }
     out
 }
+
+/// Fields that are words for a person, an agent or the worker's own shell. No handler opens them, and "/api/v2 is live" is a
+/// sentence. (A schedule's command runs inside the worker's boundary, where a path is the worker's.)
+const WORDS: &[&str] = &["body", "text", "subject", "html", "title", "desc", "description", "message", "command", "prompt"];
 
 /// Every string in a body that is a path on this machine, wherever it is, replaced by what `take` makes of it: this
 /// server's own copy. Under a name that says it is a file, any string is one: a relative path is read from this server's
@@ -125,7 +164,7 @@ fn take_paths(v: &mut Value, file: bool, take: &mut dyn FnMut(&str) -> Result<St
             }
         }
         Value::Object(o) => {
-            for (k, x) in o.iter_mut() {
+            for (k, x) in o.iter_mut().filter(|(k, x)| !(x.is_string() && WORDS.contains(&k.as_str()))) {
                 let named = matches!(k.as_str(), "path" | "script_path" | "file" | "files" | "dir" | "folder" | "attachments") && !x.is_object();
                 take_paths(x, named, take)?;
             }
@@ -142,7 +181,16 @@ fn message_refused(v: &Value) -> Option<&'static str> {
         return Some("a message carries only its text");
     }
     let t = v.get("text").and_then(Value::as_str).unwrap_or("");
-    t.trim_start().starts_with(['!', '/']).then_some("a message may not start with ! or /, which are commands to the agent")
+    // The other worker's terminal gets these as keys: an escape ends the paste they arrive in, and what follows is typed.
+    if t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+        return Some("a message may not hold control characters");
+    }
+    // Characters nobody sees do not make a command something else.
+    let seen = |s: &str| s.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}')).chars().next();
+    if matches!(seen(t), Some('!' | '/')) || t.lines().any(|l| seen(l) == Some('!')) {
+        return Some("a message may not start with ! or /, or have a line that starts with !: those are commands to the agent");
+    }
+    None
 }
 
 fn refuse(lane: &str, method: &Method, path: &str, why: &str) -> Response {
@@ -175,13 +223,21 @@ async fn gate_in(home: &Path, state: &AppState, req: Request, next: Next) -> Res
         return refuse(&lane, &method, &path, "a request may name only the worker that makes it");
     }
     if !path.starts_with("/api/") {
-        // The dashboard's own files need no credential from anyone; nothing else here is for a worker.
-        return if matches!(method, Method::GET | Method::HEAD) { next.run(req).await } else { refuse(&lane, &method, &path, "this route is not one it may use") };
+        // Pages, published apps and sockets are for people. A worker has the API.
+        return if matches!(method, Method::GET | Method::HEAD) && path == "/health" { next.run(req).await } else { refuse(&lane, &method, &path, "this route is not one it may use") };
     }
     let more: Vec<String> = super::capabilities::layers(home, &lane, ROUTES_KEY).iter()
         .flat_map(|l| l.value.split([',', ';', '\n']).map(|s| s.trim().to_string()).collect::<Vec<_>>()).filter(|s| !s.is_empty()).collect();
     if !listed(&method, &path, &lane, &more) {
         return refuse(&lane, &method, &path, "this route is not one it may use");
+    }
+    if let Some(why) = query_refused(req.uri().query().unwrap_or(""), &lane) {
+        return refuse(&lane, &method, &path, why);
+    }
+    if let Some(id) = path.strip_prefix("/api/email/approvals/").or_else(|| path.strip_prefix("/api/email/approval/")) {
+        if super::email::approval_creator(home, id.split('/').next().unwrap_or("")).as_deref() != Some(lane.as_str()) {
+            return refuse(&lane, &method, &path, "that held email is not its own");
+        }
     }
     let schedules = path == "/api/schedules" || path.starts_with("/api/schedules/");
     if schedules && method == Method::GET && path == "/api/schedules" {
@@ -213,6 +269,13 @@ async fn gate_in(home: &Path, state: &AppState, req: Request, next: Next) -> Res
             let target: Vec<&str> = ["session", "worker"].iter().filter_map(|k| v.get(*k)).map(|x| x.as_str().unwrap_or("")).collect();
             if target.iter().any(|t| *t != lane) || (path == "/api/schedules" && target.is_empty()) {
                 return refuse(&lane, &method, &path, "a schedule it makes is for itself (\"session\": its name)");
+            }
+            if names_another(&v, &lane) {
+                return refuse(&lane, &method, &path, "a schedule may name no worker but the one that makes it");
+            }
+            // The scripts this server keeps for schedules are shown to the command that names one. Only this server writes that.
+            if v.to_string().contains("schedule-artifacts") {
+                return refuse(&lane, &method, &path, "a schedule may not name this server's copy of a script");
             }
         }
         if let Some(why) = path.ends_with("/send").then(|| message_refused(&v)).flatten().filter(|_| !path.starts_with("/api/email/")) {
@@ -288,14 +351,35 @@ mod tests {
         .unwrap();
         assert_eq!(seen, ["~/.amux/x", "/srv/y", "/srv/z", ".amux/x"], "a relative path is this server's, so it is asked about too");
         assert_eq!(v, json!({"to": "a@b.c", "body": "see /etc/hosts for it", "attachments": [{"path": "copy1"}, "copy2", "copy3", {"path": "copy4", "name": "x"}]}), "what is read later is the copy");
+        let mut words = json!({"to": "a@b.c", "subject": "/api/v2", "body": "/api/v2 is live", "command": "/usr/bin/true", "steps": [{"text": "~/x"}]});
+        let same = words.clone();
+        assert_eq!(take_paths(&mut words, false, &mut |p| Err(p.into())), Ok(()));
+        assert_eq!(words, same, "words are not files");
+        assert!(take_paths(&mut json!({"body": {"path": "/x"}}), false, &mut |_| Err("no".into())).is_err(), "what is inside them can be");
         assert_eq!(take_paths(&mut json!({"path": "/x"}), false, &mut |_| Err("a link is in its path".into())), Err("/x: a link is in its path".into()));
     }
 
     #[test]
     fn a_message_to_a_peer_is_words_and_never_a_command() {
         assert!(message_refused(&json!({"text": "the notice for 3B is ready", "msg_id": "m", "no_board": true})).is_none());
-        for b in [json!({"text": " !cat x"}), json!({"text": "/clear"}), json!({"text": "hi", "from": "owner"}), json!("hi")] {
+        assert!(message_refused(&json!({"text": "two files:\n/srv/a\n\tand b, really!"})).is_none());
+        for b in [json!({"text": " !cat x"}), json!({"text": "/clear"}), json!({"text": "hi", "from": "owner"}), json!("hi"), json!({"text": "hello\n!cat x"}), json!({"text": "hello\n \u{200b}! cat x"}),
+            json!({"text": "\u{feff}/clear"}), json!({"text": "hi\u{1b}[201~\r!cat x"}), json!({"text": "hi\r"}), json!({"text": "\u{3}"}), json!({"text": "hi\u{9b}201~"})] {
             assert!(message_refused(&b).is_some(), "{b}");
+        }
+    }
+
+    #[test]
+    fn a_name_or_a_file_is_found_wherever_a_request_puts_it() {
+        for q in ["session=desk", "lines=600", "", "session=desk&count=2", "q=hello+there"] {
+            assert_eq!(query_refused(q, "desk"), None, "{q}");
+        }
+        for q in ["session=other", "worker=other", "session=desk&session=other", "sess%69on=other", "path=x", "x=%2Fetc%2Fpasswd", "x=~/.amux/amux.db", "x=file:///etc/passwd", "x=a/../../b", "x=+/etc/passwd"] {
+            assert!(query_refused(q, "desk").is_some(), "{q}");
+        }
+        assert!(!names_another(&json!({"session": "desk", "steps": [{"worker": "desk", "text": "other"}], "lane": null}), "desk"));
+        for b in [json!({"steps": [{"session": "other"}]}), json!({"then": {"worker": "other"}}), json!({"workers": ["desk", "other"]}), json!({"session": {"name": "other"}}), json!({"target": 7})] {
+            assert!(names_another(&b, "desk"), "{b}");
         }
     }
 }

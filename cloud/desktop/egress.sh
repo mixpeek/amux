@@ -12,6 +12,9 @@
 #     Manager, CloudWatch, the database copy, images), the sign-in door (443, for AWS's keys), the Microsoft
 #     365 connector where there is one (443, cloud/connectors), DNS to this
 #     network's resolver, AWS's clock, DHCP.
+#   - A customer's app that runs as a user of its own is named in /etc/amux/app-users, one a line, with the
+#     ports of this machine it may call: "shop-app 8824", or "shop-web" for none. It answers who calls it and
+#     starts nothing else, over IPv4 or IPv6. Without this, a break-in at one app is a way into the next.
 #
 # One summary line: verdict=egress_locked ... (journalctl -t amux-edge). Anything that stops short says
 # verdict=egress_failed and exits 1, with the firewall as closed as it was.
@@ -22,7 +25,13 @@ CONF=/etc/squid/squid.conf
 PORT=3128
 say() { logger -t amux-edge -- "$*"; echo "$*"; }
 die() { say "verdict=egress_failed $*"; exit 1; }
-[[ -e "$LIST" ]] || exit 0
+APPS=/etc/amux/app-users
+if [[ ! -e "$LIST" ]]; then
+  # A server that was locked, or whose workers are sealed, has lost its list. That is not a server without one.
+  grep -qs '^# amux-egress begin' /etc/ufw/before.rules && die "$LIST is missing on a server that was locked. The rules in place stay"
+  grep -qsE '^AMUX_CUSTOMER_ISOLATION="?enforce' "/home/$USER_NAME/.amux/server.env" && die "$LIST is missing on a server with sealed workers"
+  exit 0
+fi
 
 # ── The proxy ──
 command -v squid >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends squid >/dev/null 2>&1
@@ -104,7 +113,18 @@ mapfile -t NS < <(awk '$1=="nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ {p
 uid() { id -u "$1" 2>/dev/null; }
 WORKERS=$(uid "$USER_NAME") || die "no user $USER_NAME"
 uid caddy >/dev/null || die "no user caddy: the door would answer nobody"
-changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "$(uid amux-m365)" "$(uid caddy)" "${NS[@]}" <<'PY'
+# name:uid:ports, for each app with a user of its own. One that is not there is said: its rule would hold nobody.
+apps=""
+if [[ -e "$APPS" ]]; then
+  while read -r who ports; do
+    [[ -z "$who" || "$who" == \#* ]] && continue
+    [[ "$who" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$ports" =~ ^([0-9]{1,5}( [0-9]{1,5})*)?$ ]] || die "$APPS holds a line that is not a user and ports"
+    u=$(uid "$who") || die "$APPS names $who, who is not a user here"
+    [[ "$u" != 0 && "$u" != "$WORKERS" ]] || die "$APPS names $who, who is not an app's own user"
+    apps+="${apps:+;}$u:${ports// /,}"
+  done < "$APPS"
+fi
+changed=$(APPS="$apps" python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "$(uid amux-m365)" "$(uid caddy)" "${NS[@]}" <<'PY'
 import os, re, sys
 workers, proxy, door, apt, m365, caddy, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7:]
 PRIVATE4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"]
@@ -115,13 +135,20 @@ def rules(chain, private, v4):
     out = [a + "-m owner --uid-owner %s -p %s --dport 53 -j REJECT" % (workers, p) for p in ("udp", "tcp")]
     # The door believes what Caddy says about where a request came from, so nothing a worker runs may talk to it.
     # Nor may anything else here that is not Caddy or root: an app may have a user of its own.
-    out += [a + "-p tcp --dport 8890 -m owner --uid-owner %s -j ACCEPT" % who for who in filter(None, ("0", door, caddy))]
+    out += [a + "-o lo -p tcp --dport 8890 -m owner --uid-owner %s -j ACCEPT" % who for who in filter(None, ("0", door, caddy))]
     # Said before it is refused, with the caller's uid: journalctl -k | grep "AMUX DOOR". Only the packet that asks
     # for a connection: the last one of a permitted connection has no owner any more and would be said as well.
     out.append(a + '-p tcp --syn --dport 8890 -m limit --limit 30/min -j LOG --log-prefix "[AMUX DOOR] " --log-uid')
     out.append(a + "-p tcp --dport 8890 -j REJECT")
     out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
             a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
+    for app in filter(None, os.environ["APPS"].split(";")):
+        who, ports = app.split(":")
+        out.append(a + "-m owner --uid-owner %s -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT" % who)
+        if v4:
+            out += [a + "-o lo -d 127.0.0.1 -p tcp --dport %s -m owner --uid-owner %s -j ACCEPT" % (p, who) for p in filter(None, ports.split(","))]
+        out += [a + '-m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX APP] " --log-uid' % who,
+                a + "-m owner --uid-owner %s -j REJECT" % who]
     for who in filter(None, (proxy, door, m365)):
         # This machine's own addresses included: neither has business with a port 443 here.
         out += [a + "-d %s -p tcp --dport 443 -m owner --uid-owner %s -j REJECT" % (net, who) for net in private]
@@ -153,8 +180,12 @@ grep -q '^DEFAULT_OUTPUT_POLICY="DROP"' /etc/default/ufw || { ufw default deny o
 if [[ "$changed" == changed ]]; then ufw reload >/dev/null 2>&1 || die "ufw did not load the rules"; fi
 
 # ── What is loaded, not what was written ──
-iptables -C ufw-before-output ! -o lo -m owner --uid-owner "$WORKERS" -j REJECT 2>/dev/null || die "the workers' rule is not loaded"
-iptables -C ufw-before-output -p tcp --dport 8890 -j REJECT 2>/dev/null || die "the sign-in door's rule is not loaded"
-policy=$(iptables -S OUTPUT 2>/dev/null | head -1)
-[[ "$policy" == "-P OUTPUT DROP" ]] || die "the outbound default is '$policy'"
-say "verdict=egress_locked domains=$(grep -m1 '^acl allowed' "$CONF" | wc -w | awk '{print $1-4}') proxy=127.0.0.1:$PORT resolvers=${#NS[@]} workers=loopback_only default=drop"
+for t in "iptables ufw-before-output" "ip6tables ufw6-before-output"; do
+  read -r cmd chain <<< "$t"
+  $cmd -C $chain ! -o lo -m owner --uid-owner "$WORKERS" -j REJECT 2>/dev/null || die "the workers' rule is not loaded ($cmd)"
+  $cmd -C $chain -p tcp --dport 8890 -j REJECT 2>/dev/null || die "the sign-in door's rule is not loaded ($cmd)"
+  for a in ${apps//;/ }; do $cmd -C $chain -m owner --uid-owner "${a%%:*}" -j REJECT 2>/dev/null || die "the rule of the app with user ${a%%:*} is not loaded ($cmd)"; done
+  policy=$($cmd -S OUTPUT 2>/dev/null | head -1)
+  [[ "$policy" == "-P OUTPUT DROP" ]] || die "the outbound default is '$policy' ($cmd)"
+done
+say "verdict=egress_locked domains=$(grep -m1 '^acl allowed' "$CONF" | wc -w | awk '{print $1-4}') proxy=127.0.0.1:$PORT resolvers=${#NS[@]} apps=$(tr ';' '\n' <<< "$apps" | grep -c :) workers=loopback_only default=drop"

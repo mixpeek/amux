@@ -670,7 +670,7 @@ jobs:
       - name: A worker on that server reaches the names on its list through the proxy, and nothing else at all
         run: |
           IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
-          docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
+          docker run --rm --network none --sysctl net.ipv6.conf.all.disable_ipv6=0 --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
       - name: A Cloud server never installs an amux older than the one it runs
         run: bash cloud/desktop/test_image_order.sh
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
