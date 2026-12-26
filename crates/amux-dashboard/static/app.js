@@ -738,8 +738,6 @@ function _themePaint(t) {
   document.body.dataset.theme = th.id;
   const cb = document.getElementById('theme-checkbox');
   if (cb) cb.checked = light;
-  const lbl = document.getElementById('theme-label');
-  if (lbl) lbl.textContent = light ? 'Light mode' : 'Dark mode';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = th.colors.bg;
   const sel = document.getElementById('theme-select');
@@ -1054,7 +1052,12 @@ async function toggleCrossGroupDefault(checked) {
   try {
     const d = await readCrossGroupDefault();
     const cb = document.getElementById('crossgroup-default-checkbox');
-    if (cb) { cb.checked = !!d.enabled; cb.disabled = d.editable === false; }
+    if (cb) {
+      cb.checked = !!d.enabled; cb.disabled = d.editable === false;
+      // A switch nobody can move is a fact, not a control: the row keeps its text.
+      const sw = cb.closest('.theme-toggle');
+      if (sw) sw.hidden = cb.disabled;
+    }
     // Show the effective worker authority returned by the server.
     const note = document.getElementById('crossgroup-default-note');
     if (note) {
@@ -3261,7 +3264,6 @@ function _renderOrgSwitcher() {
   const inviteBanner = document.getElementById('org-invite-banner');
   const inviteBannerText = document.getElementById('org-invite-banner-text');
   const wsSection = document.getElementById('settings-workspace-section');
-  const wsSep = document.getElementById('settings-workspace-sep');
   const wsList = document.getElementById('settings-workspace-list');
   if (!_gatewayOrgs.length) return;
 
@@ -3270,9 +3272,8 @@ function _renderOrgSwitcher() {
   const inOtherOrg = current && !current.is_personal;
 
   // Show workspace section in settings if user has access to multiple orgs
-  if (wsSection && wsSep && wsList && _gatewayOrgs.length > 1) {
+  if (wsSection && wsList && _gatewayOrgs.length > 1) {
     wsSection.style.display = '';
-    wsSep.style.display = '';
     wsList.innerHTML = _gatewayOrgs.map(o => {
       const isCurrent = current && o.id === current.id;
       const label = o.is_personal ? 'My workspace' : (o.name || o.id);
@@ -3281,9 +3282,8 @@ function _renderOrgSwitcher() {
         ${isCurrent ? '<span style="color:var(--accent);font-size:var(--fs-3xs);">current</span>' : ''}
       </div>`;
     }).join('');
-  } else if (wsSection && wsSep) {
+  } else if (wsSection) {
     wsSection.style.display = 'none';
-    wsSep.style.display = 'none';
   }
 
   // Tint settings gear when viewing another workspace
@@ -40181,7 +40181,7 @@ function _dictEngineLabel(engine, model) {
   if (engine === 'elevenlabs') return 'ElevenLabs ' + (_dictTx?.dictate?.uses?.model || 'Scribe');
   return '';
 }
-// The engine is chosen here as well as in Settings > Connect > Transcription
+// The engine is chosen here as well as in Settings > Voice
 // (owner, 2026-12-22: "This should all be configurable in the dictation tab"):
 // it is the Dictate use's provider there (POST /api/transcription with
 // use=dictate, api/stt.rs), so both always agree and Recordings and Converse
@@ -56224,8 +56224,6 @@ function saveWorkersPerRow(val) {
     localStorage.setItem('amux_workers_per_row', _workersPerRow);
   }
   _applyWorkersPerRow();
-  const label = document.getElementById('settings-wpr-current');
-  if (label) label.textContent = _workersPerRow === 'auto' ? 'Auto' : _workersPerRow + ' per row';
 }
 
 // Sort options. 'human' exists because "last activity" is dominated by
@@ -76704,36 +76702,20 @@ async function _offlineInfoRefresh() {
   try { totalBytes = kb * 1024 + await _idb.filesBytes(); } catch(e) { totalBytes = kb * 1024 + fc.bytes; }
   const budget = _offlineMB * 1048576;
   const pct = Math.min(100, Math.round(100 * totalBytes / Math.max(1, budget)));
-  // Say what populates the file cache when it is empty, so 0 reads as "nothing
-  // opened here yet" rather than "this is broken".
-  const filesTxt = fc.count
-    ? `${fc.count} file${fc.count === 1 ? '' : 's'} · ${_fmtBytes(fc.bytes)}`
-    : 'no files yet — files you open are saved automatically';
+  const filesTxt = fc.count ? `${fc.count} file${fc.count === 1 ? '' : 's'}` : 'no files yet (a file you open is saved)';
   // Our MB cap is a soft budget; the BROWSER's quota is the hard one. Showing
   // only ours would read as "you have 500 MB" on a device that will hand out 50.
   if (_storagePersisted === null) await _storagePersistEnsure();
   await _storageEstimateRefresh();
-  let durability;
-  if (_storagePersisted) {
-    durability = `<span style="color:var(--green);">${_icon('lock')} Protected from eviction</span>`
-               + ` — survives restarts and idle time.`;
-  } else {
-    durability = `<span style="color:var(--yellow);">${_icon('triangle-alert', 'ic-warn')} Best-effort storage</span>`
-               + ` — the browser may clear this when idle or low on space`
-               + (window.matchMedia('(display-mode: standalone)').matches
-                   ? `.` : `. Add amux to your Home Screen to make it durable.`);
-  }
-  const quota = _storageEstimate && _storageEstimate.quota
-    ? `<br>Browser grant: ${_fmtBytes(_storageEstimate.usage || 0)} of ${_fmtBytes(_storageEstimate.quota)}`
-    : '';
+  const quota = _storageEstimate && _storageEstimate.quota;
+  // Only what asks for a step: storage the browser may clear, or less room than the limit.
+  const warn = (_storagePersisted ? '' : 'The browser may clear this when space is low.'
+      + (window.matchMedia('(display-mode: standalone)').matches ? '' : ' Add amux to your Home Screen to keep it.'))
+    + (quota && quota < budget ? ' This browser allows ' + _fmtBytes(quota) + '.' : '');
   el.innerHTML =
-    `<b>${n}</b> of ${running} running workers saved (${_fmtBytes(kb * 1024)})<br>`
-    + `Files: ${filesTxt}<br>`
-    + `<span style="display:inline-block;width:100%;height:4px;background:color-mix(in srgb, var(--dim) 10%, transparent);border-radius:var(--radius-xs);margin:var(--space-1) 0;">`
-    + `<span style="display:block;width:${pct}%;height:100%;background:${pct>90?'var(--red)':'var(--accent)'};border-radius:var(--radius-xs);"></span></span>`
-    + `${_fmtBytes(totalBytes)} of ${_offlineMB} MB used (${pct}%). Oldest-opened evicted first.`
-    + quota
-    + `<br>${durability}`;
+    `${n} of ${running} running workers, ${filesTxt}. ${_fmtBytes(totalBytes)} of ${_offlineMB} MB used.`
+    + `<span class="usage-bar"><span style="width:${pct}%;background:${pct>90?'var(--red)':'var(--accent)'};"></span></span>`
+    + (warn ? `<span style="display:block;margin-top:var(--space-1);">${_icon('triangle-alert', 'ic-warn')} ${warn}</span>` : '');
 }
 // Tabs as icons, text or both. Saved on this device only: a phone's bar has room
 // for icons where a laptop's has room for words, and the server's copy used to
@@ -76776,15 +76758,9 @@ function _offlineSettingsHTML() {
     `<option value="${v}"${v === _offlineMB ? ' selected' : ''}>${v >= 1000 ? (v/1000)+' GB' : v+' MB'}</option>`).join('');
   const cap = _OFFLINE_CAP_CHOICES.map(v =>
     `<option value="${v}"${v === _offlineCap ? ' selected' : ''}>${v} sessions</option>`).join('');
-  // The shared field (.input): its height holds on WebKit, where a native select
-  // ignored an inline min-height and drew under the 44 px touch target.
-  const sel = 'width:auto;flex:0 0 auto;';
-  return '<div style="display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2);">'
-    + `<label style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2-5);font-size:var(--fs-base);color:var(--dim);">`
-    + `Storage limit<select class="input" style="${sel}" onchange="_offlineMBSet(this.value)">${mb}</select></label>`
-    + `<label style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2-5);font-size:var(--fs-base);color:var(--dim);">`
-    + `Scrollback limit<select class="input" style="${sel}" onchange="_offlineCapSet(this.value)">${cap}</select></label>`
-    + '<div class="ui-help">Both limits are saved on this device only.</div></div>';
+  const row = (id, label, fn, opts) => `<div class="settings-row"><label class="settings-row-text" for="${id}"><b>${label}</b></label>`
+    + `<select class="input" id="${id}" onchange="${fn}(this.value)">${opts}</select></div>`;
+  return row('offline-mb-select', 'Storage limit', '_offlineMBSet', mb) + row('offline-cap-select', 'Scrollback limit', '_offlineCapSet', cap);
 }
 // AMUX-2975: settings is grouped into 5 tabs (account/workers/notifications/
 // integrations/device). Switch the visible panel + active button, remember the
@@ -77669,12 +77645,26 @@ function _macSettingsState(s) {
   const keys = document.getElementById('dict-mac-keys');
   if (keys) keys.outerHTML = _dictMacRows();
 }
-function _macToggleRow(key, label, hint) {
+function _macToggleRow(key, label, hint, more) {
   const on = !!(_macSettings.toggles || {})[key];
   return '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-set-' + key + '"><b>' + esc(label) + '</b>'
     + (hint ? '<span class="ui-help">' + esc(hint) + '</span>' : '') + '</label>'
     + '<label class="theme-toggle"><input type="checkbox" id="mac-set-' + key + '"' + (on ? ' checked' : '')
-    + ' onchange="_macSettingsSend(\'toggle\',\'' + key + '\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>';
+    + ' onchange="_macSettingsSend(\'toggle\',\'' + key + '\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>' + _setMore('mac-' + key, more) + '</div>';
+}
+// The rest of a long explanation, one press away under its row.
+function _setMore(id, text) {
+  return text ? '<details class="settings-more" data-keep="' + esc(id) + '"><summary>More</summary><p class="ui-help">' + esc(text) + '</p></details>' : '';
+}
+// A saved workspace opens with one button; what changes it is in the shared menu.
+function _macWsMenu(e, name) {
+  const send = action => () => _macSettingsSend(action, name);
+  _ctxMenuShow(e, [
+    { key: 'update', icon: _icon('refresh-cw'), label: 'Replace with the windows open now', go: send('update') },
+    { key: 'rename', icon: _icon('pencil'), label: 'Rename…', go: send('rename') },
+    { sep: true },
+    { key: 'delete', icon: _icon('trash-2'), label: 'Delete', go: send('delete') },
+  ], 'mac-workspace');
 }
 let _macSettingsDraws = 0;
 function _macSettingsRender() {
@@ -77682,19 +77672,19 @@ function _macSettingsRender() {
   if (!host) return;
   host.dataset.draws = String(++_macSettingsDraws);
   const s = _macSettings;
-  if (!s) { host.innerHTML = '<p class="ui-help">Loading this Mac\'s settings…</p>'; return; }
-  const sec = (label, body) => '<div class="settings-section-label">' + esc(label) + '</div>' + body + '<div class="settings-sep"></div>';
+  if (!s) { host.innerHTML = '<p class="ui-help settings-section">Loading this Mac\'s settings…</p>'; return; }
+  // One card per subject, with its note under it, the same as every other pane.
+  const sec = (label, body, note) => '<section class="settings-section"><h3 class="settings-section-label">' + esc(label) + '</h3><div class="settings-card">' + body + '</div>'
+    + (note ? '<p class="ui-help settings-note">' + esc(note) + '</p>' : '') + '</section>';
   const ws = s.workspaces || [];
   const wsRows = ws.length ? ws.map(w => {
     // A name can carry any character (a workspace saved on another Mac syncs here): escJs.
     const n = "'" + escJs(w.name) + "'";
-    return '<div class="settings-row mac-set-row mac-set-stack"><div class="mac-set-label"><b>' + esc(w.name) + '</b><span class="ui-help">'
+    return '<div class="settings-row mac-set-row mac-ws-row"><div class="mac-set-label"><b>' + esc(w.name) + '</b><span class="ui-help">'
       + esc(w.summary) + (w.open ? ' · open now' : '') + ' · saved ' + esc(w.saved) + '</span></div>'
-      + '<span class="mac-set-actions"><button class="btn primary" onclick="_macSettingsSend(\'open\',' + n + ')">Open</button>'
-      + '<button class="btn" title="Replace with the windows open now" onclick="_macSettingsSend(\'update\',' + n + ')">Update</button>'
-      + '<button class="btn" onclick="_macSettingsSend(\'rename\',' + n + ')">Rename</button>'
-      + '<button class="btn danger" onclick="_macSettingsSend(\'delete\',' + n + ')">Delete</button></span></div>';
-  }).join('') : '<p class="ui-help">No saved workspaces yet. Arrange your windows across your Desktops, then save them here.</p>';
+      + '<span class="settings-actions"><button class="btn" onclick="_macSettingsSend(\'open\',' + n + ')">Open</button>'
+      + '<button class="btn" aria-label="' + esc('More for ' + w.name) + '" onclick="_macWsMenu(event,' + n + ')">' + _icon('ellipsis') + '</button></span></div>';
+  }).join('') : '';
   const opt = (v, t, cur) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(t) + '</option>';
   const launch = [['last', 'Reopen the windows from last time'], ['new', 'Open one new window']]
     .concat(ws.map(w => ['layout:' + w.name, 'Open workspace: ' + w.name])).map(o => opt(o[0], o[1], s.launch)).join('');
@@ -77711,33 +77701,41 @@ function _macSettingsRender() {
   // The app redraws this on every change from any window; a name being typed survives it.
   const typing = document.getElementById('mac-ws-name');
   const typed = typing ? typing.value : '', hadFocus = typing && document.activeElement === typing;
+  // So does what a person opened.
+  const kept = [...host.querySelectorAll('details[data-keep]')].filter(d => d.open).map(d => d.dataset.keep);
+  const fold = key => (label, body) => '<section class="settings-section"><details class="settings-fold" data-keep="' + key + '"><summary class="settings-section-label">'
+    + esc(label) + '</summary><div class="settings-fold-body settings-fold-rows">' + body + '</div></details></section>';
   host.innerHTML =
-    sec('Workspaces', wsRows + '<div class="settings-row mac-set-row"><input class="input" id="mac-ws-name" placeholder="Name this workspace, e.g. Morning triage"'
-      + ' onkeydown="if(event.key===\'Enter\')_macSettingsSaveWs()"><button class="btn primary" id="mac-ws-save" onclick="_macSettingsSaveWs()">Save current windows</button></div>')
-    + sec('Computer use', _macToggleRow('computerUse', "Let workers use this Mac's apps",
-      "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: " + (s.computerUseNow || '') + '.'))
-    + (s.toggles && s.toggles.screens !== undefined ? sec('Screens', _macToggleRow('screens', 'Share this Mac',
-      'See and use this Mac from your other devices, in the Screens tab. Only you can open it, and the menu bar says when it is being viewed. Now: ' + (s.screensNow || '') + '.')) : '')
-    + sec('Permissions', perms ? '<p class="ui-help">What macOS lets the amux app do. Turning one on asks you to confirm in macOS, where the app is listed as Amux. Turning one off takes it back.</p>' + perms : '<p class="ui-help">No permissions to show.</p>')
-    + sec('Quick Ask', _macToggleRow('quickAsk', '⌥Space asks a worker from any app', 'A small panel to send a worker a message, with the window you were in or the text you selected attached if you want.'))
-    + _macDictationSection(s.dictation, sec)
-    + sec('When amux opens', '<div class="settings-row mac-set-row"><select class="input" id="mac-set-launch" onchange="_macSettingsSend(\'launch\',\'\',this.value)">' + launch + '</select></div>'
-      + _macToggleRow('openAtLogin', 'Open amux at login', 'So a restart comes back to your windows on their Desktops. Now: ' + (s.openAtLoginNow || '') + '.')
-      + '<p class="ui-help">Each window goes back to its display and Desktop (' + (s.spacesCanMove ? 'available on this Mac' : 'not available on this macOS, so windows open on the current Desktop') + ').</p>')
-    + sec('Windows', _macToggleRow('menuBar', 'Show in menu bar', 'The amux icon, with who needs you, new windows, recording, computer use, pins and workspaces.')
-      + _macToggleRow('notifications', 'Notifications', 'Each new item waiting on you, and Messages addressed to you.')
-      + _macToggleRow('dockBadge', 'Show count on Dock icon', 'The number of items waiting on you.')
-      + _macToggleRow('zoomAllWindows', 'Zoom all windows together', 'Zoom in and out changes every amux window and tab. Off: only the tab you are in. Reset always puts every window back to 100%.')
-      + _macToggleRow('snapToGrid', 'Snap windows to a grid', 'While you drag, an outline shows where the window lands. Hold Option to place it freely.')
+    sec('Workspaces', wsRows + '<div class="settings-row mac-set-row mac-ws-save"><input class="input" id="mac-ws-name" aria-label="Workspace name" placeholder="Name this workspace, e.g. Morning triage"'
+      + ' onkeydown="if(event.key===\'Enter\')_macSettingsSaveWs()"><button class="btn" id="mac-ws-save" onclick="_macSettingsSaveWs()">Save current windows</button></div>',
+      'A workspace is your open windows and the Desktops they are on.')
+    + sec('When amux opens', '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-set-launch"><b>Start with</b></label><select class="input" id="mac-set-launch" onchange="_macSettingsSend(\'launch\',\'\',this.value)">' + launch + '</select></div>'
+      + _macToggleRow('openAtLogin', 'Open at login', 'A restart comes back to your windows. Now: ' + (s.openAtLoginNow || 'unknown') + '.'),
+      s.spacesCanMove ? 'Each window goes back to its display and Desktop.' : 'This macOS cannot move windows between Desktops, so they open on the current one.')
+    + sec('Windows', _macToggleRow('zoomAllWindows', 'Zoom all windows together', 'Off: only the tab you are in.')
+      + _macToggleRow('snapToGrid', 'Snap windows to a grid', 'Hold Option while dragging to place one freely.')
       + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-set-split"><b>Split opens the new pane</b></label><select class="input" id="mac-set-split" onchange="_macSettingsSend(\'splitDirection\',\'\',this.value)">' + split + '</select></div>')
-    + _macStorageSection(s.storage, sec)
-    + _macLimitsSection(s.limits, sec)
-    + sec('Updates', '<div class="settings-row mac-set-row mac-set-stack"><div class="mac-set-label"><b>This app: ' + esc(u.built || '') + '</b><span class="ui-help" id="mac-upd-status" data-state="' + esc(u.state || '') + '">'
-      + esc(u.detail || 'Check whether a newer build is out.') + '</span></div><span class="mac-set-actions">'
+    + sec('Menu bar and Dock', _macToggleRow('menuBar', 'Show in menu bar', 'Who needs you, new windows, recording and workspaces.')
+      + _macToggleRow('dockBadge', 'Show count on Dock icon', 'The number of items waiting on you.')
+      + _macToggleRow('notifications', 'Notifications', 'New items waiting on you, and Messages addressed to you.'))
+    + sec('Across this Mac', _macToggleRow('quickAsk', 'Quick Ask with ⌥Space', 'Message a worker from any app.',
+        'A small panel to send a worker a message, with the window you were in or the text you selected attached if you want.')
+      + _macToggleRow('computerUse', 'Computer use', "Let workers use this Mac's apps: " + 'only the ones you approve, with their own cursor. ⌘⇧Esc stops it. Now: ' + (s.computerUseNow || 'unknown') + '.',
+        'It runs in the background: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab). Terminals, password managers and System Settings stay off limits.')
+      + (s.toggles && s.toggles.screens !== undefined ? _macToggleRow('screens', 'Share this Mac',
+        'Use it from your other devices, in the Screens tab. Now: ' + (s.screensNow || 'unknown') + '.', 'Only you can open it, and the menu bar says when it is being viewed.') : ''))
+    + sec('Permissions', perms || '<div class="settings-row"><p class="ui-help">No permissions to show.</p></div>', 'What macOS lets amux do. Turning one on asks you to confirm in macOS, where the app is listed as Amux. Turning one off takes it back.')
+    + sec('App', '<div class="settings-row mac-set-row settings-wrap-row"><div class="mac-set-label"><b>Version</b><span class="ui-help">' + esc(u.built || 'unknown') + '</span><span class="ui-help" id="mac-upd-status" data-state="' + esc(u.state || '') + '">'
+      + esc(u.detail || 'Check whether a newer build is out.') + '</span></div><span class="settings-actions">'
       + (u.canInstall ? '<button class="btn primary" id="mac-upd-install" onclick="_macSettingsSend(\'update-install\')"' + (u.busy ? ' disabled' : '') + '>Update and Relaunch</button>' : '')
-      + '<button class="btn" id="mac-upd-check" onclick="_macSettingsSend(\'update-check\')"' + (u.busy ? ' disabled' : '') + '>Check for Updates</button></span></div>')
-    + '<div class="settings-section-label">Server</div><div class="settings-row mac-set-row"><div class="mac-set-label"><b>' + esc(s.server || 'not connected') + '</b><span class="ui-help">Every window connects here.</span></div>'
-      + '<button class="btn" onclick="_macSettingsSend(\'server\')">Change…</button></div>';
+      + '<button class="btn" id="mac-upd-check" onclick="_macSettingsSend(\'update-check\')"' + (u.busy ? ' disabled' : '') + '>Check for Updates</button></span></div>'
+      + '<div class="settings-row mac-set-row"><div class="mac-set-label"><b>Server</b><span class="ui-help">' + esc(s.server || 'not connected') + '</span></div>'
+      + '<button class="btn" onclick="_macSettingsSend(\'server\')">Change…</button></div>'
+      + _macStorageSection(s.storage, (label, body) => body))
+    // The Dictation tab has these same rows, and the limits are rarely touched.
+    + _macDictationSection(s.dictation, fold('mac-dictation'))
+    + _macLimitsSection(s.limits, fold('mac-limits'));
+  host.querySelectorAll('details[data-keep]').forEach(d => { d.open = kept.includes(d.dataset.keep); });
   const again = document.getElementById('mac-ws-name');
   if (again && typed) again.value = typed;
   if (again && hadFocus) again.focus();
@@ -77811,10 +77809,10 @@ function _macStorageSection(st, sec) {
   if (!st) return '';
   const size = st.measured ? st.size : 'not measured';
   const help = st.large ? 'This is more than it should be and can slow amux down. Compacting keeps your queued messages, drafts and preferences, and every amux page reloads.'
-    : 'Queued messages, drafts and preferences this app keeps for the server. Compacting keeps all of them and every amux page reloads.';
-  return sec('Storage', '<div class="settings-row mac-set-row mac-set-stack"><div class="mac-set-label"><b id="mac-storage-size" data-bytes="' + esc(String(st.bytes || 0))
+    : 'Queued messages, drafts and preferences. Compacting keeps them all and reloads every amux page.';
+  return sec('Storage', '<div class="settings-row mac-set-row settings-wrap-row"><div class="mac-set-label"><b id="mac-storage-size" data-bytes="' + esc(String(st.bytes || 0))
     + '" data-large="' + (st.large ? '1' : '0') + '">Saved page data: ' + esc(size) + '</b><span class="ui-help" id="mac-storage-status">'
-    + esc(st.busy ? 'Compacting…' : (st.last || help)) + '</span></div><span class="mac-set-actions"><button class="btn' + (st.large ? ' primary' : '')
+    + esc(st.busy ? 'Compacting…' : (st.last || help)) + '</span></div><span class="settings-actions"><button class="btn' + (st.large ? ' primary' : '')
     + '" id="mac-storage-compact" onclick="_macSettingsSend(\'compactStorage\')"' + (st.busy ? ' disabled' : '') + '>Compact</button></span></div>');
 }
 function _macSettingsSaveWs() {
@@ -77859,11 +77857,14 @@ function _settingsTab(name) {
     panels.forEach(p => p.classList.toggle('active', p.dataset.stab === first));
   }
   try { localStorage.setItem('amux_settings_tab', name); } catch (e) {}
-  menu.scrollTop = 0;
-  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); _transcriptionLoad(); _readAloudVoiceLoad(); }
+  // The pane scrolls inside #settings-content, so that is what goes back to the top.
+  const scroller = document.getElementById('settings-content');
+  if (scroller) scroller.scrollTop = 0;
+  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); }
+  if (name === 'voice') { _transcriptionLoad(); _readAloudVoiceLoad(); }
 }
 
-// Settings > Connect > Transcription: the one engine setting Dictate and Recordings share
+// Settings > Voice: the one engine setting Dictate and Recordings share
 // (GET/POST /api/transcription). The owner, 2026-10-25: "we should have a centralized
 // transcription setting/config".
 function _transcriptionUsesText(u) {
@@ -78018,7 +78019,7 @@ async function _readAloudVoiceSave(voice) {
 function _transcriptionOpenSettings() {
   const menu = document.getElementById('settings-menu');
   if (menu && !menu.classList.contains('open')) toggleSettings();
-  _settingsTab('integrations');
+  _settingsTab('voice');
   const sec = document.getElementById('settings-transcription-section');
   if (sec) sec.scrollIntoView({ block: 'start' });
 }
@@ -78071,8 +78072,6 @@ function toggleSettings() {
     // Workers per row
     const wprSel = document.getElementById('settings-wpr-select');
     if (wprSel) wprSel.value = _workersPerRow || 'auto';
-    const wprLbl = document.getElementById('settings-wpr-current');
-    if (wprLbl) wprLbl.textContent = (!_workersPerRow || _workersPerRow === 'auto') ? 'Auto' : _workersPerRow + ' per row';
     // Render connections
     _renderInstanceSwitcher();
     // Owner access link — only shown to the owner (who has _authToken)
@@ -78831,7 +78830,7 @@ async function loadCommitGuard() {
     const t = document.getElementById('settings-commitguard-toggle');
     const st = document.getElementById('settings-commitguard-status');
     if (t) t.checked = !!d.enabled;
-    if (st) st.textContent = d.enabled ? 'On — workers are nudged to commit on idle' : 'Off';
+    if (st) st.textContent = d.enabled ? 'On' : 'Off';
   } catch(e) {}
 }
 async function saveCommitGuard(enabled) {
@@ -78842,14 +78841,14 @@ async function saveCommitGuard(enabled) {
       body: JSON.stringify({enabled})
     });
     if (r.ok) {
-      if (st) st.textContent = enabled ? 'On — workers are nudged to commit on idle' : 'Off';
+      if (st) { st.textContent = enabled ? 'On' : 'Off'; st.classList.remove('is-error'); }
       showToast('Commit guard ' + (enabled ? 'enabled' : 'disabled'));
-    } else if (st) { st.textContent = 'Save failed'; }
-  } catch(e) { if (st) st.textContent = 'Error: ' + e.message; }
+    } else if (st) { st.textContent = 'Not saved.'; st.classList.add('is-error'); }
+  } catch(e) { if (st) { st.textContent = 'Not saved: ' + e.message; st.classList.add('is-error'); } }
 }
 
 // ── Board awareness (task guard) ──────────────────────────────────────────────
-const _taskGuardStatusOn = 'On — idle workers are nudged to log tasks; new workers get an all-board briefing';
+const _taskGuardStatusOn = 'On';
 async function loadTaskGuard() {
   try {
     const r = await fetch('/api/settings/task-guard');
@@ -78868,10 +78867,10 @@ async function saveTaskGuard(enabled) {
       body: JSON.stringify({enabled})
     });
     if (r.ok) {
-      if (st) st.textContent = enabled ? _taskGuardStatusOn : 'Off';
+      if (st) { st.textContent = enabled ? _taskGuardStatusOn : 'Off'; st.classList.remove('is-error'); }
       showToast('Board awareness ' + (enabled ? 'enabled' : 'disabled'));
-    } else if (st) { st.textContent = 'Save failed'; }
-  } catch(e) { if (st) st.textContent = 'Error: ' + e.message; }
+    } else if (st) { st.textContent = 'Not saved.'; st.classList.add('is-error'); }
+  } catch(e) { if (st) { st.textContent = 'Not saved: ' + e.message; st.classList.add('is-error'); } }
 }
 
 // ── Team / Org / Invites ──────────────────────────────────────────────────────
@@ -79488,17 +79487,15 @@ async function openMemberScope(id, email, teamId) {
 // ── Billing ─────────────────────────────────────────────────────────────────
 async function loadBillingSection() {
   const sec = document.getElementById('settings-billing-section');
-  const sep = document.getElementById('settings-billing-sep');
   const info = document.getElementById('settings-billing-info');
   if (!sec || !info) return;
-  if (!_cloudEmail) { sec.style.display = 'none'; if (sep) sep.style.display = 'none'; return; }
+  if (!_cloudEmail) { sec.style.display = 'none'; return; }
   try {
     const r = await fetch('/api/stripe/status');
-    if (!r.ok) { sec.style.display = 'none'; if (sep) sep.style.display = 'none'; return; }
+    if (!r.ok) { sec.style.display = 'none'; return; }
     const d = await r.json();
-    if (!d.stripe_configured) { sec.style.display = 'none'; if (sep) sep.style.display = 'none'; return; }
+    if (!d.stripe_configured) { sec.style.display = 'none'; return; }
     sec.style.display = '';
-    if (sep) sep.style.display = '';
     if (d.plan === 'pro') {
       let statusText = 'Active subscription';
       if (d.in_trial && d.trial_ends_at) {
@@ -79531,7 +79528,7 @@ async function loadBillingSection() {
         '</div>' +
         (d.has_billing ? '<button class="btn btn-sm" style="margin-top:var(--space-2);" onclick="openBillingPortal()">Manage billing</button>' : '');
     }
-  } catch(e) { sec.style.display = 'none'; if (sep) sep.style.display = 'none'; }
+  } catch(e) { sec.style.display = 'none'; }
 }
 
 async function startCheckout(billing) {
@@ -98868,7 +98865,7 @@ async function _vxFallBack(from) {
 // The browser's own speech recognition where there is one. Firefox and every
 // iPhone app have none, and there the page listens itself: it notices speech,
 // cuts the clip when the person stops, and has amux write it down (/api/dictate,
-// the engine chosen in Settings > Connect > Transcription).
+// the engine chosen in Settings > Voice).
 function _vxListen() {
   if (!_vx.active || _vx.muted) return;
   if (_vxRecognitionCtor() && !_vx.recBlocked) { _vxRecStart(); return; }
@@ -99171,7 +99168,7 @@ function _vxAskChat(text, onDelta) {
 // CONVERSE ON THE SPEECH TO TEXT SETTING (owner, 2026-12-23: "We could also use
 // models like 11 Labs, Gemini, GPT, etc., for dictation, for speech to text,
 // and for converse"). Engine `stt` hears each utterance with the Converse
-// engine from Settings > Connect > Transcription instead of the browser's
+// engine from Settings > Voice instead of the browser's
 // recognizer: the microphone level marks where speech starts and ends, each
 // utterance is recorded and sent to POST /api/transcription/transcribe
 // ?use=converse, and replies are spoken as Browser speech speaks them. It needs
@@ -104141,13 +104138,22 @@ function _cmdkSwipeToClose(sheet) {
   }, { passive: true });
 }
 
+// Settings and the header's menus are the bar's children in the page but sit over
+// it on screen, and their touches reach the bar's listener. Scrolling Settings down
+// opened search (owner, 2026-12-26). A pull counts only on the bar itself.
+function _cmdkOverBar(el, bar) {
+  for (; el && el !== bar; el = el.parentElement) {
+    if (/^(fixed|absolute)$/.test(getComputedStyle(el).position) && el.offsetHeight > bar.offsetHeight) return true;
+  }
+  return false;
+}
 function _cmdkMobileWire() {
   const bar = document.querySelector('.header-row');
   if (bar && !bar._cmdkPull) {
     bar._cmdkPull = true;
     let y0 = null, x0 = 0;
     bar.addEventListener('touchstart', e => {
-      y0 = (_cmdkPhone() && e.touches.length === 1) ? e.touches[0].clientY : null;
+      y0 = (_cmdkPhone() && e.touches.length === 1 && !_cmdkOverBar(e.target, bar)) ? e.touches[0].clientY : null;
       if (y0 !== null) x0 = e.touches[0].clientX;
     }, { passive: true });
     bar.addEventListener('touchend', e => {

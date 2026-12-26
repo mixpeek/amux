@@ -117,13 +117,10 @@
 .sig-history li { display: grid; gap: var(--space-0-5); overflow-wrap: anywhere; }
 
 /* dialogs of this view */
-.sig-sheet { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-dialog); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xl); }
-.sig-sheet::backdrop, .sig-menu::backdrop { background: color-mix(in srgb, var(--shade) 55%, transparent); }
 .sig-menu::backdrop { background: transparent; }
-.sig-sheet > * + * { margin-top: var(--space-4); }
-.sig-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.sig-sheet h2 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; }
-.sig-sheet h3 { margin-bottom: 0; font-size: var(--fs-base); font-weight: 600; }
+.modal-overlay > .modal.sig-sheet { max-width: 640px; }
+.sig-sheet > .modal-body > * + * { margin-top: var(--space-4); }
+.sig-sheet h4 { margin-bottom: 0; font-size: var(--fs-base); font-weight: 600; }
 .sig-sheet .craft-dim { color: var(--dim); font-size: var(--fs-md); }
 .sig-more summary { cursor: pointer; font-weight: 600; min-height: 40px; display: flex; align-items: center; }
 .sig-seal { overflow-wrap: anywhere; }
@@ -154,6 +151,5 @@
   .sig-tools .sig-next { display: none; }   /* the steps in the bar go on */
   .sig-who .sig-f { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
   .sig-who .sig-badge { align-self: center; margin: 0; }
-  .sig-sheet { width: 100vw; max-width: none; margin: auto 0 0; border-radius: var(--radius-3xl) var(--radius-3xl) 0 0; border-width: 1px 0 0; padding: var(--space-4) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); }
 }
 .sig-right { margin: 0; text-align: right; }

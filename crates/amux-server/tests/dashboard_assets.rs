@@ -650,7 +650,7 @@ fn all_worker_backlog_drain_is_a_persistent_settings_control() {
     }
     for needle in [
         "board-drain-default-checkbox",
-        "Refill To Do from Backlog, all workers",
+        "Refill To Do from Backlog",
         "It only takes effect on workers whose",
     ] {
         assert!(html.contains(needle), "worker settings lost `{needle}`");

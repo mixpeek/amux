@@ -85,7 +85,7 @@ const mailTo = async (to: string, subject: RegExp) => {
 async function newDocument(page: Page, name: string) {
   await page.locator('#craft-bar .craft-new').click();
   const chooser = page.waitForEvent('filechooser');
-  await page.locator('dialog.sig-sheet').getByRole('button', { name: 'Choose a PDF' }).click();
+  await page.locator('.modal-overlay > .sig-sheet').getByRole('button', { name: 'Choose a PDF' }).click();
   await (await chooser).setFiles({ name: name + '.pdf', mimeType: 'application/pdf', buffer: contract() });
   await expect(page.getByLabel('Document title')).toHaveValue(name);
 }

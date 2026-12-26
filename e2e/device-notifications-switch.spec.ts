@@ -13,7 +13,7 @@ const postsFor = (r: any) => {
 };
 
 async function openDeviceNotifs(page) {
-  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('device'); });
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('notifications'); });
   await expect(page.locator('#notif-device-native-cb')).toBeAttached();
 }
 

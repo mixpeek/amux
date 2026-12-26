@@ -8,7 +8,8 @@
 //   2. a button or field with a class outside the known families. Use .btn
 //      (.primary, .danger, .btn-sm, .btn-text) or .input (.input-sm).
 //   3. an overlay built by hand instead of .modal-overlay > .modal or a showX helper,
-//      by its class or by an inline position:fixed;inset:0.
+//      by its class or by an inline position:fixed;inset:0. In every other script too,
+//      where a raw <dialog> (.showModal) counts as one.
 // Runtime-computed looks that exist today are counted in scripts/component-debt.json;
 // the count may fall and never rise. `--update` lowers it.
 import fs from 'node:fs';
@@ -45,6 +46,15 @@ for (const f of ['index.html', 'app.js']) {
     if (c === 'modal') continue;   // the standard box, inside its .modal-overlay
     if (!known.has(c)) hard.push(`${f}:${line(m.index)} builds its own popup "${c}". Use .modal-overlay > .modal, showConfirm/showPrompt, or .card-menu`);
   }
+}
+// The other scripts of the page (signatures.js opened four raw <dialog>s with a look of
+// their own, unseen here until 2026-12-26). A popup menu may use one: say so on the line.
+for (const f of fs.readdirSync(S).filter(x => x.endsWith('.js') && !['app.js', 'sw.js'].includes(x))) {
+  fs.readFileSync(S + f, 'utf8').split('\n').forEach((l, i) => {
+    if (!/\.showModal\(|position:\s*fixed;\s*inset:\s*0/.test(l)) return;
+    n++;
+    if (!/lint-components: menu/.test(l)) hard.push(`${f}:${i + 1} opens its own dialog. Use .modal-overlay > .modal, or a showX helper`);
+  });
 }
 const saved = JSON.parse(fs.readFileSync(DEBT, 'utf8'));
 for (const f of ['index.html', 'app.js']) if ((debt[f] || 0) > (saved.inline[f] || 0)) hard.push(`${f}: ${debt[f]} controls with a look computed at runtime, ${saved.inline[f]} allowed. Move the new one to a class`);

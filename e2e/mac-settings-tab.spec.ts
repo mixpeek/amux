@@ -89,7 +89,7 @@ test('inside the app, Settings… opens This Mac, draws the app state, and sends
   // A name from another Mac can hold quotes and markup: it shows as text and its buttons send it exactly.
   await expect(host).toContainText(`The owner's "desk" <b id=inj>x</b>`);
   expect(await page.locator('#inj').count()).toBe(0);
-  await host.locator('.mac-set-stack', { hasText: 'Owner' }).getByRole('button', { name: 'Open' }).click();
+  await host.locator('.mac-ws-row', { hasText: 'desk' }).getByRole('button', { name: 'Open' }).click();
   expect(await page.evaluate(() => (window as any).__sent.at(-1))).toEqual({ action: 'open', name: `The owner's "desk" <b id=inj>x</b>`, value: undefined });
 
   // A re-render from a fresh app answer keeps the tab and its rows.
@@ -107,8 +107,8 @@ test('This Mac fits a phone: no row wider than the screen', async ({ page }) => 
     .filter(e => { const r = e.getBoundingClientRect(); const box = e.closest('.mac-set-actions')?.getBoundingClientRect();
       return r.width > 0 && (box ? box.right : r.right) > window.innerWidth + 1; }).map(e => e.textContent || e.id));
   expect(over).toEqual([]);
-  // The workspace's name and summary get the row's width, not a sliver beside its buttons.
-  const label = await page.locator('#mac-settings .mac-set-stack .mac-set-label').first().boundingBox();
-  expect(label!.width).toBeGreaterThan(250);
+  // The workspace's name and summary get most of the row, not a sliver beside its buttons.
+  const label = await page.locator('#mac-settings .mac-ws-row .mac-set-label').first().boundingBox();
+  expect(label!.width).toBeGreaterThan(170);
   await page.screenshot({ path: test.info().outputPath('this-mac-phone.png') });
 });

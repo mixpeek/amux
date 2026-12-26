@@ -87,7 +87,7 @@ token must also be in `THEME_TOKENS` in `app.js`, so a theme can set it:
 
 ## Themes
 
-**Settings → Device → Appearance → Theme** picks a theme; **Themes…** opens the
+**Settings → General → Appearance → Theme** picks a theme; **Themes…** opens the
 manager. Built in: Amux Dark (the default, which takes Settings → Branding's color as
 its accent), Amux Light, GitHub Dark, GitHub Light, GitHub Dark Dimmed, One Dark Pro,
 Dracula, Atom One Light, Ayu Dark, Ayu Mirage and Ayu Light.
@@ -180,7 +180,7 @@ contents. The button row is right-aligned with the main action last; a confirm h
 the answers. Full-screen places (a file, a card, a node, a video) are listed in `_DIALOG_PLACES` and side
 drawers are `.cx-drawer`; both keep their own header.
 
-`scripts/lint-components.mjs` refuses an overlay that styles itself, `_modalLayoutCheck()` reports a title that
+`scripts/lint-components.mjs` refuses an overlay that styles itself and, in the other scripts, a raw `<dialog>`, `_modalLayoutCheck()` reports a title that
 cannot be read on its box, and `e2e/standard-dialog.spec.ts` opens every dialog in light and dark. Add a new
 dialog to that list.
 
@@ -188,6 +188,16 @@ Terminal output, source editors, maps, and media have specialized content layout
 Their surrounding buttons, labels, menus and dialogs follow this contract. Terminal
 ANSI content can retain its dark surface in the light theme; that is a content requirement,
 not a second general-purpose theme.
+
+### A Settings pane
+
+Every pane, in the browser, on a phone and in the Mac app's Settings window, is the same parts
+(`app.css`, SETTINGS PANES): `.settings-title`, then a `.settings-section` per subject holding an
+`h3.settings-section-label` and one `.settings-card` of `.settings-row`s. A row is
+`.settings-row-text` (a `b` and one `.ui-help` line) and its control. Several controls go in
+`.settings-actions`; a field that needs the width makes the row `.settings-stack`. A longer
+explanation is a `details.settings-more` under the row, and what few people touch is a
+`details.settings-fold`. `e2e/settings-layout.spec.ts` measures it.
 
 ### A full-screen detail view on a phone
 

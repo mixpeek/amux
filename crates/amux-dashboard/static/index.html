@@ -356,6 +356,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div class="settings-sidebar-group-label">Fleet</div>
           <button class="settings-sidebar-item" data-stab="workers" onclick="event.stopPropagation();_settingsTab('workers')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Workers</button>
           <button class="settings-sidebar-item" data-stab="integrations" onclick="event.stopPropagation();_settingsTab('integrations')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Connections</button>
+          <button class="settings-sidebar-item" data-stab="voice" onclick="event.stopPropagation();_settingsTab('voice')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg> Voice</button>
           <button class="settings-sidebar-item" data-stab="domains" onclick="event.stopPropagation();_settingsTab('domains')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg> Domains</button>
           <div class="settings-sidebar-group-label">Account</div>
           <button class="settings-sidebar-item" data-stab="account" onclick="event.stopPropagation();_settingsTab('account')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Account</button>
@@ -367,492 +368,463 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="settings-tabs-close" id="settings-close" aria-label="Close settings" title="Close settings" onclick="event.stopPropagation();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
           <div class="settings-tabs-scroll" id="settings-tabs-scroll">
             <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
-            <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
-            <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
-            <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
             <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
+            <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+            <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
             <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connections</button>
+            <button class="settings-tab-btn" data-stab="voice" data-group="server" onclick="event.stopPropagation();_settingsTab('voice')">Voice</button>
             <button class="settings-tab-btn" data-stab="domains" data-group="server" onclick="event.stopPropagation();_settingsTab('domains')">Domains</button>
+            <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
           </div>
         </div>
         <div class="settings-tab-panel active" id="stab-account" data-stab="account">
-        <div class="settings-section" id="settings-usage-section">
-          <div class="settings-section-label">Subscription &amp; provider usage</div>
-          <div id="settings-usage-body" style="font-size:var(--fs-md);color:var(--dim);">Loading…</div>
+        <header class="settings-title"><h2>Account</h2><p class="ui-help">Your plan, provider usage and who can use this workspace.</p></header>
+        <section class="settings-section" id="settings-usage-section">
+        <h3 class="settings-section-label">Provider usage</h3>
+        <div class="settings-card" id="settings-usage-body">Loading…</div>
+        </section>
+        <section class="settings-section" id="settings-team-section">
+        <div class="settings-section-head"><h3 class="settings-section-label">Workspace access</h3>
+          <span class="settings-actions">
+            <button class="btn btn-sm" id="settings-team-create" onclick="openTeamEditor()">+ Team</button>
+            <button class="btn btn-sm" id="settings-team-invite" onclick="openTeamInvite()">+ Invite</button>
+            <button class="btn btn-sm" id="settings-team-person" onclick="openAddPerson()" hidden>+ Person</button>
+          </span>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="settings-team-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--space-1-5);">
-            <div class="settings-section-label" style="margin:0;">Workspace access</div>
-            <div style="display:flex;gap:var(--space-1);">
-              <button class="btn btn-sm" id="settings-team-create" onclick="openTeamEditor()">+ Team</button>
-              <button class="btn btn-sm" id="settings-team-invite" onclick="openTeamInvite()">+ Invite</button>
-              <button class="btn btn-sm" id="settings-team-person" onclick="openAddPerson()" hidden>+ Person</button>
-            </div>
-          </div>
-          <div id="settings-org-name-wrap" style="margin-bottom:var(--space-1-5);">
-            <input id="settings-org-name" class="search-input" type="text" placeholder="Workspace name"
-              style="width:100%;"
+        <div class="settings-card">
+          <div class="settings-row settings-stack" id="settings-org-name-wrap">
+            <label class="settings-row-text" for="settings-org-name"><b>Workspace name</b></label>
+            <input id="settings-org-name" class="input" type="text" placeholder="Workspace name"
               onblur="saveOrgName(this.value)" onkeydown="if(event.key==='Enter')this.blur()">
           </div>
-          <div id="settings-owner-link" style="display:none;margin-bottom:var(--space-2);">
-            <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-1);">Owner access link</div>
-            <div style="display:flex;gap:var(--space-1-5);align-items:center;">
-              <input class="input input-sm" id="settings-owner-link-url" type="text" readonly
-                style="flex:1;min-width:0;"
-                onclick="this.select()">
-              <button class="btn btn-sm" style="white-space:nowrap;" onclick="_copyOwnerLink()">Copy</button>
-            </div>
-            <div style="font-size:var(--fs-4xs);color:var(--dim);margin-top:var(--space-0-5);">Opens the dashboard with full access from any device on your network</div>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin:var(--space-1-5) 0 var(--space-0-5);">Teams and access scopes</div>
-          <div id="settings-teams-list" style="font-size:var(--fs-base);color:var(--dim);display:flex;flex-direction:column;gap:var(--space-1);"></div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin:var(--space-2) 0 var(--space-0-5);">People</div>
-          <div id="settings-members-list" style="font-size:var(--fs-base);color:var(--dim);"></div>
-          <div id="settings-signin" class="signin" hidden></div>
-          <div id="settings-strict" class="signin" hidden></div>
+          <div id="settings-owner-link" style="display:none;"><div class="settings-row settings-stack">
+            <label class="settings-row-text" for="settings-owner-link-url"><b>Owner access link</b><span class="ui-help">Opens this dashboard with full access. Treat it like a password.</span></label>
+            <span class="settings-actions"><input class="input" id="settings-owner-link-url" type="text" readonly onclick="this.select()">
+              <button class="btn" onclick="_copyOwnerLink()">Copy</button></span>
+          </div></div>
+          <div class="settings-row settings-stack"><div class="settings-row-text"><b>Teams</b></div><div id="settings-teams-list" class="settings-list"></div></div>
+          <div class="settings-row settings-stack"><div class="settings-row-text"><b>People</b></div><div id="settings-members-list" class="settings-list"></div></div>
         </div>
+        <div id="settings-signin" class="signin" hidden></div>
+        <div id="settings-strict" class="signin" hidden></div>
+        </section>
         <!-- Cloud trial/billing card — populated only when the gateway answers
-             /api/stripe/status (cloud). Self-hosted leaves it hidden. -->
-        <div class="settings-section" id="settings-cloud-plan" style="display:none;padding:var(--space-2-5) var(--space-3-5);">
-          <div class="settings-section-label">Plan</div>
-          <div id="cloud-plan-body" style="font-size:var(--fs-md);color:var(--dim);line-height:1.5;"></div>
-          <div id="cloud-plan-meter" style="height:6px;border-radius:var(--radius-sm);background:var(--border);margin:var(--space-2) 0 var(--space-1-5);overflow:hidden;display:none;">
-            <div id="cloud-plan-meter-fill" style="height:100%;width:0;background:var(--accent);border-radius:var(--radius-sm);transition:width .3s;"></div>
-          </div>
-          <button class="btn" id="cloud-plan-btn" onclick="_upgradeCheckout('platform')"
-            style="width:100%;display:none;">
-            Upgrade
-          </button>
-          <button class="btn" id="cloud-plan-manage" onclick="_cloudBillingPortal()"
-            style="width:100%;display:none;">
-            Manage billing
-          </button>
-        </div>
+                     /api/stripe/status (cloud). Self-hosted leaves it hidden. -->
+                <div class="settings-section" id="settings-cloud-plan" style="display:none;">
+                  <div class="settings-section-label">Plan</div><div class="settings-card settings-pad">
+                  <div id="cloud-plan-body" style="font-size:var(--fs-md);color:var(--dim);line-height:1.5;"></div>
+                  <div id="cloud-plan-meter" style="height:6px;border-radius:var(--radius-sm);background:var(--border);margin:var(--space-2) 0 var(--space-1-5);overflow:hidden;display:none;">
+                    <div id="cloud-plan-meter-fill" style="height:100%;width:0;background:var(--accent);border-radius:var(--radius-sm);transition:width .3s;"></div>
+                  </div>
+                  <button class="btn" id="cloud-plan-btn" onclick="_upgradeCheckout('platform')"
+                    style="width:100%;display:none;">
+                    Upgrade
+                  </button>
+                  <button class="btn" id="cloud-plan-manage" onclick="_cloudBillingPortal()"
+                    style="width:100%;display:none;">
+                    Manage billing
+                  </button>
+                </div></div>
+
         <!-- amux Cloud server: billing and account deletion live on amux.io; the
-             server publishes the owner's link as /api/identity account_url. -->
-        <div class="settings-section" id="settings-account" style="display:none;">
-          <div class="settings-section-label">amux Cloud account</div>
-          <div style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2);">Change your card, see invoices, cancel, or delete this server and everything on it.</div>
-          <a class="btn" id="settings-account-link" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;">Manage billing or delete account</a>
-          <div style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-2);">amux Cloud checks usage counts on this server (sign-ins, workers, errors), never content, to spot setup problems.</div>
-        </div>
+                     server publishes the owner's link as /api/identity account_url. -->
+                <div class="settings-section" id="settings-account" style="display:none;">
+                  <div class="settings-section-label">amux Cloud account</div><div class="settings-card settings-pad">
+                  <div style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2);">Change your card, see invoices, cancel, or delete this server and everything on it.</div>
+                  <a class="btn" id="settings-account-link" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;">Manage billing or delete account</a>
+                  <div style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-2);">amux Cloud checks usage counts on this server (sign-ins, workers, errors), never content, to spot setup problems.</div>
+                </div></div>
+
         <!-- amux Cloud offer for a self-hosted server's owner. Shown by
-             _cloudOfferInit from /api/identity; never on a Cloud server or to
-             an invited member. -->
-        <div class="settings-section" id="settings-cloud-offer" style="display:none;">
-          <div class="settings-section-label">amux Cloud</div>
-          <div class="cloud-offer-settings-text">A dedicated always-on server at yourname.amux.io. Your workers keep running when this computer sleeps, and you can reach them from any device. Solo $39/mo, Team $69, Max $129.</div>
-          <div class="cloud-offer-settings-text">To move this setup, run <code>amux export</code> here, then <code>amux import &lt;file&gt;</code> <code>--to https://yourname.amux.io</code> <code>--user &lt;email&gt;</code>. Existing rows are never overwritten.</div>
-          <a class="btn" id="settings-cloud-offer-link" href="https://amux.io/start/?source=app-settings" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;">Get amux Cloud</a>
-        </div>
-        <div class="settings-section" id="settings-billing-section" style="display:none;">
-          <div class="settings-section-label">Plan &amp; Billing</div>
-          <div id="settings-billing-info" style="font-size:var(--fs-base);color:var(--dim);">Loading…</div>
-        </div>
-        <div class="settings-sep" id="settings-billing-sep" style="display:none;"></div>
-        <div class="settings-sep" id="settings-workspace-sep" style="display:none;"></div>
-        <div class="settings-section" id="settings-workspace-section" style="display:none;">
-          <div class="settings-section-label">Workspace</div>
-          <div id="settings-workspace-list" style="display:flex;flex-direction:column;gap:var(--space-1);"></div>
-        </div>
+                     _cloudOfferInit from /api/identity; never on a Cloud server or to
+                     an invited member. -->
+                <div class="settings-section" id="settings-cloud-offer" style="display:none;">
+                  <div class="settings-section-label">amux Cloud</div><div class="settings-card settings-pad">
+                  <div class="cloud-offer-settings-text">A dedicated always-on server at yourname.amux.io. Your workers keep running when this computer sleeps, and you can reach them from any device. Solo $39/mo, Team $69, Max $129.</div>
+                  <div class="cloud-offer-settings-text">To move this setup, run <code>amux export</code> here, then <code>amux import &lt;file&gt;</code> <code>--to https://yourname.amux.io</code> <code>--user &lt;email&gt;</code>. Existing rows are never overwritten.</div>
+                  <a class="btn" id="settings-cloud-offer-link" href="https://amux.io/start/?source=app-settings" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;">Get amux Cloud</a>
+                </div></div>
+
+        <section class="settings-section" id="settings-billing-section" style="display:none;">
+        <h3 class="settings-section-label">Plan &amp; billing</h3>
+        <div class="settings-card settings-pad" id="settings-billing-info">Loading…</div>
+        </section>
+        <section class="settings-section" id="settings-workspace-section" style="display:none;">
+        <h3 class="settings-section-label">Workspaces</h3>
+        <div class="settings-card settings-pad settings-list" id="settings-workspace-list"></div>
+        </section>
         </div>
         <div class="settings-tab-panel" id="stab-workers" data-stab="workers">
-        <div class="settings-section">
-          <div class="settings-section-label">Automation</div>
-          <div id="native-compaction-info" style="font-size:var(--fs-lg);">Automatic context management</div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Claude Code compacts context and continues the task automatically. Its auto-compact setting is managed in the worker’s /config menu.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">YOLO by default for new workers</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="yolo-default-checkbox" onchange="toggleYoloDefault(this.checked)">
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Every new worker starts in YOLO mode (skips permission prompts). Default OFF. You can still toggle YOLO per worker from its &#x22EF; menu.</div>
-          <!-- AMUX-4018: the fleet-wide cross-group default. Per-worker lives on
-               the card menu; this is the "everyone, unless overridden" layer. -->
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">Workers may message across groups</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="crossgroup-default-checkbox" disabled aria-label="Cross-group worker messaging is disabled">
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);" id="crossgroup-default-note">Workers may message only workers in a shared group. Owner input remains permitted.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">Refill To Do from Backlog, all workers</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="board-drain-default-checkbox" onchange="toggleBoardDrainDefault(this.checked)" checked>
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">The fleet-wide default for each worker’s “Refill To Do from Backlog” switch: when To Do is empty, the oldest Backlog card the worker can do moves into To Do. It only takes effect on workers whose “Board steers this worker” and “Start To Do cards when idle” are on. Human-owned, triggered, epic, watch and tripwire cards are never moved.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">Auto-answer resume dialog</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="auto-resume-checkbox" onchange="toggleAutoResume(this.checked)" checked>
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Pick &quot;Resume from summary&quot; automatically when the old-worker dialog appears</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">Auto-file every command as a task</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="autotask-checkbox" onchange="toggleAutotask(this.checked)" checked>
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Every command you send becomes a board issue, so the board is the source of truth without you filing anything. Control words (&quot;continue&quot;, &quot;yes&quot;) are skipped.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">Autofix: file a card when something breaks</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="autofix-checkbox" onchange="toggleAutofix(this.checked)" checked>
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Watches server errors, latency, dead routes, stalled subsystems, invariants and the build &mdash; files one board card per distinct fault, with the evidence, and lets the board hand it to a worker. It never fixes anything itself. Off still detects and records; only the card is skipped (see <code>/api/debug/autofix</code>).</div>
+        <header class="settings-title"><h2>Workers</h2><p class="ui-help">What every worker does by default. One worker can override most of these in its Configurations or Scope tab.</p></header>
+        <section class="settings-section">
+        <h3 class="settings-section-label">New workers</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="settings-default-model"><b>Default Claude model</b><span class="ui-help">Pick one, or type an exact model ID.</span></label>
+          <input class="input" id="settings-default-model" list="settings-default-model-options" onchange="saveDefaultModel(this.value)" autocomplete="off" autocorrect="off"><datalist id="settings-default-model-options"></datalist>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section">
-          <div class="settings-section-label">Default Claude model</div>
-          <div style="font-size:var(--fs-xs);color:var(--dim);margin-bottom:var(--space-1-5);">Applied to new Claude workers without an explicit model. Choose a known model or type a newer exact ID.</div>
-          <input class="input" id="settings-default-model" list="settings-default-model-options" onchange="saveDefaultModel(this.value)" autocomplete="off" autocorrect="off"
-            style="width:100%;">
-          <datalist id="settings-default-model-options"></datalist>
+        <div class="settings-row">
+          <label class="settings-row-text" for="yolo-default-checkbox"><b>Skip permission prompts (YOLO)</b><span class="ui-help">New workers run tools without asking first.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="yolo-default-checkbox" onchange="toggleYoloDefault(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          <details class="settings-more"><summary>More</summary><p class="ui-help">Off by default. You can turn YOLO on or off for one worker from its &#x22EF; menu.</p></details>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section">
-          <div class="settings-section-label">Meta-task model</div>
-          <div style="font-size:var(--fs-xs);color:var(--dim);margin-bottom:var(--space-1-5);">Model for quick meta tasks (Look Up, Orchestrate routing, worker summaries). Defaults to the cheapest, fastest Claude model. Any Claude or local model works.</div>
-          <select class="input" id="settings-helper-model" onchange="saveHelperModel(this.value)"
-            style="width:100%;">
+        </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Board</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="autotask-checkbox"><b>File every command as a task</b><span class="ui-help">Each command you send becomes a board card.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="autotask-checkbox" checked onchange="toggleAutotask(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          <details class="settings-more"><summary>More</summary><p class="ui-help">Control words such as &ldquo;continue&rdquo; and &ldquo;yes&rdquo; are skipped.</p></details>
+        </div>
+        <div class="settings-row" id="settings-taskguard-section">
+          <label class="settings-row-text" for="settings-taskguard-toggle"><b>Remind workers to log tasks</b><span class="ui-help">Also briefs each new worker on the whole board. <span id="settings-taskguard-status" class="settings-state"></span></span></label>
+          <label class="theme-toggle"><input type="checkbox" id="settings-taskguard-toggle" onchange="saveTaskGuard(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="board-drain-default-checkbox"><b>Refill To Do from Backlog</b><span class="ui-help">When a worker&rsquo;s To Do is empty, its oldest ready Backlog card moves up.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="board-drain-default-checkbox" checked onchange="toggleBoardDrainDefault(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          <details class="settings-more"><summary>More</summary><p class="ui-help">This is the default for all workers. It only takes effect on workers whose &ldquo;Board steers this worker&rdquo; and &ldquo;Start To Do cards when idle&rdquo; are on. Human-owned, triggered, epic, watch and tripwire cards are never moved.</p></details>
+        </div>
+        </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Keeping work moving</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="auto-resume-checkbox"><b>Answer the resume dialog</b><span class="ui-help">Picks &ldquo;Resume from summary&rdquo; when an old worker asks.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="auto-resume-checkbox" checked onchange="toggleAutoResume(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        <div class="settings-row" id="settings-commitguard-section">
+          <label class="settings-row-text" for="settings-commitguard-toggle"><b>Remind idle workers to commit</b><span class="ui-help">When a worker goes idle with uncommitted work. <span id="settings-commitguard-status" class="settings-state"></span></span></label>
+          <label class="theme-toggle"><input type="checkbox" id="settings-commitguard-toggle" onchange="saveCommitGuard(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="autofix-checkbox"><b>File a card when something breaks</b><span class="ui-help">One board card per fault, with the evidence.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="autofix-checkbox" checked onchange="toggleAutofix(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          <details class="settings-more"><summary>More</summary><p class="ui-help">Watches server errors, latency, dead routes, stalled subsystems, invariants and the build. It never fixes anything itself. When off, faults are still detected and recorded without a card (see <code>/api/debug/autofix</code>).</p></details>
+        </div>
+        </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Built in</h3>
+        <div class="settings-card">
+        <div class="settings-row" id="native-compaction-info">
+          <div class="settings-row-text"><b>Context management</b><span class="ui-help">Claude Code compacts context and continues the task automatically. Change it in a worker&rsquo;s /config menu.</span></div>
+          <span class="settings-value">Automatic</span>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>Messages between workers</b><span class="ui-help" id="crossgroup-default-note">Workers may message only workers in a shared group. Owner input remains permitted.</span></div>
+          <label class="theme-toggle"><input type="checkbox" id="crossgroup-default-checkbox" disabled aria-label="Cross-group worker messaging is disabled"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        </div>
+        </section>
+        <section class="settings-section" id="settings-server-env-section">
+        <h3 class="settings-section-label">Advanced</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="settings-helper-model"><b>Helper model</b><span class="ui-help">For quick jobs: Look Up, routing and worker summaries.</span></label>
+          <select class="input" id="settings-helper-model" onchange="saveHelperModel(this.value)">
             <option value="">Default (cheapest Claude, haiku)</option>
             <optgroup id="settings-helper-model-claude" label="Claude"></optgroup>
             <optgroup id="settings-helper-model-ollama" label="Local (ollama)"></optgroup>
           </select>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="settings-commitguard-section">
-          <div class="settings-section-label">Commit guard</div>
-          <label style="display:flex;align-items:center;gap:var(--space-2);cursor:pointer;font-size:var(--fs-md);">
-            <input type="checkbox" id="settings-commitguard-toggle" style="width:auto;accent-color:var(--accent);" onchange="saveCommitGuard(this.checked)">
-            Nudge workers to commit when they go idle with uncommitted work
-          </label>
-          <div id="settings-commitguard-status" style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1);"></div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>All server settings</b><span class="ui-help">Every limit, model and switch the server reads, for all workers.</span></div>
+          <button class="btn" id="settings-server-env-btn" onclick="event.stopPropagation();_scopeEditOpen('global','','env')">Edit</button>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="settings-taskguard-section">
-          <div class="settings-section-label">Board awareness</div>
-          <label style="display:flex;align-items:center;gap:var(--space-2);cursor:pointer;font-size:var(--fs-md);">
-            <input type="checkbox" id="settings-taskguard-toggle" style="width:auto;accent-color:var(--accent);" onchange="saveTaskGuard(this.checked)">
-            Nudge workers to log tasks on the board, and brief each worker on all workers' tasks at startup
-          </label>
-          <div id="settings-taskguard-status" style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1);"></div>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="settings-server-env-section">
-          <div class="settings-section-label">Every other server setting</div>
-          <div class="ui-help" style="margin-bottom:var(--space-2);">The server's own settings (its environment, such as limits, models and switches) for every worker. A group or one worker can override them in its Scope tab.</div>
-          <button class="btn" id="settings-server-env-btn" onclick="event.stopPropagation();_scopeEditOpen('global','','env')">Edit server settings</button>
-        </div>
+        </section>
         </div>
         <div class="settings-tab-panel" id="stab-notifications" data-stab="notifications">
-        <div class="settings-section">
-          <div class="settings-section-label">Alerts</div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-2);line-height:1.4;">Routine notifications use in-app amux Alerts. <b>Urgent alerts</b> are reserved for things that need your attention immediately — workers are told to use them sparingly.</div>
-          <div style="font-weight:600;font-size:var(--fs-md);margin-bottom:var(--space-1-5);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="M12 2v1"/><path d="m4.929 4.929.707.707"/><path d="M12 12v6"/></svg> Urgent alerts</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;">
-            <span style="font-size:var(--fs-lg);">In-app push</span>
-            <label class="theme-toggle"><input type="checkbox" id="alert-push-cb" onchange="saveAlertConfig()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
-            <span style="font-size:var(--fs-lg);">Text my phone <span id="alert-sms-provider" style="color:var(--dim);font-size:var(--fs-xs);"></span></span>
-            <label class="theme-toggle"><input type="checkbox" id="alert-sms-cb" onchange="saveAlertConfig()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <input class="input" id="alert-phone" type="tel" placeholder="+1 410 790 5624" onchange="saveAlertConfig()"
-            style="width:100%;margin-top:var(--space-1-5);">
-          <button onclick="sendTestAlert(this)" class="btn btn-sm" style="width:100%;margin-top:var(--space-1-5);">Send test alert</button>
-          <div id="alert-test-status" style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1);min-height:1em;"></div>
+        <header class="settings-title"><h2>Notifications</h2><p class="ui-help">What reaches you, where, and what is answered for you.</p></header>
+        <section class="settings-section" id="settings-device-notifs-section">
+        <h3 class="settings-section-label">On this device</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="notif-device-native-cb"><b>Notifications on this device</b><span class="ui-help">Lock screen, background and Messages notifications.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="notif-device-native-cb" aria-label="Notifications on this device" onchange="_notifToggleNative()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="standing-approvals-section">
-          <details class="settings-fold"><summary class="settings-section-label">Standing approvals</summary>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-2);line-height:1.4;">Asks you already answered. A worker ask covered here is answered for you and never pages you; you get an FYI below instead. Add with <code>amux approvals add --stdin</code>.</div>
-          <div id="standing-approvals-list" style="font-size:var(--fs-base);">Loading…</div>
-          <div style="font-weight:600;font-size:var(--fs-md);margin:var(--space-2-5) 0 var(--space-1-5);">Recent auto-answers</div>
-          <div id="standing-approvals-uses" style="font-size:var(--fs-sm);color:var(--dim);"></div>
-          </details>
+        <div class="settings-row">
+          <label class="settings-row-text" for="notif-device-bgonly-cb"><b>Only when amux is in the background</b><span class="ui-help">While amux is in front you get in-app pop-ups instead.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="notif-device-bgonly-cb" aria-label="Only when amux is in the background" onchange="_notifToggleBgOnly()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="needs-input-auto-section">
-          <div class="settings-section-label">Automatic approval</div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-2);line-height:1.4;">Worker asks approved for you as they arrive. This is the fleet default; each worker can override it in its Configurations tab.</div>
-          <div id="ni-auto-settings" style="font-size:var(--fs-base);">Loading…</div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="notif-device-banner-cb"><b>In-app pop-ups</b><span class="ui-help">Never for the worker you are looking at.</span></label>
+          <label class="theme-toggle"><input type="checkbox" id="notif-device-banner-cb" aria-label="In-app pop-ups" onchange="_notifToggleBanners()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
         </div>
+        </div>
+        <p class="ui-help settings-note">Each phone, browser and Mac app keeps its own switches.</p>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Notify me when a worker</h3>
+        <div id="notif-kinds-list" class="notif-kinds-list settings-card"></div>
+        <p class="ui-help settings-note">Applies on every device. Unchecked ones still appear in the bell list.</p>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Urgent alerts</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="alert-push-cb"><b>In-app push</b></label>
+          <label class="theme-toggle"><input type="checkbox" id="alert-push-cb" onchange="saveAlertConfig()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="alert-sms-cb"><b>Text my phone <span id="alert-sms-provider" class="settings-value"></span></b></label>
+          <label class="theme-toggle"><input type="checkbox" id="alert-sms-cb" onchange="saveAlertConfig()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+        </div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="alert-phone"><b>Phone number</b></label>
+          <input class="input" id="alert-phone" type="tel" placeholder="+1 555 555 0100" onchange="saveAlertConfig()">
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>Test it</b><span class="ui-help" id="alert-test-status"></span></div>
+          <button onclick="sendTestAlert(this)" class="btn">Send test alert</button>
+        </div>
+        </div>
+        <p class="ui-help settings-note">For things that need you right away. Workers are told to use these sparingly.</p>
+        </section>
+        <section class="settings-section" id="needs-input-auto-section">
+        <h3 class="settings-section-label">Automatic approval</h3>
+        <div class="settings-card settings-pad" id="ni-auto-settings">Loading…</div>
+        <p class="ui-help settings-note">Worker asks approved for you as they arrive. One worker can override this in its Configurations tab.</p>
+        </section>
+        <section class="settings-section" id="standing-approvals-section">
+        <details class="settings-fold"><summary class="settings-section-label">Standing approvals</summary><div class="settings-fold-body">
+        <p class="ui-help">Asks you already answered. A worker ask covered here is answered for you, and you see it below. Add one with <code>amux approvals add --stdin</code>.</p>
+        <div id="standing-approvals-list">Loading…</div>
+        <b>Recent auto-answers</b>
+        <div id="standing-approvals-uses" class="ui-help"></div>
+        </div></details>
+        </section>
         </div>
         <div class="settings-tab-panel" id="stab-integrations" data-stab="integrations">
-        <div class="settings-section" id="settings-connections-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--space-1-5);">
-            <div class="settings-section-label" style="margin:0;">Connections</div>
-            <button class="btn btn-sm" id="add-conn-btn" onclick="event.stopPropagation();_toggleAddConnectionForm()">+ Add</button>
-          </div>
-          <div id="settings-connections-list" style="display:flex;flex-direction:column;gap:var(--space-1);"></div>
-          <div id="add-conn-form" style="display:none;margin-top:var(--space-2);padding:var(--space-2);background:var(--card);border-radius:var(--radius-md);" onclick="event.stopPropagation()">
-            <div style="display:flex;gap:var(--space-1);margin-bottom:var(--space-1-5);">
-              <button class="btn btn-sm" onclick="event.stopPropagation();_addConnPreset('Cloud','https://cloud.amux.io')" style="flex:1;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> cloud.amux.io</button>
-              <button class="btn btn-sm" onclick="event.stopPropagation();_addConnPreset('Local','https://localhost:8824')" style="flex:1;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg> localhost</button>
-            </div>
-            <input class="input input-sm" id="add-conn-name" type="text" placeholder="Name (e.g. Cloud)" autocomplete="off"
-              style="width:100%;margin-bottom:var(--space-1);">
-            <input class="input input-sm" id="add-conn-url" type="text" placeholder="URL (e.g. https://cloud.amux.io)" autocomplete="off"
-              onkeydown="if(event.key==='Enter')_addConnectionSave()"
-              style="width:100%;margin-bottom:var(--space-1);">
-            <input class="input input-sm" id="add-conn-user" type="text" placeholder="Username (only for a password-protected host)" autocomplete="off" autocapitalize="none" spellcheck="false"
-              style="width:100%;margin-bottom:var(--space-1);">
-            <input class="input input-sm" id="add-conn-pass" type="password" placeholder="Password" autocomplete="new-password"
-              onkeydown="if(event.key==='Enter')_addConnectionSave()"
-              style="width:100%;margin-bottom:var(--space-1-5);">
-            <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-1-5);">A username and password are kept on this device only and are never sent to your other amux servers.</div>
-            <div style="display:flex;gap:var(--space-1-5);">
-              <button class="btn primary btn-sm" onclick="event.stopPropagation();_addConnectionSave()" style="flex:1;">Add</button>
-              <button class="btn btn-sm" onclick="event.stopPropagation();_toggleAddConnectionForm(false)" style="flex:1;">Cancel</button>
-            </div>
-          </div>
-        </div>
-        <div class="settings-sep"></div>
+        <header class="settings-title"><h2>Connections</h2><p class="ui-help">The servers this device can reach, and how it signs in to this one.</p></header>
+        <section class="settings-section" id="settings-connections-section">
+        <div class="settings-section-head"><h3 class="settings-section-label">Servers</h3><button class="btn btn-sm" id="add-conn-btn" onclick="event.stopPropagation();_toggleAddConnectionForm()">+ Add</button></div>
+        <div class="settings-card"><div id="settings-connections-list" class="settings-pad settings-list"></div>
+        <div id="add-conn-form" class="settings-pad settings-add" style="display:none;" onclick="event.stopPropagation()">
+                    <div style="display:flex;gap:var(--space-1);margin-bottom:var(--space-1-5);">
+                      <button class="btn" onclick="event.stopPropagation();_addConnPreset('Cloud','https://cloud.amux.io')" style="flex:1;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> cloud.amux.io</button>
+                      <button class="btn" onclick="event.stopPropagation();_addConnPreset('Local','https://localhost:8824')" style="flex:1;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg> localhost</button>
+                    </div>
+                    <input class="input" id="add-conn-name" type="text" placeholder="Name (e.g. Cloud)" autocomplete="off"
+                      style="width:100%;margin-bottom:var(--space-1);">
+                    <input class="input" id="add-conn-url" type="text" placeholder="URL (e.g. https://cloud.amux.io)" autocomplete="off"
+                      onkeydown="if(event.key==='Enter')_addConnectionSave()"
+                      style="width:100%;margin-bottom:var(--space-1);">
+                    <input class="input" id="add-conn-user" type="text" placeholder="Username (only for a password-protected host)" autocomplete="off" autocapitalize="none" spellcheck="false"
+                      style="width:100%;margin-bottom:var(--space-1);">
+                    <input class="input" id="add-conn-pass" type="password" placeholder="Password" autocomplete="new-password"
+                      onkeydown="if(event.key==='Enter')_addConnectionSave()"
+                      style="width:100%;margin-bottom:var(--space-1-5);">
+                    <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-1-5);">A username and password are kept on this device only and are never sent to your other amux servers.</div>
+                    <div style="display:flex;gap:var(--space-1-5);">
+                      <button class="btn primary" onclick="event.stopPropagation();_addConnectionSave()" style="flex:1;">Add</button>
+                      <button class="btn" onclick="event.stopPropagation();_toggleAddConnectionForm(false)" style="flex:1;">Cancel</button>
+                    </div>
+                  </div></div>
+        </section>
         <section class="settings-section" id="connection-session">
-          <button class="btn" id="connection-sign-out" onclick="_connectionSignOut()">Sign out of this server</button>
+        <h3 class="settings-section-label">This connection</h3>
+        <div class="settings-card">
+        <div class="settings-row settings-wrap-row">
+          <div class="settings-row-text"><b>Sign out</b><span class="ui-help connection-help" id="connection-sign-out-help">Ends this connection on this device. Then sign in again, or connect to another server by its address.</span></div>
+          <span class="settings-actions"><button class="btn" id="connection-sign-out" onclick="_connectionSignOut()">Sign out of this server</button>
           <button class="btn" id="connection-cloud-account" style="display:none" onclick="_appBridge('settings')">amux Cloud account</button>
-          <a class="btn" id="connection-allowlist" style="display:none" href="/_door/allowlist">Address allowlist</a>
-          <p class="connection-help" id="connection-sign-out-help">Ends this connection on this device. Then sign in again, or connect to another server by its address.</p>
-          <details class="settings-fold" id="owner-devices-fold" ontoggle="if(this.open)_ownerDevicesLoad()"><summary class="settings-section-label">Signed-in devices</summary>
-            <div id="owner-devices" aria-live="polite"></div>
-          </details>
+          <a class="btn" id="connection-allowlist" style="display:none" href="/_door/allowlist">Address allowlist</a></span>
+        </div></div>
+        <details class="settings-fold" id="owner-devices-fold" ontoggle="if(this.open)_ownerDevicesLoad()"><summary class="settings-section-label">Signed-in devices</summary><div class="settings-fold-body">
+          <div id="owner-devices" aria-live="polite"></div></div>
+        </details>
         </section>
-        <div class="settings-sep"></div>
         <section class="settings-section" id="tailnet-join">
-          <details class="settings-fold" ontoggle="if(this.open)tailnetJoinRefresh()"><summary class="settings-section-label">Your tailnet</summary>
-          <p>Add this server to your own Tailscale tailnet so you and your devices reach it privately. Nothing about your tailnet passes through amux Cloud.</p>
-          <p id="tailnet-join-status" role="status">Open to check.</p>
-          <a id="tailnet-join-link" class="btn primary" target="_blank" rel="noopener" style="display:none;min-height:44px;">Approve this server in Tailscale</a>
-          <button class="btn primary" id="tailnet-join-btn" onclick="tailnetJoin()">Add to my tailnet</button>
-          <details><summary>Use an auth key instead</summary>
-            <label class="connection-control">Auth key
-              <input id="tailnet-join-key" type="password" autocomplete="off" spellcheck="false" class="search-input" placeholder="tskey-auth-…" onkeydown="if(event.key==='Enter')tailnetJoin()">
-            </label>
-          </details>
-          <button class="btn" id="tailnet-leave-btn" onclick="tailnetLeave()" style="display:none;">Remove from my tailnet</button>
-          <p id="tailnet-join-error" role="status" class="connection-help"></p>
-          </details>
-        </section>
-        <div class="settings-sep"></div>
+                  <details class="settings-fold" ontoggle="if(this.open)tailnetJoinRefresh()"><summary class="settings-section-label">Your tailnet</summary><div class="settings-fold-body">
+                  <p>Add this server to your own Tailscale tailnet so you and your devices reach it privately. Nothing about your tailnet passes through amux Cloud.</p>
+                  <p id="tailnet-join-status" role="status">Open to check.</p>
+                  <a id="tailnet-join-link" class="btn primary" target="_blank" rel="noopener" style="display:none;min-height:44px;">Approve this server in Tailscale</a>
+                  <button class="btn primary" id="tailnet-join-btn" onclick="tailnetJoin()">Add to my tailnet</button>
+                  <details><summary>Use an auth key instead</summary>
+                    <label class="connection-control">Auth key
+                      <input id="tailnet-join-key" type="password" autocomplete="off" spellcheck="false" class="search-input" placeholder="tskey-auth-…" onkeydown="if(event.key==='Enter')tailnetJoin()">
+                    </label>
+                  </details>
+                  <button class="btn" id="tailnet-leave-btn" onclick="tailnetLeave()" style="display:none;">Remove from my tailnet</button>
+                  <p id="tailnet-join-error" role="status" class="connection-help"></p>
+                  </div></details>
+                </section>
         <section class="settings-section" id="connection-security">
-          <details class="settings-fold"><summary class="settings-section-label">Connection &amp; security</summary>
-          <p>These actions apply only to this server. Tokens and keys are never saved in the connection list.</p>
-          <pre id="connection-security-status">Open Connect to read active security status.</pre>
-          <button class="btn" onclick="_connectionSecurityLoad()">Refresh security status</button>
-          <p class="connection-help">Use <code>auth_token</code> from this server’s active amux home. This is not a provider API key or invite token.</p>
-          <label class="connection-control">Owner token
-            <input id="connection-owner-token" type="password" autocomplete="off" spellcheck="false" class="search-input" onkeydown="if(event.key==='Enter')_connectionSignIn()">
-          </label>
-          <button class="btn" id="connection-sign-in" onclick="_connectionSignIn()">Sign in on this server</button>
-          <fieldset id="connection-certificate-form" disabled>
-            <legend>Server certificate · owner only</legend>
-            <label class="connection-control">Certificate PEM <input id="connection-certificate" type="file" accept=".pem,.crt"></label>
-            <label class="connection-control">Private key PEM <input id="connection-private-key" type="file" accept=".pem,.key"></label>
-            <p class="connection-help">Use a matching, currently valid server certificate for this hostname. Never upload a CA private key. Saving requires an operator restart; Tailscale SNI remains separate.</p>
-            <button class="btn" id="connection-certificate-save" onclick="_connectionCertificateSave()">Validate and save certificate</button>
-          </fieldset>
-          <p id="connection-security-error" role="status"></p>
-          <details><summary>Browser blocks HTTPS before sign-in?</summary><p>On the server machine, open <code>http://localhost:&lt;this server's port&gt;/connection-setup</code> for local trust and install instructions. This page cannot grant OS/browser trust. Ask the operator to provide a trusted certificate; do not disable TLS checks.</p></details>
-          </details>
-        </section>
-        <div class="settings-sep"></div>
+                  <details class="settings-fold"><summary class="settings-section-label">Connection &amp; security</summary><div class="settings-fold-body">
+                  <p>These actions apply only to this server. Tokens and keys are never saved in the connection list.</p>
+                  <pre id="connection-security-status">Open Connect to read active security status.</pre>
+                  <button class="btn" onclick="_connectionSecurityLoad()">Refresh security status</button>
+                  <p class="connection-help">Use <code>auth_token</code> from this server’s active amux home. This is not a provider API key or invite token.</p>
+                  <label class="connection-control">Owner token
+                    <input id="connection-owner-token" type="password" autocomplete="off" spellcheck="false" class="search-input" onkeydown="if(event.key==='Enter')_connectionSignIn()">
+                  </label>
+                  <button class="btn" id="connection-sign-in" onclick="_connectionSignIn()">Sign in on this server</button>
+                  <fieldset id="connection-certificate-form" disabled>
+                    <legend>Server certificate · owner only</legend>
+                    <label class="connection-control">Certificate PEM <input id="connection-certificate" type="file" accept=".pem,.crt"></label>
+                    <label class="connection-control">Private key PEM <input id="connection-private-key" type="file" accept=".pem,.key"></label>
+                    <p class="connection-help">Use a matching, currently valid server certificate for this hostname. Never upload a CA private key. Saving requires an operator restart; Tailscale SNI remains separate.</p>
+                    <button class="btn" id="connection-certificate-save" onclick="_connectionCertificateSave()">Validate and save certificate</button>
+                  </fieldset>
+                  <p id="connection-security-error" role="status"></p>
+                  <details><summary>Browser blocks HTTPS before sign-in?</summary><p>On the server machine, open <code>http://localhost:&lt;this server's port&gt;/connection-setup</code> for local trust and install instructions. This page cannot grant OS/browser trust. Ask the operator to provide a trusted certificate; do not disable TLS checks.</p></details>
+                  </div></details>
+                </section>
+        </div>
+        <div class="settings-tab-panel" id="stab-voice" data-stab="voice">
+        <header class="settings-title"><h2>Voice</h2><p class="ui-help">How amux turns speech into text, and the voice it reads with.</p></header>
         <section class="settings-section" id="settings-transcription-section">
-          <div class="settings-section-label">Transcription</div>
-          <p class="connection-help ui-help">One setting for Dictate, Recordings and Converse: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else the first cloud engine with a key. Local model sends nothing off this server. GPT (OpenAI) and ElevenLabs use this server's OPENAI_API_KEY and ELEVENLABS_API_KEY and fall back as Automatic does. Changing it sets every use below.</p>
-          <label class="ui-field">Engine
-            <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
-              <option value="auto">Automatic</option>
-              <option value="local">Local model</option>
-              <option value="gemini">Gemini</option>
-              <option value="openai">GPT (OpenAI)</option>
-              <option value="elevenlabs">ElevenLabs</option>
-            </select>
-          </label>
-          <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
-          <p class="connection-help ui-help">Each use can pick its own provider and model. The engine you pick goes first; if it fails (out of credits, a refused key, a rate limit), the next engine with a key takes over and the take says so.</p>
-          <div id="transcription-uses" class="transcription-uses"></div>
-          <div id="transcription-providers" class="ui-help transcription-providers" aria-live="polite"></div>
+        <h3 class="settings-section-label">Speech to text</h3>
+        <p class="connection-help ui-help">One engine for Dictate, Recordings and Converse. If it fails, the next one with a key takes over.</p>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="transcription-engine"><b>Engine</b></label>
+          <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
+                      <option value="auto">Automatic</option>
+                      <option value="local">Local model</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="openai">GPT (OpenAI)</option>
+                      <option value="elevenlabs">ElevenLabs</option>
+                    </select>
+          <details class="settings-more"><summary>More</summary><p class="ui-help">One setting for Dictate, Recordings and Converse: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else the first cloud engine with a key. Local model sends nothing off this server. GPT (OpenAI) and ElevenLabs use this server's OPENAI_API_KEY and ELEVENLABS_API_KEY and fall back as Automatic does. Changing it sets every use below.</p></details>
+        </div>
+        </div>
+        <div id="transcription-status" class="ui-help settings-note" aria-live="polite">Loading…</div>
+        <details class="settings-fold" id="transcription-uses-fold"><summary class="settings-section-label">A different engine for each use</summary><div class="settings-fold-body">
+        <div id="transcription-uses" class="transcription-uses"></div>
+        <div id="transcription-providers" class="ui-help transcription-providers" aria-live="polite"></div>
+        </div></details>
         </section>
-        <div class="settings-sep"></div>
         <section class="settings-section" id="settings-readaloud-section">
-          <div class="settings-section-label">Read aloud</div>
-          <p class="connection-help ui-help">The voice every Read aloud uses, on every device. A voice picked in the Text to Speech dialog still applies to that one clip.</p>
-          <label class="ui-field">Default voice
-            <select id="readaloud-voice" class="input" onchange="_readAloudVoiceSave(this.value)">
-              <option value="">Server default</option>
-            </select>
-          </label>
-          <div id="readaloud-status" class="ui-help" aria-live="polite"></div>
+        <h3 class="settings-section-label">Read aloud</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="readaloud-voice"><b>Default voice</b><span class="ui-help">Used on every device. A voice picked in the Text to Speech dialog applies to that clip only.</span></label>
+          <select id="readaloud-voice" class="input" onchange="_readAloudVoiceSave(this.value)">
+            <option value="">Server default</option>
+          </select>
+        </div>
+        </div>
+        <div id="readaloud-status" class="ui-help settings-note" aria-live="polite"></div>
         </section>
         </div>
         <!-- Moved out of Settings > Connect (owner, 2026-10-14: "remove vault and secrets (this will be in a
-             separate vault tab) remove chatgpt connector, api keys"). Kept hidden, not deleted: their scripts
-             look these ids up, and the Vault tab will host them. -->
-        <div id="settings-moved-out" hidden>
-        <section class="settings-section" id="settings-vault-section">
-          <div class="settings-section-label">Vault</div>
-          <p class="connection-help ui-help">Secrets workers receive as environment variables, scoped to everyone, a group or one worker, and the cards workers use without seeing. Encrypted on this machine; values never appear in logs.</p>
-          <button class="btn primary" id="vault-open-btn" onclick="event.stopPropagation();openVault('secrets')">Open Vault</button>
-        </section>
-        <div class="settings-sep"></div>
-        <section class="settings-section" id="settings-chatgpt-section">
-          <div class="settings-section-label">ChatGPT</div>
-          <p class="connection-help ui-help">Connect ChatGPT to this amux so it can list workers, read their output, message them and manage board cards. Nothing can delete or stop a worker from ChatGPT. Every connection waits here for your approval.</p>
-          <div id="chatgpt-app">Loading…</div>
-        </section>
-        </div>
+                     separate vault tab) remove chatgpt connector, api keys"). Kept hidden, not deleted: their scripts
+                     look these ids up, and the Vault tab will host them. -->
+                <div id="settings-moved-out" hidden>
+                <section class="settings-section" id="settings-vault-section">
+                  <div class="settings-section-label">Vault</div>
+                  <p class="connection-help ui-help">Secrets workers receive as environment variables, scoped to everyone, a group or one worker, and the cards workers use without seeing. Encrypted on this machine; values never appear in logs.</p>
+                  <button class="btn primary" id="vault-open-btn" onclick="event.stopPropagation();openVault('secrets')">Open Vault</button>
+                </section>
+                <div class="settings-sep"></div>
+                <section class="settings-section" id="settings-chatgpt-section">
+                  <div class="settings-section-label">ChatGPT</div>
+                  <p class="connection-help ui-help">Connect ChatGPT to this amux so it can list workers, read their output, message them and manage board cards. Nothing can delete or stop a worker from ChatGPT. Every connection waits here for your approval.</p>
+                  <div id="chatgpt-app">Loading…</div>
+                </section>
+                </div>
+
         <div class="settings-tab-panel" id="stab-domains" data-stab="domains">
-        <div class="settings-section">
-          <div class="settings-section-label">Domains</div>
-          <p class="ui-help">Give anything the public can open an address of your own: your booking page, signatures, analytics, or any app, API, site or shared file.</p>
-          <div id="settings-domains" class="ck craft-own-text"></div>
-        </div>
+        <header class="settings-title"><h2>Domains</h2><p class="ui-help">Give anything the public can open an address of your own: your booking page, signatures, analytics, or any app, API, site or shared file.</p></header>
+        <section class="settings-section"><div id="settings-domains" class="ck craft-own-text"></div></section>
         </div>
         <div class="settings-tab-panel" id="stab-mac" data-stab="mac">
-          <div id="mac-settings" class="settings-section"><p class="ui-help">Loading this Mac's settings…</p></div>
+        <header class="settings-title"><h2>This Mac</h2><p class="ui-help">The amux app on this Mac: windows, permissions, dictation and updates.</p></header>
+        <div id="mac-settings"><p class="ui-help settings-section">Loading this Mac&rsquo;s settings…</p></div>
         </div>
         <div class="settings-tab-panel" id="stab-device" data-stab="device">
-        <div class="settings-section" id="settings-iphone-app" hidden>
-          <div class="settings-section-label">iPhone app</div>
-          <button class="btn" type="button" onclick="closeSettings();_appBridge('settings')">Apple Health, location and servers</button>
+        <header class="settings-title"><h2>General</h2><p class="ui-help">How amux looks and behaves on this device.</p></header>
+        <section class="settings-section" id="settings-iphone-app" hidden>
+        <h3 class="settings-section-label">iPhone app</h3>
+        <div class="settings-card settings-pad"><button class="btn" type="button" onclick="closeSettings();_appBridge('settings')">Apple Health, location and servers</button></div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Appearance</h3>
+        <div class="settings-card">
+        <div class="settings-row theme-choice">
+          <label class="settings-row-text" for="theme-checkbox"><b id="theme-label">Light mode</b></label>
+          <label class="theme-toggle"><input type="checkbox" id="theme-checkbox" onchange="toggleTheme(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label>
         </div>
-        <div class="settings-section" style="padding:var(--space-2-5) var(--space-3-5);">
-          <button class="btn primary" onclick="_wtRestart();closeSettings();" style="width:100%;display:flex;align-items:center;justify-content:center;gap:var(--space-1-5);">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg> Walkthrough
-          </button>
+        <div class="settings-row theme-choice">
+          <label class="settings-row-text" for="theme-select"><b>Theme</b></label>
+          <span class="settings-actions"><select id="theme-select" class="input" onchange="_themeSelectChanged(this)" onfocus="_themeSelectFill()"></select>
+            <button class="btn" id="themes-btn" onclick="openThemes()">Themes…</button></span>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section" id="settings-device-notifs-section">
-          <div class="settings-section-label">Notifications</div>
-          <div class="ui-help" style="margin-bottom:var(--space-2);">Each phone, browser and Mac app keeps its own switches. Off here means nothing reaches this device: no lock-screen or background push, no Messages notifications, and in the Mac app no needs-you notifications either.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;">
-            <span style="font-size:var(--fs-lg);">Notifications on this device</span>
-            <label class="theme-toggle"><input type="checkbox" id="notif-device-native-cb" aria-label="Notifications on this device" onchange="_notifToggleNative()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
-            <span style="font-size:var(--fs-lg);">Only when amux is in the background</span>
-            <label class="theme-toggle"><input type="checkbox" id="notif-device-bgonly-cb" aria-label="Only when amux is in the background" onchange="_notifToggleBgOnly()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <div class="ui-help" style="margin-top:var(--space-1);">While amux is open and in front you get in-app pop-ups instead, and nothing pops up for the worker you are looking at.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
-            <span style="font-size:var(--fs-lg);">In-app pop-ups</span>
-            <label class="theme-toggle"><input type="checkbox" id="notif-device-banner-cb" aria-label="In-app pop-ups" onchange="_notifToggleBanners()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <div style="font-weight:600;font-size:var(--fs-md);margin:var(--space-3) 0 var(--space-1);">Notify me when a worker</div>
-          <div id="notif-kinds-list" class="notif-kinds-list"></div>
-          <div class="ui-help" style="margin-top:var(--space-1);">Unchecked ones still appear in the bell list, without a pop-up or a device notification. These choices hold on every device and for the server's pushes.</div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="settings-font-select"><b>Font</b></label>
+          <select class="input" id="settings-font-select" onchange="saveUiFont(this.value)"><option value="">Inter (default)</option><option value="system">System</option><option value="geist">Geist</option><option value="plex">IBM Plex Sans</option></select>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section">
-          <div class="settings-section-label">Appearance</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-bottom:var(--space-2-5);">
-            <span style="font-size:var(--fs-lg);">What the bar shows</span><button class="btn" id="view-btn" onclick="closeSettings();_viewOpen()">Your view…</button>
-          </div>
-          <div class="settings-row theme-choice" style="justify-content:space-between;align-items:center;">
-            <span style="font-size:var(--fs-lg);" id="theme-label">Dark mode</span>
-            <label class="theme-toggle">
-              <input type="checkbox" id="theme-checkbox" onchange="toggleTheme(this.checked)">
-              <span class="theme-track"><span class="theme-thumb"></span></span>
-            </label>
-          </div>
-          <div class="settings-row theme-choice" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);gap:var(--space-2);">
-            <label for="theme-select" style="font-size:var(--fs-lg);">Theme</label>
-            <span style="display:flex;gap:var(--space-1-5);align-items:center;min-width:0;flex:1;justify-content:flex-end;">
-              <select id="theme-select" class="input" onchange="_themeSelectChanged(this)" onfocus="_themeSelectFill()" style="width:auto;min-width:0;flex:0 1 auto;"></select>
-              <button class="btn" id="themes-btn" onclick="openThemes()">Themes…</button>
-            </span>
-          </div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2-5);gap:var(--space-2);">
-            <span style="font-size:var(--fs-lg);">Tabs</span>
-            <select class="input" id="tabs-display-select" onchange="_tabsDisplaySet(this.value)"
-              style="width:auto;">
-              <option value="both">Icons and text</option>
-              <option value="icons">Icons only</option>
-              <option value="text">Text only</option>
-            </select>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Saved on this device only. Counts stay visible in every mode</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);gap:var(--space-2);">
-            <label for="settings-font-select" style="font-size:var(--fs-lg);">Font</label>
-            <select class="input" id="settings-font-select" onchange="saveUiFont(this.value)"
-              style="width:auto;">
-              <option value="">Inter (default)</option>
-              <option value="system">System</option>
-              <option value="geist">Geist</option>
-              <option value="plex">IBM Plex Sans</option>
-            </select>
-          </div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);">
-            <span style="font-size:var(--fs-lg);">Zoom</span>
-            <div style="display:flex;align-items:center;gap:var(--space-1-5);">
-              <button class="btn btn-sm" style="min-width:var(--control-height);" id="zoom-out-btn" onclick="zoomOut(); _zoomShare()">−</button>
-              <span id="zoom-level-display" style="font-size:var(--fs-md);font-weight:600;min-width:38px;text-align:center;">100%</span>
-              <button class="btn btn-sm" style="min-width:var(--control-height);" id="zoom-in-btn" onclick="zoomIn(); _zoomShare()">+</button>
-              <button class="btn" id="zoom-reset-btn" title="Every window and tab back to 100%" onclick="resetZoom(); _zoomShare(true)">Reset</button>
-            </div>
-          </div>
-          <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">&#x2318;+/&#x2318;− or Ctrl+/Ctrl−</div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>Zoom</b><span class="ui-help">&#x2318;+ and &#x2318;−, or Ctrl+ and Ctrl−</span></div>
+          <span class="settings-actions"><button class="btn" id="zoom-out-btn" aria-label="Zoom out" onclick="zoomOut(); _zoomShare()">−</button>
+            <span id="zoom-level-display" class="settings-zoom">100%</span>
+            <button class="btn" id="zoom-in-btn" onclick="zoomIn(); _zoomShare()">+</button>
+            <button class="btn" id="zoom-reset-btn" title="Every window and tab back to 100%" onclick="resetZoom(); _zoomShare(true)">Reset</button></span>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section">
-          <div class="settings-section-label">Offline</div>
-          <div id="offline-cache-info" style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-1-5);line-height:1.5;"></div>
-          <button class="btn" onclick="_offlinePrefetch(true)" style="width:100%;">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Save all workers for offline
-          </button>
-          <div id="offline-sync-status" style="display:none;font-size:var(--fs-sm);color:var(--accent);margin-top:var(--space-1);"></div>
-          <div id="offline-cache-settings"></div>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section">
-          <div class="settings-section-label" id="settings-device-label">Device</div>
-          <div id="settings-device-current" style="font-size:var(--fs-xl);font-weight:600;margin-bottom:var(--space-1-5);"></div>
-          <div class="settings-row" id="settings-device-row">
-            <input id="settings-device-name" type="text" autocomplete="off"
-              onchange="saveDeviceName(this.value)">
-          </div>
-          <div class="settings-row" id="settings-geo-row" style="margin-top:var(--space-2);">
-            <button class="btn" id="settings-geo-btn" onclick="_settingsToggleGeo()"
-              title="Attach this device's location to messages you send from it"></button>
-          </div>
-          <div id="settings-geo-status" style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1);"></div>
-          <div class="settings-row" style="margin-top:var(--space-2-5);">
-            <label style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-1);display:block;">Workers per row</label>
-            <div style="display:flex;align-items:center;gap:var(--space-2);">
-              <select id="settings-wpr-select" class="input" style="flex:1;"
-                onchange="saveWorkersPerRow(this.value)">
-                <option value="auto">Auto</option>
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="3">3</option>
-                <option value="4">4</option>
-                <option value="5">5</option>
-                <option value="6">6</option>
-              </select>
-              <span id="settings-wpr-current" style="font-size:var(--fs-sm);color:var(--dim);white-space:nowrap;"></span>
-            </div>
-          </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Layout</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <label class="settings-row-text" for="tabs-display-select"><b>Tabs</b><span class="ui-help">Saved on this device only. Counts always show.</span></label>
+          <select class="input" id="tabs-display-select" onchange="_tabsDisplaySet(this.value)"><option value="both">Icons and text</option><option value="icons">Icons only</option><option value="text">Text only</option></select>
         </div>
-        <div class="settings-sep"></div>
-        <div class="settings-section"><button class="btn" id="style-guide-btn" onclick="openStyleGuide()">Style guide</button></div>
+        <div class="settings-row">
+          <label class="settings-row-text" for="settings-wpr-select"><b>Workers per row</b></label>
+          <select class="input" id="settings-wpr-select" onchange="saveWorkersPerRow(this.value)"><option value="auto">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>What the bar shows</b></div>
+          <button class="btn" id="view-btn" onclick="closeSettings();_viewOpen()">Your view…</button>
+        </div>
+        </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label" id="settings-device-label">Device</h3>
+        <div class="settings-card">
+        <div class="settings-row settings-stack"><div class="settings-row-text"><b id="settings-device-current"></b><span class="ui-help">The name others see on messages from here.</span></div><div id="settings-device-row"><input class="input" id="settings-device-name" type="text" autocomplete="off" aria-label="Device name" onchange="saveDeviceName(this.value)"></div></div>
+        <div class="settings-row settings-wrap-row" id="settings-geo-row">
+          <div class="settings-row-text"><b>Location</b><span class="ui-help" id="settings-geo-status"></span></div>
+          <button class="btn" id="settings-geo-btn" onclick="_settingsToggleGeo()" title="Attach this device's location to messages you send from it"></button>
+        </div>
+        </div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Offline</h3>
+        <div class="settings-card">
+        <div class="settings-row settings-wrap-row">
+          <div class="settings-row-text"><b>Saved on this device</b><span class="ui-help" id="offline-cache-info"></span></div>
+          <button class="btn" onclick="_offlinePrefetch(true)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Save all workers for offline</button>
+        </div>
+        <div id="offline-cache-settings"></div>
+        </div>
+        <div id="offline-sync-status" class="ui-help settings-note" style="display:none;"></div>
+        </section>
+        <section class="settings-section">
+        <h3 class="settings-section-label">Help</h3>
+        <div class="settings-card">
+        <div class="settings-row">
+          <div class="settings-row-text"><b>Tour of amux</b></div>
+          <button class="btn" onclick="_wtRestart();closeSettings();"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg> Walkthrough</button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-text"><b>Components and themes</b></div>
+          <button class="btn" id="style-guide-btn" onclick="openStyleGuide()">Style guide</button>
+        </div>
+        </div>
+        </section>
         </div>
         <div class="settings-section settings-foot">
-          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openAbout();closeSettings()">About &amp; token stats</span>
-          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openDevtools();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> Developer tools</span>
-          <span id="logout-btn" style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;display:none;" onclick="window.location='/api/cloud-logout'"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg> Sign out</span>
+          <span onclick="openAbout();closeSettings()">About &amp; token stats</span>
+          <span onclick="openDevtools();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> Developer tools</span>
+          <span id="logout-btn" style="display:none;" onclick="window.location='/api/cloud-logout'"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg> Sign out</span>
         </div>
         </div><!-- /settings-content -->
       </div>

@@ -5046,6 +5046,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_macWsMenu": {
+      "kind": "command._macWsMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mapBulk": {
       "kind": "command._mapBulk",
       "feedback_required": true,

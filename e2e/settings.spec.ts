@@ -312,7 +312,8 @@ test('settings_commit_guard', async ({ page, request }) => {
   const token = await appToken(page);
   await openSettings(page);
 
-  const cb = page.locator('#settings-commitguard-toggle'); // plain visible checkbox
+  const cb = page.locator('#settings-commitguard-toggle');
+  const track = page.locator('#settings-commitguard-toggle + .theme-track');
   await expect(cb).toBeChecked(); // default ON
   await expect(page.locator('#settings-commitguard-status')).toHaveText(/On/);
 
@@ -320,7 +321,7 @@ test('settings_commit_guard', async ({ page, request }) => {
     page.waitForResponse(
       (r) => r.url().includes('/api/settings/commit-guard') && r.request().method() === 'PATCH',
     ),
-    cb.click(),
+    track.click(),
   ]);
   expect(res.status()).toBe(200);
   expect(await res.json()).toMatchObject({ ok: true, enabled: false });
@@ -338,7 +339,7 @@ test('settings_commit_guard', async ({ page, request }) => {
     page.waitForResponse(
       (r) => r.url().includes('/api/settings/commit-guard') && r.request().method() === 'PATCH',
     ),
-    page.locator('#settings-commitguard-toggle').click(),
+    track.click(),
   ]);
   expect(res2.status()).toBe(200);
   const g2 = await request.get('/api/settings/commit-guard', { headers: authHeaders(token) });
@@ -351,6 +352,7 @@ test('settings_task_guard', async ({ page, request }) => {
   await openSettings(page);
 
   const cb = page.locator('#settings-taskguard-toggle');
+  const track = page.locator('#settings-taskguard-toggle + .theme-track');
   await expect(cb).not.toBeChecked(); // default OFF (opt-in)
   await expect(page.locator('#settings-taskguard-status')).toHaveText('Off');
 
@@ -358,7 +360,7 @@ test('settings_task_guard', async ({ page, request }) => {
     page.waitForResponse(
       (r) => r.url().includes('/api/settings/task-guard') && r.request().method() === 'PATCH',
     ),
-    cb.click(),
+    track.click(),
   ]);
   expect(res.status()).toBe(200);
   expect(await res.json()).toMatchObject({ ok: true, enabled: true });
@@ -375,7 +377,7 @@ test('settings_task_guard', async ({ page, request }) => {
     page.waitForResponse(
       (r) => r.url().includes('/api/settings/task-guard') && r.request().method() === 'PATCH',
     ),
-    page.locator('#settings-taskguard-toggle').click(),
+    track.click(),
   ]);
   expect(res2.status()).toBe(200);
   const g2 = await request.get('/api/settings/task-guard', { headers: authHeaders(token) });

@@ -182,7 +182,7 @@
   }
   async function newDialog() {
     const list = el('div', { class: 'sig-list' }, el('div', { class: 'craft-dim' }, 'Loading templates…'));
-    const d = sheet('New document', dropZone(() => d.close()), el('h3', {}, 'Or start from a template'), list);
+    const d = sheet('New document', dropZone(() => d.close()), el('h4', {}, 'Or start from a template'), list);
     const t = await api('/templates').catch((e) => ({ err: e.message, templates: [] }));
     const none = t.err || 'No templates yet. Open a document and choose Save as template to reuse its fields.';
     const show = () => list.replaceChildren(...(t.templates.length ? t.templates.map((x) => el('div', { class: 'sig-row sig-static' },
@@ -196,13 +196,17 @@
     show();
   }
 
-  /** A dialog of this view's own. Closes on Escape, a click outside, or Close. */
+  /** The shared dialog (app.js _dialogFrame): Escape, Back, a click outside and Close all end it. */
   function sheet(title, ...kids) {
-    const d = el('dialog', { class: 'sig-sheet', 'aria-label': title }, el('div', { class: 'sig-sheet-head' }, el('h2', {}, title), iconBtn('Close', 'x', () => d.close())), ...kids);
-    d.addEventListener('close', () => d.remove());
-    d.addEventListener('pointerdown', (e) => { if (e.target === d) d.close(); });
+    const was = document.activeElement;
+    const x = el('button', { type: 'button', class: 'modal-close', 'aria-label': 'Close', onclick: () => d.close() }, icon('x'));
+    const d = el('div', { class: 'modal-overlay active sig-sheet-overlay' },
+      el('div', { class: 'modal sig-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        el('header', { class: 'modal-header' }, el('h3', {}, title), x), el('div', { class: 'modal-body' }, ...kids)));
+    d.close = () => { d.remove(); if (was && was.focus) was.focus(); };
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
     document.body.append(d);
-    d.showModal();
+    x.focus();
     return d;
   }
 
@@ -251,7 +255,7 @@
     d.addEventListener('close', () => { d.remove(); });
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
     document.body.append(d);
-    d.showModal();
+    d.showModal();   // lint-components: menu
     const r = at.getBoundingClientRect(), m = d.getBoundingClientRect();
     d.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
     d.style.top = Math.min(r.bottom + 4, innerHeight - m.height - 8) + 'px';

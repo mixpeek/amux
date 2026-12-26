@@ -2689,7 +2689,6 @@
   /* Opened with a worker on screen (.overlay, 100), it covers the worker. */
   body:has(#peek-overlay.active) .header-row:has(.settings-menu.open) { z-index: 101; }
   .settings-menu.open { display: flex; }
-  .settings-foot { display: flex; flex-direction: column; gap: var(--space-2); text-align: center; border-top: 1px solid var(--border); padding-top: var(--space-3); margin-top: var(--space-2); }
   .settings-content .connection-help { margin: var(--space-2) 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--dim); }
   .settings-sidebar {
     width: 220px; flex-shrink: 0; border-right: 1px solid var(--border);
@@ -2784,8 +2783,6 @@
     .settings-content summary, .settings-content label:has(> input[type="checkbox"]) { min-height: 44px; box-sizing: border-box; }
     .settings-content summary { padding-block: var(--space-1-5); }
   }
-  #connection-session { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  #connection-session > :is(p, details) { flex: 1 0 100%; margin: 0; }
   .settings-section-label { font-size: var(--fs-2xs); color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: var(--space-1-5); font-weight: 600; }
   #connection-security {
     display: flex; flex-direction: column; gap: var(--space-2-5);
@@ -2876,6 +2873,7 @@
   .usage-window-value { color: var(--dim); font-size: var(--fs-2xs); flex-shrink: 0; white-space: nowrap; }
   .usage-bar { height: 4px; margin-top: var(--space-0-5); border-radius: var(--radius-sm); background: var(--border); overflow: hidden; }
   .usage-bar > span { display: block; height: 100%; border-radius: inherit; }
+  .settings-row-text .usage-bar { display: block; margin: var(--space-1) 0; }
   .usage-reset { color: var(--dim); font-size: var(--fs-4xs); margin-top: var(--space-0-5); white-space: normal; }
   .usage-unavailable { color: var(--dim); font-size: var(--fs-2xs); line-height: 1.35; padding-top: var(--space-1); }
   .usage-connect { margin-top: var(--space-2); min-height: 36px; font-size: var(--fs-base); }
@@ -15085,7 +15083,7 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
   .board-sel-bar kbd, .board-pick kbd { display: none; }
 }
 
-/* Settings > Connect > Transcription: provider and model per use. */
+/* Settings > Voice: provider and model per use. */
 .transcription-uses { display: grid; gap: var(--space-3); margin: var(--space-2) 0; }
 .transcription-use { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding: var(--space-2-5); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .transcription-use-label { grid-column: 1 / -1; font-weight: 600; }
@@ -15096,13 +15094,96 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .transcription-provider.is-off { opacity: .75; }
 @media (max-width: 600px) { .transcription-use { grid-template-columns: 1fr; } }
 
-/* Settings text sizes (owner, 2026-12-24: "make sure settings is mobile optimized").
-   Help and status lines are one size, and a field's label reads as a label: on a
-   phone the 16px control font stays on the control itself, so iOS does not zoom.
-   The tab strip and buttons are 4a0855112's rules near .settings-tabs. */
-.settings-content .ui-help { font-size: var(--fs-sm); line-height: 1.5; }
-.settings-content .ui-field { font-size: var(--fs-md); font-weight: 600; }
-.settings-content .ui-field > :is(select, input) { font-weight: normal; }
+/* ── SETTINGS PANES ──
+   Every pane, on every device, is the same three parts (owner, 2026-12-26: "more
+   consistent and intuitive, easy to read and not overwhelming"): a group title, a
+   card, and rows. A row is what it is on the left with one line under it, and its
+   control on the right. A longer explanation is a "More" under the row. A pane's
+   script draws the same classes (app.js _macSettingsRender, _offlineSettingsHTML). */
+.settings-content > :is(.settings-tab-panel, .settings-foot) { max-width: 720px; margin-inline: auto; }
+.settings-content .settings-section { padding: 0 var(--space-4); margin: 0 0 var(--space-6); }
+.settings-content .settings-section:has(> details.settings-fold:only-child) { margin-bottom: var(--space-3); }
+.settings-title { padding: var(--space-4) var(--space-4) var(--space-5); }
+.settings-title h2 { margin: 0 0 var(--space-0-5); font-size: var(--fs-4xl); font-weight: 600; }
+.settings-content .ui-help { font-size: var(--fs-sm); line-height: 1.5; margin: 0; color: var(--dim); }
+.settings-content .settings-section-label { margin: 0 0 var(--space-2); font-size: var(--fs-md); font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
+.settings-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.settings-content .settings-section-head > .settings-section-label { margin: 0; }
+.settings-content .settings-section > .connection-help { margin: 0 0 var(--space-2); }
+.settings-content .settings-note { margin: var(--space-2) 0 0; }
+.settings-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; }
+.settings-pad { padding: var(--space-3) var(--space-4); font-size: var(--fs-md); line-height: 1.5; }
+.settings-card :is(.settings-row, .settings-add) + :is(.settings-row, .settings-add), .settings-card:not(.settings-pad) > * + *, .settings-fold-rows > * + * { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.settings-content .settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); min-height: 52px; margin: 0; padding: var(--space-2-5) var(--space-4); box-sizing: border-box; }
+.settings-content :is(.settings-row-text, .mac-set-label) { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0-5); font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.settings-content label:is(.settings-row-text, .mac-set-label) { cursor: pointer; }
+.settings-content :is(.settings-row-text, .mac-set-label) > b { font-weight: 500; }
+/* A field sits at the right and gives way to the words; on its own line when the row is a stack. */
+.settings-content .settings-row :is(select, input).input { flex: 0 1 auto; width: auto; max-width: min(260px, 55%); min-width: 0; font-size: var(--control-font); }
+.settings-content .settings-stack { align-items: stretch; }
+.settings-content .settings-stack > * { flex: 1 1 100%; }
+.settings-content .settings-row:is(.settings-stack, .mac-ws-save) :is(input, select).input { max-width: none; width: 100%; flex: 1 1 0; }
+.settings-actions { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+/* In a group of controls a percentage would leave the group wider than its field. */
+.settings-content .settings-row:not(.settings-stack) :is(.settings-actions, .mac-set-actions) :is(input, select).input { width: 150px; max-width: none; }
+.settings-content .settings-row .mac-set-actions input.mac-limit-input { width: 6.5em; }
+.settings-value { color: var(--dim); font-size: var(--fs-md); font-weight: 400; }
+.settings-zoom { min-width: 40px; text-align: center; font-size: var(--fs-md); font-weight: 600; }
+.settings-list { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-md); }
+.settings-content .theme-toggle[hidden] { display: none; }
+.settings-more { flex: 1 1 100%; margin-top: calc(var(--space-1) * -1); }
+.settings-more > summary { display: inline-flex; align-items: center; width: fit-content; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; list-style: none; }
+.settings-more > summary::-webkit-details-marker { display: none; }
+.settings-more[open] > summary { color: var(--dim); }
+/* The switch says On or Off; these words are for a screen reader until a save fails. */
+.settings-state:not(.is-error) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.settings-state.is-error { color: var(--red); }
+/* A fold is a card whose title opens it. */
+.settings-content details.settings-fold { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; }
+.settings-content .settings-card + details.settings-fold, .settings-content .settings-note + details.settings-fold { margin-top: var(--space-3); }
+.settings-content details.settings-fold > summary::before { font-size: 1em; }
+.settings-content details.settings-fold > summary { min-height: 44px; margin: 0; padding: 0 var(--space-4); }
+.settings-fold-body { padding: var(--space-1) var(--space-4) var(--space-4); display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2-5); font-size: var(--fs-md); line-height: 1.5; }
+.settings-fold-body > p { margin: 0; }
+.settings-fold-body > .btn { align-self: flex-start; }
+.settings-fold-body.settings-fold-rows { padding: 0; gap: 0; }
+/* Rows other scripts draw, in the card's own rhythm. */
+.settings-content #settings-usage-body { gap: 0; }
+.settings-content #settings-usage-body:not(:has(> *)) { padding: var(--space-3) var(--space-4); color: var(--dim); font-size: var(--fs-md); }
+.settings-content .usage-provider { border: 0; border-radius: 0; background: none; }
+.settings-content .usage-provider summary { min-height: 44px; padding: var(--space-1) var(--space-4); gap: var(--space-2); }
+.settings-content .usage-provider-name { font-size: var(--fs-lg); font-weight: 500; }
+.settings-content .usage-provider-status { font-size: var(--fs-sm); }
+.settings-content .usage-provider-detail { padding: 0 var(--space-4) var(--space-3) var(--space-8); }
+.settings-content .notif-kind-row { min-height: 44px; padding: 0 var(--space-4); font-size: var(--fs-lg); gap: var(--space-3); }
+.settings-content .ni-auto { font-size: var(--fs-lg); }
+.settings-content .ni-auto-summary { font-size: var(--fs-lg); }
+.settings-content .mac-ws-row, .settings-content .mac-ws-save { flex-wrap: nowrap; }
+.settings-content > .settings-foot.settings-section { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2) var(--space-5); margin: 0 auto var(--space-4); padding: 0 var(--space-4); }
+.settings-foot > span { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; font-size: var(--fs-sm); color: var(--dim); cursor: pointer; }
+.settings-foot > span:hover { color: var(--text); }
+@media (min-width: 601px) {
+  .settings-menu .settings-sidebar { padding: var(--space-3) var(--space-2-5); }
+  .settings-menu .settings-sidebar-item { min-height: 34px; padding: var(--space-1-5) var(--space-2-5); gap: var(--space-2-5); font-size: var(--fs-lg); }
+  .settings-menu .settings-sidebar-group-label { padding: var(--space-3) var(--space-2-5) var(--space-1); text-transform: none; letter-spacing: 0; }
+}
+/* A phone: the open tab already names the pane, so its title takes no room. */
+@media (max-width: 600px) {
+  .settings-title { padding: var(--space-3) var(--space-4) var(--space-4); }
+  .settings-title h2 { display: none; }
+  .settings-content .settings-section { padding: 0 var(--space-3); }
+  .settings-content .settings-row { padding-inline: var(--space-3); }
+  .settings-content .settings-wrap-row > .settings-row-text, .settings-content .settings-wrap-row > .mac-set-label { flex: 1 1 100%; }
+  .settings-content .settings-wrap-row { justify-content: flex-start; }
+  .settings-content .settings-wrap-row > .settings-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .settings-content .theme-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end; }
+  /* A 44 px target that takes the room of its word: it reaches into the row's padding. */
+  .settings-content .settings-more { margin: calc(var(--space-4) * -1) 0 calc(var(--space-2-5) * -1); }
+  .settings-content .settings-more[open] { margin-bottom: 0; }
+  .settings-content .settings-more > summary { min-width: 44px; padding: 0; }
+  .settings-content .settings-row:not(.settings-stack) .settings-actions select.input { width: 128px; }
+  .settings-foot > span { min-height: 44px; }
+}
 
 /* The worker's Files tab holds the Files view itself (app.js _peekFilesMount).
    The panel has no padding of its own, and the view fills it: the list scrolls

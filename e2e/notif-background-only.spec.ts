@@ -8,7 +8,7 @@
 import { test, expect } from './fixtures';
 
 async function openNotifSettings(page) {
-  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('device'); });
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('notifications'); });
   await expect(page.locator('#notif-device-bgonly-cb')).toBeAttached();
 }
 

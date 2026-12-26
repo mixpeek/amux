@@ -37,7 +37,7 @@ use serde_json::{json, Value};
 
 pub(crate) const PREF: &str = "transcription_engine";
 /// Where a person changes it. Every "cannot transcribe" message names it.
-pub(crate) const SETTING: &str = "Settings > Connect > Transcription";
+pub(crate) const SETTING: &str = "Settings > Voice";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pref {
@@ -444,7 +444,7 @@ async fn get_config(State(state): State<AppState>) -> Response {
 
 async fn post_config(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    // One use's provider and model (Settings > Connect > Transcription).
+    // One use's provider and model (Settings > Voice).
     if v.get("use").is_some() {
         if let Err((st, e)) = super::stt::set_use(&state, &v).await {
             return (st, Json(json!({"error": e}))).into_response();

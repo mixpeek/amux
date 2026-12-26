@@ -15,7 +15,7 @@ pub async fn offline_origin(headers: HeaderMap) -> Json<Value> {
         "good_origin": if ts.is_empty() { String::new() } else { format!("https://{ts}:{}", crate::config::canonical_port()) },
         "trusted_cert":null, "trust":"unknown_to_server", "measured":tls["measured"],
         "n_considered":tls["n_considered"],
-        "why":"Service worker registration failed. Settings → Connect → Connection & security shows the loaded certificate and repair actions. Only the browser/OS can determine trust."});
+        "why":"Service worker registration failed. Settings → Connections → Connection & security shows the loaded certificate and repair actions. Only the browser/OS can determine trust."});
     if proxied {
         value["proxied"] = json!(true);
         value["good_origin"] = json!("");

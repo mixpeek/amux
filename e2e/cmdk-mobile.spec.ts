@@ -97,6 +97,28 @@ test('phone: a pull down on the top bar opens it, and a short one does not', asy
   await expect(open(page), 'a short swipe keeps it open').toBeVisible();
 });
 
+// Owner, 2026-12-26: "on mobile when I scroll from the top it opens up the search
+// spotlight thing". Settings and the header's menus are inside the bar in the page,
+// so their touches reached the bar's pull.
+test('phone: scrolling down in Settings or a header menu does not open search', async ({ page }) => {
+  test.skip(page.viewportSize()!.width > 600, 'phone layout');
+  await boot(page);
+  await page.locator('#settings-btn').click();
+  await expect(page.locator('#settings-menu')).toHaveClass(/open/);
+  for (const sel of ['#settings-content', '#settings-tabs', '#settings-menu .settings-tab-panel.active']) {
+    await swipe(page, sel, 200);
+    await expect(open(page), sel).toHaveCount(0);
+  }
+  await page.locator('#settings-close').click();
+  await page.locator('#add-btn').click();
+  await expect(page.locator('#add-menu')).toHaveClass(/open/);
+  await swipe(page, '#add-menu', 200);
+  await expect(open(page), 'the + menu').toHaveCount(0);
+  // The bar itself still pulls.
+  await swipe(page, '.header-row', 120);
+  await expect(open(page)).toBeVisible();
+});
+
 test('phone: holding + opens search, and the + menu does not open with it', async ({ page }) => {
   test.skip(page.viewportSize()!.width > 600, 'phone layout');
   await boot(page);
