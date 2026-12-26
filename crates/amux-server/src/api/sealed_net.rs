@@ -54,10 +54,7 @@ fn root_in(home: &Path, runtime: Option<&str>) -> PathBuf {
 
 /// This worker's folder of sockets.
 pub(crate) fn folder(home: &Path, lane: &str) -> PathBuf {
-    // Two names that read the same once made safe for a path are still two workers.
-    let safe = super::customer_isolation::safe_name(lane);
-    let name = if safe == lane { safe } else { use sha2::Digest; format!("{safe}.{}", hex::encode(&sha2::Sha256::digest(lane.as_bytes())[..6])) };
-    root(home).join(name)
+    root(home).join(super::customer_isolation::safe_name(lane))
 }
 
 /// What runs inside the sandbox instead of `sh -c inner`: the forwarder first, then the same shell.

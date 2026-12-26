@@ -669,7 +669,7 @@ jobs:
       - name: A worker on that server reaches the names on its list through the proxy, and nothing else at all
         run: |
           IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
-          docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
+          docker run --rm --network none --sysctl net.ipv6.conf.all.disable_ipv6=0 --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home

@@ -2922,6 +2922,12 @@ fn recipient_sends(ctx: &EmailCtx, home: &std::path::Path, recipients: &[String]
 /// carrying its id, oldest first, cut to the fields that say who did what and
 /// when (never the body). An approval file says only pending or released; the
 /// decision, the schedule and the delivery are ledger rows.
+/// The worker that parked `id`, from the draft while it waits and from the send log after.
+pub(crate) fn approval_creator(home: &std::path::Path, id: &str) -> Option<String> {
+    let of = |v: &Value| v.get("session").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    crate::api::email_approval::peek(home, id).as_ref().and_then(of).or_else(|| approval_history(home, id).iter().find_map(of))
+}
+
 fn approval_history(home: &std::path::Path, id: &str) -> Vec<Value> {
     const KEEP: &[&str] = &["ts", "endpoint", "blocked", "approved", "scheduled", "scheduled_for", "send_at",
         "approved_by", "approver_verified", "rejected", "rejected_by", "withdrawn", "withdrawn_by",
