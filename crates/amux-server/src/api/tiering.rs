@@ -1181,13 +1181,35 @@ fn cold_read_blocked(limit: Duration, pending: &'static AtomicBool, read: impl F
     }
 }
 
+/// The last tick's answer from `cold_root_blocked`, for the status read: a drive
+/// that is mounted and reports free space can still hang every listing
+/// (2026-12-25, after a restart: the status read "available" for hours while
+/// every reader of a tiered folder hung).
+static COLD_BLOCKED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 async fn cold_root_blocked(cold_root: &Path) -> Option<String> {
     static PENDING: AtomicBool = AtomicBool::new(false);
     if cold_root.as_os_str().is_empty() {
         return None;
     }
     let root = cold_root.to_path_buf();
-    tokio::task::spawn_blocking(move || cold_read_blocked(COLD_READ_LIMIT, &PENDING, move || std::fs::read_dir(&root).map(|_| ()))).await.unwrap_or(None)
+    let why = tokio::task::spawn_blocking(move || cold_read_blocked(COLD_READ_LIMIT, &PENDING, move || std::fs::read_dir(&root).map(|_| ())))
+        .await
+        .unwrap_or(None);
+    if let Ok(mut last) = COLD_BLOCKED.lock() {
+        last.clone_from(&why);
+    }
+    why
+}
+
+/// What to tell the owner about a blocked read. A refused read is a macOS
+/// permission; a read that never returns is the drive itself.
+fn cold_blocked_note(cold_root: &Path, why: &str) -> String {
+    if why.contains("did not return") || why.contains("has not returned") {
+        format!("cannot read {}: {why}. The drive is not answering: every folder on it hangs whoever reads it. Unplug it and plug it back in, or restart it", cold_root.display())
+    } else {
+        format!("cannot read {}: {why}. In System Settings, Privacy & Security, give amux-server-rs Full Disk Access", cold_root.display())
+    }
 }
 
 /// The cold drive's volume when it is not connected; None when it is, or when
@@ -1640,7 +1662,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     let owners = reclaim_owner::Owners::probe().await;
     if let Some(why) = cold_root_blocked(&cold_root).await {
         tracing::warn!(cold_root = %cold_root.display(), why = %why, verdict = "tier_cold_root_blocked", "tiering: cannot read the cold drive, so nothing moves this tick");
-        rep.notes.push(format!("cannot read {}: {why}. In System Settings, Privacy & Security, give amux-server-rs Full Disk Access", cold_root.display()));
+        rep.notes.push(cold_blocked_note(&cold_root, &why));
         return Some(rep);
     }
     reap_orphans(&cfg, &cold_root, &mut rep).await;
@@ -2027,6 +2049,8 @@ async fn status() -> Response {
         json!({
             "path": cfg.cold_root,
             "available": available,
+            // The last tick's read of the drive; null before the first.
+            "not_answering": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()),
             "free": free, "total": total,
             "same_disk_as_mac": available && dev.is_some() && dev == home_dev,
         })
@@ -2554,6 +2578,15 @@ mod tests {
 
     fn stats(now: i64, last_used: i64, newest_write: i64) -> Stats {
         Stats { bytes: 1, files: 10, last_used, measured_at: now, complete: true, newest_write, touched: 0, shared_bytes: 0 }
+    }
+
+    #[test]
+    fn a_drive_that_never_answers_is_not_called_a_permission() {
+        let root = Path::new("/Volumes/Bulk/amux/tier");
+        let hung = super::cold_blocked_note(root, "a read did not return within 10s");
+        assert!(hung.contains("not answering") && !hung.contains("Full Disk Access"), "{hung}");
+        assert!(super::cold_blocked_note(root, "an earlier read has not returned").contains("Unplug"));
+        assert!(super::cold_blocked_note(root, "Operation not permitted (os error 1)").contains("Full Disk Access"));
     }
 
     #[test]
