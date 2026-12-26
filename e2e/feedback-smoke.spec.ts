@@ -247,7 +247,11 @@ test('alert settings toggle: save answers with a toast (new no-silent-actions fe
   // so saveAlertConfig() (bound via onchange) never ran and no toast appeared.
   // Clicking the associated <label> reliably fires change on every engine, and is
   // equally "as a user would" — the whole toggle is the label.
+  // The toast answers the save, so its two seconds start when the save does. Timed from the
+  // click, a loaded machine that took longer to write the file failed this 3 times in 6 (2026-12-26).
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/alert/config') && r.request().method() === 'PATCH', { timeout: 20_000 });
   await page.locator('label:has(#alert-push-cb)').click();
+  expect((await saved).status()).toBe(200);
   const toast = page.locator('#toast.visible');
   await expect(toast).toBeVisible({ timeout: 2_000 });
   await expect(toast).toContainText(/Alert settings saved|Failed to save alert settings/);
