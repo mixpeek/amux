@@ -195,7 +195,7 @@ class Check(unittest.TestCase):
         def gh(args):
             calls.append(args)
             if args[0] == "workflow":
-                return dispatch, "", "refused"
+                return dispatch, "", "HTTP 422: refused"
             if args[:2] == ["run", "download"]:
                 if answer == "lost":
                     return 1, "", "no artifact"
@@ -251,6 +251,17 @@ class Check(unittest.TestCase):
         with open(g.LOG) as f:
             self.assertRegex(f.read(), r"verdict=land_light_waits_host_critical where=hosted load5_per_core=6\.10 ")
 
+    def test_a_request_that_timed_out_and_started_nothing_is_no_answer(self):
+        self.addCleanup(g._unsure.clear)
+        real = g.ci_dispatch
+        self.addCleanup(setattr, g, "ci_dispatch", real)
+        g.ci_dispatch = lambda slug, wf, ref, *a: g._unsure.add(ref) or (False, "timed out")
+        got, _, cancelled = self.run_check(self.BOTH, listed_at=0)
+        self.assertEqual((got["verdict"], len(cancelled)), ("pool_fallback", 1), "a run that shows up late is ended")
+        g._unsure.clear()
+        g.ci_dispatch = lambda *a: (False, "HTTP 422")
+        self.assertEqual(self.run_check(self.BOTH)[2], [])
+
     def test_no_answer_is_never_a_pass(self):
         for answer in ("lost", {"verdict": "land_unmeasured"}, {"head": BASE}, {"base": HEAD}, {"legs": {}}, {"verdict": None}):
             got, _, _ = self.run_check(self.BOTH, answer)
@@ -259,6 +270,77 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_check(self.BOTH, push=False)[0]["verdict"], "pool_fallback")
         got, t, cancelled = self.run_check(self.BOTH, ends_at=10**6)
         self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_WAIT_S, 1))
+
+
+class Dispatch(unittest.TestCase):
+    """One land asks for one run, also when GitHub took a request that ended with an error here."""
+    REF, LATE = "land-ci/x", (1, "", "Command '['gh', 'workflow']' timed out after 120 seconds")
+
+    def setUp(self):
+        self.now, self.asked, self.lists = 0.0, 0, 0
+        for k, v in {"LOG": os.path.join(tempfile.mkdtemp(), "log"), "_unsure": set()}.items():
+            self.addCleanup(setattr, g, k, getattr(g, k))
+            setattr(g, k, v)
+        self.addCleanup(setattr, g, "ci_gh", g.ci_gh)
+
+    def github(self, says, starts=None, down=False, **run):
+        """`says` answers a request; the run it started is listed from second `starts` on."""
+        row = dict({"id": 9, "head_sha": HEAD, "status": "in_progress", "conclusion": None}, **run)
+
+        def gh(args):
+            if args[0] == "workflow":
+                self.asked += 1
+                return says
+            self.lists += 1
+            self.assertIn("branch=" + self.REF, args[1])
+            there = [row] if starts is not None and self.now >= starts else []
+            return (1, "", "no route to host") if down else (0, json.dumps({"workflow_runs": there}), "")
+        g.ci_gh = gh
+
+    def ask(self):
+        ok, why = g.ci_dispatch("o/r", "land.yml", self.REF, HEAD, ("id=x",), sleep=lambda s: setattr(self, "now", self.now + s), clock=lambda: self.now)
+        with open(g.LOG) if os.path.exists(g.LOG) else open(os.devnull) as f:
+            return ok, why, re.findall(r"land_dispatch_lookup result=(\w+)", f.read())
+
+    def test_a_request_that_worked_or_was_refused_costs_no_look(self):
+        self.github((0, "", ""))
+        self.assertEqual(self.ask(), (True, "", []))
+        self.github((1, "", "could not create workflow dispatch event: HTTP 422: no such ref"), starts=0)
+        ok, why, said = self.ask()
+        self.assertEqual((ok, said, self.lists), (False, [], 0))
+        self.assertIn("HTTP 422", why)
+
+    def test_a_run_it_started_after_all_is_adopted(self):
+        self.github(self.LATE, starts=20)
+        self.assertEqual(self.ask(), (True, "", ["adopted"]))
+        self.assertEqual((self.now, self.asked), (20, 1))
+        for other in ({"head_sha": BASE}, {"conclusion": "cancelled", "status": "completed"}):
+            self.now = 0.0
+            self.github(self.LATE, starts=0, **other)
+            self.assertFalse(self.ask()[0], other)
+
+    def test_none_found_and_then_asked_again(self):
+        self.github(self.LATE)
+        ok, why, said = self.ask()
+        self.assertEqual((ok, said, self.now), (False, ["none_found"], g.DISPATCH_LOOK_S))
+        self.assertIn("timed out", why)
+        self.github((0, "", ""), starts=0)
+        self.assertEqual(self.ask()[::2], (True, ["none_found", "adopted"]))
+        self.assertEqual(self.asked, 1, "the late run is taken, and no second one is asked for")
+        self.github(self.LATE)
+        self.ask()
+        self.github((0, "", ""))
+        n = self.asked
+        self.assertTrue(self.ask()[0])
+        self.assertEqual(self.asked, n + 1, "GitHub says there is none, so it asks")
+
+    def test_a_list_that_fails_asks_for_nothing_more(self):
+        self.github(self.LATE, down=True)
+        self.assertEqual(self.ask()[::2], (False, ["listing_failed"]))
+        self.github((0, "", ""), down=True)
+        ok, why, said = self.ask()
+        self.assertEqual((ok, said, self.asked), (False, ["listing_failed"] * 2, 1))
+        self.assertIn("may have started", why)
 
 
 class Fetch(unittest.TestCase):

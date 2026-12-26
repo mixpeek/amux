@@ -2170,10 +2170,9 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
         if not ok:
             return done("pool_fallback", "push_failed", why=err)
         try:
-            rc, _, err = ci_gh(["workflow", "run", POOL_WORKFLOW, "--repo", slug, "--ref", ref,
-                                "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed])
-            if rc != 0:
-                return done("pool_fallback", "dispatch_failed", why=err.strip()[-300:])
+            ok, err = ci_dispatch(slug, POOL_WORKFLOW, ref, composed, ("id=" + lid, "base=" + base, "head=" + composed), sleep, clock)
+            if not ok:
+                return done("pool_fallback", "dispatch_failed", why=err)
             ci_register(ref, slug, composed, workflow=POOL_WORKFLOW, name="land " + lid)
             started = None
             t_sub = clock()
@@ -2447,8 +2446,8 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
         return out
 
     def find():
-        runs = ask("workflows/%s/runs?event=workflow_dispatch&branch=%s&per_page=5" % (workflow, ref)).get("workflow_runs") or []
-        return next((r for r in runs if r.get("head_sha") == composed), {})
+        # Not one that was cancelled: a land that tries again uses the same branch, and read its first try's run.
+        return started_run(slug, workflow, ref, composed)[0]
 
     def ask(path):
         rc, body, _ = ci_gh(["api", "repos/%s/actions/%s" % (slug, path)])
@@ -2464,11 +2463,10 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
         return done("pool_fallback", "push_failed", err)
     slot_ci_wait(ref, True)   # nothing runs here while it waits, so the light line opens another slot
     try:
-        rc, _, err = ci_gh(["workflow", "run", workflow, "--repo", slug, "--ref", ref, "-f", "id=" + lid,
-                            "-f", "base=" + base, "-f", "head=" + composed, *[x for i in inputs for x in ("-f", i)]])
-        if rc != 0:
-            over = True
-            return done("pool_fallback", "dispatch_failed", err.strip()[-300:])
+        ok, err = ci_dispatch(slug, workflow, ref, composed, ("id=" + lid, "base=" + base, "head=" + composed, *inputs), sleep, clock)
+        if not ok:
+            over = ref not in _unsure   # one it may have started is looked for once more, and cancelled, below
+            return done("pool_fallback", "dispatch_failed", err)
         t_sub, started, queued = clock(), False, 0
         while True:
             run = (ask("runs/%s" % run["id"]) or run) if run.get("id") else find()
@@ -3083,6 +3081,55 @@ def ci_gh(args):
     return r.returncode, r.stdout, r.stderr
 
 
+# A REQUEST THAT TIMED OUT MAY HAVE STARTED A RUN (2026-12-26). On a busy Mac `gh workflow run` can end with an
+# error after GitHub took the request, and the gate then asked for a second run. Each land has a branch of its
+# own (land-ci/<its id>), so a run listed on that branch at the land's commit is the one it asked for, and is
+# adopted. Before it asks again for a branch whose last request ended that way, the gate looks there first.
+DISPATCH_LOOK_S = 60
+_unsure = set()   # branches whose last request may have started a run
+
+
+def started_run(slug, workflow, ref, sha):
+    """(the newest run on `ref` at `sha` that nobody cancelled, or {}; whether GitHub answered)."""
+    rc, body, _ = ci_gh(["api", "repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&branch=%s&per_page=10" % (slug, workflow, ref)])
+    try:
+        runs = json.loads(body)["workflow_runs"] if rc == 0 else None
+        return ({}, False) if runs is None else (
+            next((r for r in runs if r.get("head_sha") == sha and r.get("conclusion") != "cancelled"), {}), True)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}, False
+
+
+def ci_dispatch(slug, workflow, ref, sha, inputs=(), sleep=time.sleep, clock=time.time):
+    """Ask GitHub for one run of `workflow` on `ref`. (True, "") when there is one, asked for now or adopted,
+    else (False, why). One line in the log for each look: adopted, none_found or listing_failed."""
+    t0 = clock()
+
+    def looked(result, run=None):
+        log("verdict=land_dispatch_lookup result=%s workflow=%s ref=%s run=%s secs=%d lane=%s" % (
+            result, workflow, ref, (run or {}).get("id") or "-", clock() - t0, lane() or "human"))
+        if run:
+            _unsure.discard(ref)
+    if ref in _unsure:
+        run, heard = started_run(slug, workflow, ref, sha)
+        if run or not heard:
+            looked("adopted" if run else "listing_failed", run)
+            return bool(run), "" if run else "an earlier request may have started a run, and GitHub did not say, so none was asked for"
+    rc, _, err = ci_gh(["workflow", "run", workflow, "--repo", slug, "--ref", ref, *[x for i in inputs for x in ("-f", i)]])
+    if rc == 0:
+        _unsure.discard(ref)
+        return True, ""
+    if re.search(r"\bHTTP 4\d\d\b", err):   # GitHub refused it, so it started nothing
+        return False, err.strip()[-300:]
+    _unsure.add(ref)
+    while True:
+        run, heard = started_run(slug, workflow, ref, sha)
+        if run or clock() - t0 >= DISPATCH_LOOK_S:
+            looked("adopted" if run else "none_found" if heard else "listing_failed", run)
+            return bool(run), "" if run else err.strip()[-300:] or "gh gave no reason"
+        sleep(5)
+
+
 def ci_push(repo, refspec):
     """Push one refspec to origin without the push hook. Returns (ok, why)."""
     try:
@@ -3255,10 +3302,10 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=Non
     run = None
     started = None   # when the run left GitHub's queue: the deadline counts from here
     try:
-        rc, _, err = ci_gh(["workflow", "run", CI_RUST_WORKFLOW, "--repo", slug, "--ref", ref])
-        if rc != 0:
+        ok, err = ci_dispatch(slug, CI_RUST_WORKFLOW, ref, composed, (), sleep, clock)
+        if not ok:
             return done("rust_unmeasured", "dispatch_failed",
-                        why_unmeasured="could not dispatch %s on %s: %s" % (CI_RUST_WORKFLOW, ref, err.strip()[-300:]))
+                        why_unmeasured="could not dispatch %s on %s: %s" % (CI_RUST_WORKFLOW, ref, err))
         ci_register(ref, slug, composed)
         while True:
             seen, jobs_list = ci_state(ref, clock)
