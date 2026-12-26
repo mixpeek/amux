@@ -2408,11 +2408,11 @@ def _write_json(path, x):
     os.replace(tmp, path)
 
 
-def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
+def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None, asked=None):
     """This land's own check: wait for a free runner, run it, return its verdict."""
     d = os.path.join(pool_queue_dir(), "one")
     os.makedirs(d, exist_ok=True)
-    rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
+    rid = "%d-%d-%s" % (int((asked or clock()) * 1000), os.getpid(), composed[:12])   # its place is when it first asked
     path, t0, said = os.path.join(d, rid), clock(), 0
     # What a rebase leaves alone, so a priority set on the message or on the patch finds this check.
     rp = release_priority()
@@ -2629,11 +2629,11 @@ def pool_side(pool):
     return side
 
 
-def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
+def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None, asked=None):
     """File this gate's request and wait for its verdict, leading a round
     whenever no other gate holds the queue."""
     if POOL_ONE:
-        return pool_one(repo, base, composed, sleep, clock, check)
+        return pool_one(repo, base, composed, sleep, clock, check, asked)
     d = pool_queue_dir()
     rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
     with open(os.path.join(d, "req", ".tmp-" + rid), "w") as f:
@@ -2735,8 +2735,10 @@ def join_ci_line(tree, main, files, pressure):
     to weigh it) built its e2e server on this Mac at any load (2026-12-24), and
     a `light` one can still need Rust tests that read a script. Without this
     either one's Rust goes to rust.yml, whose whole job must pass, instead of
-    to the pool, which tells a red it inherited from main apart."""
-    if os.environ.get("AMUX_LAND_GATE_WEIGHT") in ("ci", "build"):
+    to the pool, which tells a red it inherited from main apart. One weighed
+    `build` joins too, when its Rust would not run here either: the weight could
+    not be worked out, or found no built server, or an approval came after it."""
+    if os.environ.get("AMUX_LAND_GATE_WEIGHT") == "ci":
         return False
     why = ci_rust_reason({"pressure": pressure}, None)
     if not why or not (rust_filter(files, crate_pkgs(tree), tree)[0] or server_compiles(tree, main)):
@@ -2759,6 +2761,71 @@ def ci_rust_reason(load, local):
     if local is None:
         return "host_critical" if (load or {}).get("pressure") == "critical" else ""
     return "local_unmeasured" if local.get("verdict") == "rust_unmeasured" else ""
+
+
+def pool_bar(repo):
+    """Why the runner pool cannot take a check of this repository at all, or ""."""
+    if POOL_MODE in ("off", "0", "false", "no"):
+        return "pool_off"
+    if not ci_slug(repo):
+        return "no_repo"
+    if sh(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/%s" % POOL_WORKFLOW]).returncode != 0:
+        return "no_workflow"
+    return ""
+
+
+def pool_wait(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
+    """pool_leg, asked again from the same place in line while it gets no check. It used to give up to
+    rust.yml: 23 times on 2026-12-26 GitHub refused a dispatch for two minutes, and each of those lands
+    then asked for a whole rust.yml run, about 30 hosted machines, unannounced."""
+    t0, n = clock(), 0
+    while True:
+        v = pool_leg(repo, base, composed, sleep, clock, check, asked=t0)
+        if v["verdict"] != "pool_fallback":
+            return v
+        n, waited = n + 1, clock() - t0
+        why = re.sub(r"\s+", " ", str(v.get("why") or "no reason given"))[:300]
+        if waited >= CI_QUEUE_MAX_S:
+            log("verdict=land_pool_gave_up tries=%d waited_s=%d why=%s lane=%s" % (n, waited, why.replace(" ", "_"), lane() or "human"))
+            return dict(v, verdict="pool_unmeasured", why="no check from the runner pool in %ds; the last try: %s" % (waited, why))
+        log("verdict=land_pool_retry try=%d waited_s=%d why=%s lane=%s" % (n, waited, why.replace(" ", "_"), lane() or "human"))
+        print("land gate: the runner pool took no check (%s); asking again, from the same place in line" % why, flush=True)
+        sleep(min(300, 30 * n))
+
+
+_owner_waits = {"files": False}   # set by gate(): an [owner] change nobody has approved
+
+
+def cloud_rust_leg(repo, composed, why, jobs=(CI_RUST_JOB,), **kw):
+    """The Rust verdict (and the e2e one, when asked for) from another machine: the one door out of this
+    Mac for a leg that was to run here. The runner pool, or rust.yml where there is no pool."""
+    bar = pool_bar(repo)
+    if bar:
+        log("verdict=land_rust_yml_run reason=%s pool=%s commit=%s lane=%s" % (why, bar, composed[:12], lane() or "human"))
+        return ci_rust_leg(repo, composed, why, jobs=jobs, **kw)
+    out = {"via": "ci", "ci_reason": why, "ci_workflow": POOL_WORKFLOW, "ci_job": "land", "ci_commit": composed,
+           "ci_tree": git(repo, "rev-parse", composed + "^{tree}", check=False).strip(), "ci_jobs": {}}
+    if _owner_waits["files"]:
+        log("verdict=land_rust_not_sent reason=%s why=owner_pending commit=%s lane=%s" % (why, composed[:12], lane() or "human"))
+        return dict(out, verdict="rust_unmeasured", why_unmeasured="this Mac cannot run it (%s) and nothing of an [owner] change runs "
+                    "elsewhere before the owner approves it, which this land waits for anyway" % why)
+    log("verdict=land_rust_to_pool reason=%s commit=%s lane=%s" % (why, composed[:12], lane() or "human"))
+    v = pool_wait(repo, git(repo, "merge-base", "origin/main", composed).strip(), composed, **kw)
+    legs, url = v.get("legs") or {}, v.get("run_url") or ""
+    out.update(ci_run_url=url, secs=v.get("secs"))
+    e2e = str((legs.get("e2e") or {}).get("verdict") or "")
+    if CI_E2E_JOB in jobs and v["verdict"] in ("pool_pass", "pool_fail"):
+        done = "success" if e2e in ("e2e_pass", "e2e_none", "e2e_not_affected") else "failure" if e2e == "e2e_fail" else ""
+        if done:
+            out["ci_jobs"][CI_E2E_JOB] = {"conclusion": done, "url": url}
+    rust = legs.get("rust") or {}
+    said = str(rust.get("verdict") or "")
+    if v["verdict"] in ("pool_pass", "pool_fail") and said in ("rust_pass", "rust_not_affected"):
+        return dict(out, verdict=said, summary=rust.get("summary") or "the runner pool passed it")
+    if v["verdict"] == "pool_fail" and said == "rust_fail":
+        return dict(out, verdict="rust_fail", failing=[x[len("rust: "):] for x in v.get("failing") or [] if str(x).startswith("rust: ")]
+                    or ["the runner pool: %s" % url])
+    return dict(out, verdict="rust_unmeasured", why_unmeasured=str(v.get("why") or "the runner pool gave no Rust verdict: %s" % (said or v["verdict"])))
 
 
 def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=None):
@@ -2875,7 +2942,7 @@ def rust_verdict(repo, tree, files, base_tree_fn, composed, load, e2e_ci=False):
         if not expr and not e2e_ci:
             return {"verdict": "rust_not_affected"}
         jobs = ((CI_RUST_JOB,) if expr else ()) + ((CI_E2E_JOB,) if e2e_ci else ())
-        out = ci_rust_leg(repo, composed, why, jobs=jobs)
+        out = cloud_rust_leg(repo, composed, why, jobs=jobs)
         if not expr:   # asked for the e2e job alone: no Rust test is affected, however the run ended
             out["verdict"] = "rust_not_affected"
         return out
@@ -2883,7 +2950,7 @@ def rust_verdict(repo, tree, files, base_tree_fn, composed, load, e2e_ci=False):
     why = ci_rust_reason(load, local)
     if not why:
         return local
-    out = ci_rust_leg(repo, composed, why)
+    out = cloud_rust_leg(repo, composed, why)
     out["local"] = {k: (str(v)[-600:] if k == "detail" else v) for k, v in local.items()}
     return out
 
@@ -3692,6 +3759,7 @@ def gate(a):
     tree = gate_tree(tree_name)
     composed = compose(repo, tree, base, head, main)
     owner_tier_mode(repo, files, tiers, legs["owner"])
+    _owner_waits["files"] = any(in_tier(tiers, "owner", f) for f in files) and not owner_settled(legs["owner"])
     if not skip and not a.no_rust and not a.no_e2e:
         join_ci_line(tree, main, files, os.environ.get("AMUX_LAND_GATE_PRESSURE") or memory_level())
     dep_variant_target(tree_name, files)
@@ -3772,7 +3840,7 @@ def gate(a):
         if pool["verdict"] == "pool_fallback":
             legs["light"] = {"verdict": "light_no_answer", "why": pool.get("why"), "run_url": pool.get("run_url")}
     elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
-        pool = pool_leg(repo, main, composed)
+        pool = pool_wait(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
         legs["pool"] = pool
         side.update(pool_side(pool))
@@ -3790,7 +3858,7 @@ def gate(a):
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
     if legs["e2e"].get("verdict") == "e2e_via_ci":
         ci = legs["rust"] if legs["rust"].get("via") == "ci" else (
-            ci_rust_leg(repo, composed, "ci_line", jobs=(CI_E2E_JOB,)) if e2e_ci or ci_line() else None)
+            cloud_rust_leg(repo, composed, "ci_line", jobs=(CI_E2E_JOB,)) if e2e_ci or ci_line() else None)
         legs["e2e"] = ci_e2e_verdict(ci, legs["e2e"])
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
     legs["push_hooks"] = side.get("push_hooks") or {"verdict": "push_hooks_unmeasured"}

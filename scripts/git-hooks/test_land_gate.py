@@ -612,7 +612,7 @@ def rust_leg_goes_to_ci(tmp):
         check("ci line: always keeps a ci gate in the CI line", lg.ci_line(), True)
         compiles, lg.server_compiles = lg.server_compiles, lambda tree, base: False
         try:
-            for was, want in ((None, True), ("light", True), ("build", False)):
+            for was, want in ((None, True), ("light", True), ("build", True)):
                 os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
                 if was:
                     os.environ["AMUX_LAND_GATE_WEIGHT"] = was

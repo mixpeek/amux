@@ -975,6 +975,8 @@ jobs:
           bash scripts/test-land-regenerate-always.sh && bash scripts/test-land-regenerate-always.sh "" conflict && bash scripts/test-land-regenerate-always.sh "" failing && bash scripts/test-land-regenerate-always.sh "" worktree
       - name: a light land on hosted machines passes only what ran, and falls back when it gets no answer
         run: python3 scripts/test-land-light.py
+      - name: a land's Rust tests leave the Mac for the runner pool, and for rust.yml only where there is no pool
+        run: python3 scripts/test-land-cloud-door.py
       - name: land precheck verdict and attributed cancel (1/8)
         run: |
           set -uo pipefail
