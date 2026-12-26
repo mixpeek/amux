@@ -5551,6 +5551,12 @@
   .worker-config-actions { display:flex; align-items:center; gap:var(--space-1); flex:0 0 auto; }
   .worker-config-grid-board { margin-top:0; }
   .worker-config-btn { font-size:var(--fs-2xs); min-height:32px; padding:var(--space-1) var(--space-2); }
+  .worker-env-keys { display:flex; flex-wrap:wrap; gap:var(--space-1); padding:var(--space-1-5) 0; }
+  .worker-env-key { display:inline-flex; align-items:center; gap:var(--space-1); background:color-mix(in srgb, var(--text) 6%, transparent); border-radius:var(--radius-sm); padding:var(--space-0-5) var(--space-1-5); font-size:var(--fs-2xs); }
+  .worker-env-key code { font-family:var(--font-mono); font-weight:500; color:var(--text); }
+  .worker-env-src { color:var(--dim); font-size:var(--fs-3xs); }
+  .worker-env-inherited .worker-env-key { background:color-mix(in srgb, var(--text) 3%, transparent); }
+  .worker-env-inherited .worker-env-key code { color:var(--dim); }
   /* Metrics > Resources: the worker and its priority stay in view on a phone; the rest scrolls. */
   .res-line { border-bottom:1px solid var(--border); }
   .star-split { margin:0 0 var(--space-3); padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-md); }

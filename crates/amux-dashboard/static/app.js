@@ -19714,6 +19714,7 @@ async function _scopeEditSave() {
       : key + ' saved at ' + (lvl === 'global' ? 'global' : lvl + ' ' + name));
     _scopeLoad(lvl === 'global' ? { level: 'global' } : { level: lvl, name: name },
                _scopeTargetId(lvl, name));
+    if (key === 'env' && lvl === 'worker' && name) _workerEnvLoad(name);
   } catch (e) {
     msg.textContent = 'Save failed: ' + e.message; msg.style.color = 'var(--red)';
   }
@@ -20021,19 +20022,87 @@ function _workerPrimaryConfigurationsHTML(name) {
   ];
   const advanced = [
     _workerConfigurationRow('pinned', 'Pinned in worker list', s.pinned ? 'Pinned' : 'Not pinned', 'Presentation preference; does not change execution priority.', sw(!!s.pinned, 'togglePin', 'Toggle pinned state')),
-    _workerConfigurationRow('advanced_environment', 'Advanced environment', 'backend: ' + (s.backend || 'tmux') + (s.creator ? ' · creator: ' + s.creator : ''), 'Edit arbitrary worker-level keys. Startup-only values apply on restart.', '<button class="btn btn-sm" onclick="event.stopPropagation();_scopeEditOpen(\'worker\',\'' + q + '\',\'env\')">Edit environment</button>'),
   ];
   setTimeout(() => _niAutoWorkerLoad(name), 0);
   setTimeout(() => _workerResourcesLoad(name), 0);
+  setTimeout(() => _workerEnvLoad(name), 0);
   return '<div class="worker-config-intro">Every durable worker setting, grouped by what it changes. Lifecycle commands remain in the worker menu.</div>'
     + '<div class="worker-config-grid">'
     + _workerConfigurationSection('identity', 'Identity & organization', 'How this worker is named, described, and grouped.', identity)
     + _workerConfigurationSection('runtime', 'Runtime & model', 'Where it runs and which model/tooling it uses.', runtime)
+    + _workerConfigurationSection('environment', 'Environment', 'KEY=VALUE pairs merged from worker, group and global levels. A worker key wins on a clash. Startup-only values apply on restart.', ['<div data-worker-env="' + esc(name) + '">' + _workerEnvHTML(name) + '</div>'])
     + _workerConfigurationSection('resources', 'Resources', 'How much of this computer its commands may use. A change applies to the next command it runs; no restart.', ['<div data-worker-resources="' + esc(name) + '">' + _workerResourcesHTML(name) + '</div>'])
     + _workerConfigurationSection('needs-input-auto', 'Automatic approval', 'Which of this worker\u2019s asks are approved for you as they arrive.', ['<div data-ni-auto-worker="' + esc(name) + '">Loading\u2026</div>'])
     + _workerConfigurationSection('permissions', 'Permissions & communication', s.isolated ? 'Native CLI tool permissions and isolation.' : 'Standing authority for tools, peers, and external email.', permissions)
-    + _workerConfigurationSection('advanced', 'Display & advanced', 'Presentation and lower-level environment controls.', advanced)
+    + _workerConfigurationSection('advanced', 'Display & advanced', 'Presentation preference.', advanced)
     + '</div>';
+}
+
+// ── Inline environment (owner, 2026-12-26: "make the env file easier to find in
+// configurations tab ... and make sure it updates based on whatss saved").
+const _workerEnvCache = {};
+function _workerEnvHTML(name) {
+  const d = _workerEnvCache[name];
+  if (!d) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Loading\u2026</div></div></div>';
+  if (d.error) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Could not load: ' + esc(d.error) + '</div></div></div>';
+  const q = escJs(name);
+  const keys = d.keys || [];
+  const inherited = d.inherited || [];
+  const rows = [];
+  if (keys.length) {
+    rows.push('<div class="worker-env-keys">');
+    keys.forEach(k => {
+      rows.push('<div class="worker-env-key"><code>' + esc(k) + '</code><span class="worker-env-src">set on this worker</span></div>');
+    });
+    rows.push('</div>');
+  }
+  if (inherited.length) {
+    rows.push('<div class="worker-env-keys worker-env-inherited">');
+    inherited.forEach(x => {
+      rows.push('<div class="worker-env-key"><code>' + esc(x.key) + '</code><span class="worker-env-src">from ' + esc(x.from) + '</span></div>');
+    });
+    rows.push('</div>');
+  }
+  if (!keys.length && !inherited.length) {
+    rows.push('<div class="worker-config-note">No environment keys set. Use Edit to add KEY=VALUE pairs.</div>');
+  }
+  return rows.join('')
+    + '<div style="margin-top:var(--space-1);display:flex;gap:var(--space-1);flex-wrap:wrap;">'
+    + '<button class="btn primary" onclick="event.stopPropagation();_scopeEditOpen(\'worker\',\'' + q + '\',\'env\')">Edit environment</button>'
+    + '</div>';
+}
+function _workerEnvDraw(name) {
+  document.querySelectorAll('[data-worker-env]').forEach(el => { if (el.dataset.workerEnv === name) el.innerHTML = _workerEnvHTML(name); });
+}
+async function _workerEnvLoad(name) {
+  try {
+    const r = await fetch(API + '/api/scope?level=worker&name=' + encodeURIComponent(name), { headers: _authHeaders(), signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const envCap = (d.capabilities || []).find(c => c.key === 'env') || {};
+    const workerKeys = (envCap.value && envCap.value.keys) || [];
+    const groups = d.groups || [];
+    const inherited = [];
+    const [gl, ...grp] = await Promise.all([
+      fetch(API + '/api/scope?level=global', { headers: _authHeaders(), signal: AbortSignal.timeout(10000) }).then(x => x.json()).catch(() => null),
+      ...groups.map(g => fetch(API + '/api/scope?level=group&name=' + encodeURIComponent(g),
+        { headers: _authHeaders(), signal: AbortSignal.timeout(10000) }).then(x => x.json()).catch(() => null)),
+    ]);
+    const workerSet = new Set(workerKeys);
+    if (gl) {
+      const ge = (gl.capabilities || []).find(c => c.key === 'env');
+      ((ge && ge.value && ge.value.keys) || []).forEach(k => { if (!workerSet.has(k)) inherited.push({ key: k, from: 'global' }); });
+    }
+    grp.forEach((gd, i) => {
+      if (!gd) return;
+      const ge = (gd.capabilities || []).find(c => c.key === 'env');
+      ((ge && ge.value && ge.value.keys) || []).forEach(k => { if (!workerSet.has(k)) inherited.push({ key: k, from: 'group ' + groups[i] }); });
+    });
+    _workerEnvCache[name] = { keys: workerKeys, inherited };
+  } catch (e) {
+    _workerEnvCache[name] = { error: _isTimeoutError(e) ? 'amux did not answer in 20s' : String(e.message || e) };
+  }
+  _workerEnvDraw(name);
 }
 
 // Resources (owner, 2026-12-24: per-worker limits, "configurable in an intuitive way").
@@ -20225,6 +20294,7 @@ async function _workerResourceSet(name, key, value, until) {
   } catch (e) { showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 20s' : 'amux is unreachable'), 'error'); return; }
   if (_metricsMode === 'resources') _resourcesLiveLoad();
   await _workerResourcesLoad(name);
+  _workerEnvLoad(name);
 }
 async function _workerResourceEdit(name, what) {
   const p = (_workerResources[name] || {}).profile || {};
