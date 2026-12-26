@@ -900,6 +900,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwFrameCheck": {
+      "kind": "command._bwFrameCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwGo": {
       "kind": "command._bwGo",
       "feedback_required": true,
@@ -1100,6 +1106,12 @@
     },
     "_bwStreamBind": {
       "kind": "command._bwStreamBind",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwStreamFrame": {
+      "kind": "command._bwStreamFrame",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

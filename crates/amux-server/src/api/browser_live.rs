@@ -39,6 +39,27 @@ fn cast(w: i64, h: i64) -> Value {
     json!({ "format": "jpeg", "quality": 75, "maxWidth": w.clamp(320, 2560), "maxHeight": h.clamp(320, 2560), "everyNthFrame": 1 })
 }
 
+/// The owner's own tabs, which nobody else drives.
+fn owner_tab(session: &str) -> bool {
+    session == "amux" || session.starts_with("owner-tab-")
+}
+
+/// A phone viewer asks for the page laid out at its own size (`fit`: CSS width,
+/// height and pixel ratio of the panel), so the picture fills the panel instead
+/// of a desktop-shaped strip scaled down to the phone's width. Only for the
+/// owner's own tabs: a worker's tab keeps the shape the worker sees, or its
+/// clicks would land on a layout it never read. The override is this
+/// connection's and is cleared when it ends.
+fn fit_metrics(session: &str, v: &Value) -> Option<Value> {
+    let f = &v["fit"];
+    let (w, h) = (f["w"].as_i64()?, f["h"].as_i64()?);
+    if !owner_tab(session) || !(200..=2560).contains(&w) || !(200..=4000).contains(&h) {
+        return None;
+    }
+    let dpr = f["dpr"].as_f64().filter(|d| d.is_finite()).unwrap_or(1.0).clamp(1.0, 3.0);
+    Some(json!({ "width": w, "height": h, "deviceScaleFactor": dpr, "mobile": w <= 500 }))
+}
+
 /// What the pointer looks like at a point (a hand over a link, a bar over text).
 fn pointer_js(x: f64, y: f64) -> String {
     format!("(()=>{{let e=document.elementFromPoint({x},{y});while(e&&e.shadowRoot){{const n=e.shadowRoot.elementFromPoint({x},{y});if(!n||n===e)break;e=n}}if(!e)return 'default';\
@@ -223,6 +244,8 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
     }
     let mut tick = tokio::time::interval(TICK);
     let (mut frames, mut size, mut unacked) = (0u64, (0i64, 0i64), VecDeque::<Value>::new());
+    // The page is laid out at the viewer's size (see `fit_metrics`).
+    let mut fitted = false;
     // Pictures the viewer has not drawn yet, and the read of the pointer's shape.
     let (mut in_flight, mut shape_id, mut shape_at, mut shape) = (0usize, 0u64, None::<Instant>, String::new());
     let why: String = loop {
@@ -245,6 +268,15 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                     // Asking again replaces the running screencast.
                     let ask = cast(v["w"].as_i64().unwrap_or(1600), v["h"].as_i64().unwrap_or(1600));
                     unacked.clear();
+                    if let Some(m) = fit_metrics(session, &v) {
+                        tracing::info!(session, width = %m["width"], height = %m["height"], measured = true, n_considered = 1,
+                            verdict = "browser_live_fit", "[browser] the owner's tab is laid out at the viewer's size");
+                        if chrome_call!("Emulation.setDeviceMetricsOverride", m).is_err() { break "tab closed".into(); }
+                        fitted = true;
+                    } else if fitted {
+                        if chrome_call!("Emulation.clearDeviceMetricsOverride", json!({})).is_err() { break "tab closed".into(); }
+                        fitted = false;
+                    }
                     if chrome_call!("Page.startScreencast", ask).is_err() { break "tab closed".into(); }
                     continue;
                 }
@@ -340,6 +372,9 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
     for (method, params) in hand.let_go() {
         unsaid(session, "the release of a held button", chrome_call!(method, params));
     }
+    if fitted {
+        unsaid(session, "the end of the viewer's layout size", chrome_call!("Emulation.clearDeviceMetricsOverride", json!({})));
+    }
     unsaid(session, "the close to Chrome", to_chrome.close().await);
     unsaid(session, "the close", to_viewer.close().await);
     (frames, why)
@@ -353,6 +388,19 @@ mod tests {
     fn pictures_are_asked_for_at_the_viewers_size_within_bounds() {
         assert_eq!(cast(390, 700)["maxWidth"], 390);
         assert_eq!((cast(9999, 1)["maxWidth"].clone(), cast(9999, 1)["maxHeight"].clone()), (json!(2560), json!(320)));
+    }
+
+    #[test]
+    fn only_the_owners_own_tab_is_laid_out_at_the_viewers_size() {
+        let v = json!({ "t": "view", "w": 1170, "h": 2000, "fit": { "w": 390, "h": 667, "dpr": 3 } });
+        let m = fit_metrics("amux", &v).expect("the owner's tab fits");
+        assert_eq!((m["width"].clone(), m["height"].clone(), m["mobile"].clone()), (json!(390), json!(667), json!(true)));
+        assert_eq!(m["deviceScaleFactor"], 3.0);
+        assert!(fit_metrics("owner-tab-2", &v).is_some());
+        assert!(fit_metrics("seller", &v).is_none(), "a worker's tab keeps the shape the worker sees");
+        assert!(fit_metrics("amux", &json!({ "t": "view", "w": 800, "h": 600 })).is_none(), "no fit asked");
+        assert!(fit_metrics("amux", &json!({ "fit": { "w": 50, "h": 667 } })).is_none(), "out of bounds");
+        assert_eq!(fit_metrics("amux", &json!({ "fit": { "w": 1200, "h": 800 } })).unwrap()["mobile"], false);
     }
 
     fn kinds(calls: &[Call]) -> Vec<String> {

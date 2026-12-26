@@ -89391,7 +89391,7 @@ function _bwStreamOpen() {
     if (_bwStream !== s) return;
     if (typeof e.data !== 'string') return _bwStreamFrame(s, e.data);
     let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-    if (m.t === 'size') { if (m.w && m.h) _bwViewport = { w: m.w, h: m.h }; }
+    if (m.t === 'size') { if (m.w && m.h) { _bwViewport = { w: m.w, h: m.h }; if (s.on) _bwFrameCheck(s); } }
     else if (m.t === 'pointer') document.getElementById('bw-img').style.cursor = /^[a-z-]+$/.test(m.pointer) ? m.pointer : '';
     else if (m.t === 'control') { _bwControlShow(m.control); _bwStreamFit(); }
     else if (m.t === 'dialog') _bwDialogShow(m.dialog, '/action');
@@ -89407,12 +89407,35 @@ function _bwStreamOpen() {
   };
 }
 // Pictures at the size they are drawn: sharp on a dense screen, light on a phone.
+// On a phone the owner's own tab is also laid out at the panel's size (`fit`,
+// api/browser_live.rs fit_metrics): a desktop-shaped page scaled to a phone's
+// width was a short strip with the rest of the screen empty (owner, 2026-12-26).
 function _bwStreamAsk(s) {
   const box = document.getElementById('bw-viewport').getBoundingClientRect(), by = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.round(box.width * by), h = Math.round(Math.max(box.height, 320) * by);
-  if (!s || s.ws.readyState !== 1 || !w || (s.w && Math.abs(s.w - w) < 48 && Math.abs(s.h - h) < 48)) return;
-  s.w = w; s.h = h;
-  s.ws.send(JSON.stringify({ t: 'view', w, h }));
+  const fit = _bwPhone() && _bwOwn(_bwSession) && box.height >= 200
+    ? { w: Math.round(box.width), h: Math.round(box.height), dpr: by } : null;
+  if (!s || s.ws.readyState !== 1 || !w || (s.w && Math.abs(s.w - w) < 48 && Math.abs(s.h - h) < 48 && !!s.fit === !!fit)) return;
+  s.w = w; s.h = h; s.fit = fit;
+  s.ws.send(JSON.stringify(fit ? { t: 'view', w, h, fit } : { t: 'view', w, h }));
+}
+// A4: a phone whose picture still fills under 90% of the panel's height says so,
+// once things settle (the first pictures arrive before a new size takes effect).
+function _bwFrameCheck(s) {
+  clearTimeout(s.checkTimer);
+  s.checkTimer = setTimeout(() => {
+    const v = _bwViewport, key = v ? v.w + 'x' + v.h : '';
+    if (_bwStream !== s || !key || s.checked === key || !_bwPhone()) return;
+    s.checked = key;
+    const panel = document.getElementById('bw-viewport').getBoundingClientRect(), img = document.getElementById('bw-img').getBoundingClientRect();
+    if (!panel.height || img.height >= panel.height * 0.9) return;
+    try {
+      const body = _beaconGate({ kind: 'browser-frame', verdict: 'browser_frame_short', measured: true, n_considered: 1, ver: APP_VER,
+        session: _bwSession, own: _bwOwn(_bwSession), fit_asked: !!s.fit, remote_w: v.w, remote_h: v.h,
+        frame_w: Math.round(img.width), frame_h: Math.round(img.height), panel_w: Math.round(panel.width), panel_h: Math.round(panel.height) });
+      if (body) fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true, body: JSON.stringify(body) }).catch(() => {});
+    } catch (e) { _dbgLog('browser_frame_short beacon failed: ' + e.message); }
+  }, 1500);
 }
 // The room under the tab's own rows, so the wheel never has to do two jobs.
 function _bwStreamFit() {
@@ -89443,6 +89466,7 @@ async function _bwStreamFrame(s, blob) {
         document.getElementById('bw-viewport').dataset.live = '';
         _bwHasFrame = true; _bwShotFails = 0;
         _bwStreamFit();
+        _bwFrameCheck(s);
         _bwStatus('');
       }
     }
@@ -89461,7 +89485,9 @@ function _bwStreamBind() {
   const view = document.getElementById('bw-viewport'), img = document.getElementById('bw-img');
   if (!view || view._bwBound) return;
   view._bwBound = true;
-  window.addEventListener('resize', _bwStreamFit);
+  // Rotating a phone fires a run of resizes; ask for the new size once it stops.
+  let resized = 0;
+  window.addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(_bwStreamFit, 250); });
   let moved = null, turn = null;
   const flush = () => { if (moved) _bwStreamSend({ t: 'move', ...moved }); moved = null; };
   const live = () => _bwStreaming() && _bwViewport;

@@ -89,3 +89,72 @@ test('the Browser tab shows the page live and sends the mouse and keys to it', a
   await expect.poll(() => polled.length).toBeGreaterThan(then);
   await expect(page.locator('#bw-viewport')).not.toHaveAttribute('data-live', '');
 });
+
+// Owner, 2026-12-26: "browser view is cut off". A desktop-shaped page scaled to a
+// phone's width was a short strip with the rest of the screen empty. On a phone
+// the owner's own tab is now laid out at the panel's size, so the picture fills
+// it, and a tap still lands on the matching point of the page.
+test('on a phone the owner\'s own tab fills the panel and a tap lands where it was made', async ({ page, hasTouch }, info) => {
+  const phone = info.project.name !== 'desktop';
+  const sent: any[] = [], beacons: any[] = [];
+  let socket: any;
+  page.on('request', r => {
+    if (!r.url().includes('/api/client-debug')) return;
+    try { const b = r.postDataJSON(); if (b?.verdict === 'browser_frame_short') beacons.push(b); } catch (e) { /* another beacon's body */ }
+  });
+  const control = { session: 'amux', taken_over: false, worker_active: false, refused: 0 };
+  await page.route('**/api/browser/control*', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ open: [{ session: 'amux', profile: 'default' }], control }) }));
+  await page.route('**/api/browser/routing/request', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, running: true, path: '/tmp/x.png', width: 1280, height: 800, control }) }));
+  await page.routeWebSocket(/\/api\/browser\/live/, ws => { socket = ws; ws.onMessage(m => { sent.push(JSON.parse(String(m))); }); });
+  const picture = (w: number, h: number) => page.evaluate(async ([w, h]) => {
+    const k = document.createElement('canvas'); k.width = w; k.height = h;
+    const g = k.getContext('2d')!; g.fillStyle = '#246'; g.fillRect(0, 0, w, h);
+    return k.toDataURL('image/jpeg').split(',')[1];
+  }, [w, h]).then(b => Buffer.from(b, 'base64'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._bwStreamOpen === 'function');
+  await page.evaluate(() => (window as any).switchView('browser'));
+  await expect.poll(() => !!socket).toBe(true);
+
+  // The first pictures come at the tab's desktop size.
+  socket.send(JSON.stringify({ t: 'size', w: 1280, h: 800 }));
+  socket.send(await picture(1280, 800));
+  await expect(page.locator('#bw-viewport')).toHaveAttribute('data-live', '');
+  await expect.poll(() => sent.some(m => m.t === 'view')).toBe(true);
+  const panel = (await page.locator('#bw-viewport').boundingBox())!;
+  const view = sent.filter(m => m.t === 'view').at(-1);
+  let rw = 1280, rh = 800;
+  if (phone) {
+    expect(view.fit, 'a phone asks for the page at the panel size').toBeTruthy();
+    expect(Math.abs(view.fit.w - panel.width)).toBeLessThan(3);
+    expect(Math.abs(view.fit.h - panel.height)).toBeLessThan(3);
+    // A4: the short strip announces itself.
+    await expect.poll(() => beacons.length, { timeout: 5000 }).toBeGreaterThan(0);
+    expect(beacons[0]).toMatchObject({ kind: 'browser-frame', own: true, fit_asked: true, remote_w: 1280, remote_h: 800 });
+    expect(beacons[0].frame_h).toBeLessThan(beacons[0].panel_h * 0.9);
+    // Chrome lays the page out at that size.
+    rw = view.fit.w; rh = view.fit.h;
+    socket.send(JSON.stringify({ t: 'size', w: rw, h: rh }));
+    socket.send(await picture(rw * view.fit.dpr, rh * view.fit.dpr));
+  } else {
+    expect(view.fit, 'the desktop keeps the page as it is').toBeFalsy();
+  }
+  const img = page.locator('#bw-img');
+  await expect.poll(async () => { const b = (await img.boundingBox())!; return Math.round(b.width / b.height * 100); })
+    .toBe(Math.round(rw / rh * 100));
+  const box = (await img.boundingBox())!, win = page.viewportSize()!;
+  await page.screenshot({ path: info.outputPath('fit.png') });
+  if (phone) {
+    expect(box.height, 'the picture fills the panel').toBeGreaterThanOrEqual(panel.height * 0.9);
+    expect(box.width).toBeGreaterThanOrEqual(panel.width * 0.9);
+  }
+  expect(box.y + box.height, 'nothing below the window').toBeLessThanOrEqual(win.height + 1);
+
+  const inputs = () => sent.filter(m => ['down', 'up'].includes(m.t));
+  const px = box.width / 2, py = box.height * 0.75;
+  if (hasTouch) await img.tap({ position: { x: px, y: py } });
+  else await img.click({ position: { x: px, y: py } });
+  await expect.poll(() => inputs().map(m => m.t)).toEqual(['down', 'up']);
+  expect(Math.abs(inputs()[0].x - rw / 2)).toBeLessThan(4);
+  expect(Math.abs(inputs()[0].y - rh * 0.75)).toBeLessThan(4);
+});
