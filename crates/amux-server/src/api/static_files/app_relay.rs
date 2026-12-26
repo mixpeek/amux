@@ -178,7 +178,7 @@ async fn relay_full(client: &reqwest::Client, scheme: &str, local: &str, port: u
         // An app relayed on amux's origin must not set amux's own cookies: a
         // `Set-Cookie: amux_member=...` from it would replace the owner's sign-in
         // for the whole dashboard (session fixation through a dev server).
-        if name == "set-cookie" && v.to_str().ok().is_some_and(sets_amux_cookie) {
+        if name == "set-cookie" && drops_set_cookie(v) {
             tracing::warn!(port, measured = true, n_considered = 1, verdict = "app_relay_amux_cookie_dropped",
                 "a relayed app tried to set one of amux's cookies; dropped");
             continue;
@@ -244,11 +244,24 @@ fn buffer_whole(status: StatusCode, len: Option<u64>) -> bool {
 fn forward_request_header(k: &HeaderName) -> bool {
     // A load balancer's sign-in statement or access token (x-amzn-oidc-*) would let the app act
     // as whoever opened it, so none of them passes.
-    !k.as_str().starts_with("x-amzn-oidc-") && !matches!(
+    // Nor Cloudflare Access's (cf-access-jwt-assertion and the identity headers
+    // beside it): the shell trades a valid assertion for an owner session
+    // (cf_access.rs), so an app that kept one could sign in as the owner
+    // (Mythos 12-26 unit 9, finding 2).
+    !k.as_str().starts_with("x-amzn-oidc-") && !k.as_str().starts_with("cf-access-") && !matches!(
         k.as_str(),
         VIEWER_HEADER | DOOR_PERSON_HEADER | "x-door-user" | "host" | "content-length" | "connection" | "keep-alive" | "transfer-encoding" | "upgrade"
             | "authorization" | "cookie" | "accept-encoding"
     )
+}
+
+/// Whether a relayed `Set-Cookie` is dropped. Judged on its bytes: `to_str()`
+/// fails on any byte above 0x7f, and the check used to read that failure as
+/// "not amux's", forwarding `amux_member=...; a=<0xE9>` to the browser, which
+/// would set an HttpOnly amux cookie script cannot (Mythos 12-26 unit 9,
+/// finding 4).
+fn drops_set_cookie(v: &HeaderValue) -> bool {
+    sets_amux_cookie(&String::from_utf8_lossy(v.as_bytes()))
 }
 
 /// A `Set-Cookie` value naming one of amux's (or the cloud door's) cookies.
@@ -256,6 +269,9 @@ pub(crate) fn sets_amux_cookie(set_cookie: &str) -> bool {
     let name = set_cookie.split('=').next().unwrap_or("").trim();
     name.starts_with("amux_") || name.starts_with("__Host-amux") || name.starts_with("__Secure-amux")
 }
+
+/// Cloudflare Access's session cookies: the JWT, and what binds it to a browser.
+const CF_ACCESS_COOKIES: &[&str] = &["CF_Authorization", "CF_AppSession", "CF_Binding"];
 
 pub(crate) fn strip_amux_cookies(headers: &HeaderMap) -> Option<String> {
     // Every `cookie` field: HTTP/2 browsers send one field per cookie.
@@ -267,7 +283,11 @@ pub(crate) fn strip_amux_cookies(headers: &HeaderMap) -> Option<String> {
         .map(str::trim)
         .filter(|c| {
             let name = c.split('=').next().unwrap_or("");
-            !name.is_empty() && !name.starts_with("__Host-amux") && !name.starts_with("amux_")
+            !name.is_empty()
+                && !name.starts_with("__Host-amux")
+                && !name.starts_with("__Secure-amux")
+                && !name.starts_with("amux_")
+                && !CF_ACCESS_COOKIES.contains(&name)
         })
         .collect();
     (!kept.is_empty()).then(|| kept.join("; "))
@@ -326,6 +346,27 @@ mod tests {
         assert!(out.contains(r#"src="rel.webm""#), "relative stays: {out}");
         assert!(out.contains(r#"href="/app/0123456789abcdef0123456789abcdef/z""#), "already prefixed stays: {out}");
         assert!(rewrite_html(r#"<a href="/">home</a>"#, p).contains(r#"href="/app/0123456789abcdef0123456789abcdef/""#));
+    }
+
+    #[test]
+    fn a_non_ascii_byte_does_not_slip_an_amux_cookie_past_the_relay() {
+        for raw in [&b"amux_member=x; Path=/; a=\xe9"[..], b"__Host-amux_owner=x; Path=/; Secure; Max-Age=0; z=\xff"] {
+            let v = HeaderValue::from_bytes(raw).unwrap();
+            assert!(v.to_str().is_err(), "the case under test is a value to_str() rejects");
+            assert!(drops_set_cookie(&v), "{raw:?}");
+        }
+        assert!(!drops_set_cookie(&HeaderValue::from_bytes(b"appsid=1; a=\xe9").unwrap()));
+    }
+
+    #[test]
+    fn the_owners_cloudflare_access_credential_never_reaches_an_app() {
+        for h in ["cf-access-jwt-assertion", "cf-access-authenticated-user-email"] {
+            assert!(!forward_request_header(&HeaderName::from_static(h)), "{h}");
+        }
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_static(
+            "CF_Authorization=jwt; theme=dark; CF_AppSession=s; CF_Binding=b; __Secure-amux_x=1"));
+        assert_eq!(strip_amux_cookies(&h).as_deref(), Some("theme=dark"));
     }
 
     #[test]
