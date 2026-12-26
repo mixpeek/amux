@@ -13017,6 +13017,9 @@ function _capTabCustomizerHeight(menu) {
     if (btn && window.innerWidth <= 600) {
       const below = btn.getBoundingClientRect().bottom + 8;
       menu.style.setProperty('--tc-sheet-max', Math.max(200, window.innerHeight - below - 8 - inset) + 'px');
+      // The sheet hangs from just under the ⊞ (MSG-167646), top-anchored, so
+      // the filter and its first matches are in the top of the screen.
+      menu.style.setProperty('--tc-sheet-top', Math.max(0, Math.round(below)) + 'px');
     }
   } catch (e) { /* a cap we cannot compute must not stop the menu opening */ }
 }
@@ -13028,7 +13031,9 @@ function _capTabCustomizerHeight(menu) {
 const _TAB_LISTS = {
   global: {
     menu: 'tab-customizer-menu', search: 'tab-cust-search', attr: 'data-tab-id', close: 'closeTabCustomizer()',
-    head: '<button type="button" class="btn tab-cust-view" onclick="closeTabCustomizer();_viewOpen()">Your view…</button>', pinned: '',
+    // "Your view…" sits under the rows (MSG-167646): above the filter it
+    // pushed the search and its results down a row.
+    foot: '<button type="button" class="btn tab-cust-view" onclick="closeTabCustomizer();_viewOpen()">Your view…</button>', pinned: '',
     tabs: () => ALL_TABS, order: () => tabOrder, hidden: () => hiddenTabs, required: t => !!t.required,
     marked: 'board',   // hidden only by a person's own uncheck (_honourBoardHide)
     leave: ids => {
@@ -13040,7 +13045,7 @@ const _TAB_LISTS = {
   },
   peek: {
     menu: 'peek-tab-customizer-menu', search: 'peek-tab-cust-search', attr: 'data-ptab-id', close: 'closePeekTabCustomizer()',
-    head: '', pinned: 'Terminal (pinned)',
+    foot: '', pinned: 'Terminal (pinned)',
     tabs: () => PEEK_TABS, order: () => peekTabOrder, hidden: () => peekHiddenTabs, required: t => PEEK_REQUIRED_TABS.has(t.id),
     marked: 'issues',   // the same, for a worker's Board (_honourPeekBoardHide)
     leave: ids => { if (ids.includes(_peekTab)) setPeekTab('terminal'); },
@@ -13053,8 +13058,11 @@ function _tabListRender(which) {
   const L = _TAB_LISTS[which], menu = document.getElementById(L.menu);
   if (!menu) return;
   const rows = L.order().map(id => L.tabs().find(t => t.id === id)).filter(Boolean);
-  menu.innerHTML = L.head
-    + '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
+  // SEARCH FIRST, RESULTS DIRECTLY UNDER IT (owner, 2026-12-26: "tab search
+  // results should be at the top"). On a phone the sheet opens at the top,
+  // under the ⊞, with the filter as its first row, so a query's matches sit
+  // just below the input where the keyboard cannot cover them.
+  menu.innerHTML = '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
     + '<input type="text" id="' + L.search + '" class="input" placeholder="Filter tabs…" aria-label="Filter tabs" '
     + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_tabListFilter(\'' + which + '\',this.value)">'
     + _tabCustCloseHtml(L.close)
@@ -13065,6 +13073,7 @@ function _tabListRender(which) {
     + rows.map(t => '<label class="tab-customizer-item' + (L.required(t) ? ' required' : '') + '" ' + L.attr + '="' + t.id + '" onclick="event.stopPropagation()">'
       + '<span class="tab-drag-handle" title="Drag to reorder">' + _icon('grip-vertical') + '</span>'
       + '<input type="checkbox"' + (L.required(t) ? ' disabled' : '') + ' onchange="_tabListSet(\'' + which + '\',[\'' + t.id + '\'],this.checked)"> ' + esc(t.label) + '</label>').join('')
+    + L.foot
     + _layoutPresetSectionHtml(which);
   _tabListSync(which);
   requestAnimationFrame(() => { const q = document.getElementById(L.search); if (q) q.focus(); });
@@ -13098,10 +13107,7 @@ function _tabListSync(which) {
 function _tabListFilter(which, q) {
   const menu = document.getElementById(_TAB_LISTS[which].menu);
   if (!menu) return;
-  const lc = (q || '').trim().toLowerCase();
-  menu.querySelectorAll('.tab-customizer-item').forEach(el => { el.style.display = !lc || el.textContent.toLowerCase().includes(lc) ? '' : 'none'; });
-  const preset = menu.querySelector('.tab-preset-section');
-  if (preset) preset.style.display = lc ? 'none' : '';
+  _tabCustApplyFilter(menu, '.tab-customizer-item', q, which);
   _tabListSync(which);
 }
 function _tabListAll(which, show) {
@@ -13221,6 +13227,39 @@ function _tabMenuSortableCreate(menu, which, draggable, onReorder) {
   });
 }
 
+// MATCHES FIRST, BEST MATCH FIRST (MSG-167646). Rows that do not match are
+// hidden, and the matches are ordered with CSS `order` (the menu is a flex
+// column), so a label that starts with the query leads one that only contains
+// it. `order` moves nothing in the DOM, so the saved tab order and the drag
+// are untouched. While a query is typed, "Your view…" and the presets hide so
+// the results are the only thing under the input. Each filtered search posts a
+// tabcust-search beacon; verdict=results_low means the first result painted
+// in the lower half of the screen, which is the bug the owner reported.
+function _tabCustApplyFilter(menu, rowSel, q, which) {
+  const lc = (q || '').trim().toLowerCase();
+  const rows = [...menu.querySelectorAll(rowSel)];
+  rows.forEach(el => {
+    const label = (el.textContent || '').trim().toLowerCase();
+    const hit = !lc || label.includes(lc);
+    el.style.display = hit ? '' : 'none';
+    el.style.order = !lc || !hit ? '' : (label.startsWith(lc) ? '-2' : '-1');
+  });
+  menu.querySelectorAll('.tab-preset-section, .tab-cust-view').forEach(el => { el.style.display = lc ? 'none' : ''; });
+  if (!lc) return;
+  try {
+    const shown = rows.filter(el => el.style.display !== 'none');
+    const first = shown.slice().sort((a, b) => (+a.style.order || 0) - (+b.style.order || 0))[0];
+    const r = first ? first.getBoundingClientRect() : null;
+    const vh = window.innerHeight || 1;
+    const verdict = !first ? 'no_match' : (r.top > vh / 2 ? 'results_low' : 'results_top');
+    if (verdict === 'results_low') console.warn('[tabcust] first search result painted in the lower half', which, Math.round(r.top), vh);
+    clearTimeout(menu._tabSearchBeacon);
+    menu._tabSearchBeacon = setTimeout(() => {
+      window._clientDebug && window._clientDebug('tabcust-search', { which, verdict, matches: shown.length,
+        first_top: r ? Math.round(r.top) : null, vh, measured: true, n_considered: rows.length });
+    }, 800);
+  } catch (e) { console.warn('[tabcust] search beacon not sent', e); }
+}
 // ── Peek (session) tab customizer (AMUX-2185) ──────────────────────────────
 // Same mechanism as the main tab bar: hide/show + reorder, persisted to
 // localStorage, applied UNIFORMLY to every session's peek. Terminal is pinned
@@ -13579,6 +13618,8 @@ function _placePeekTabCustomizer() {
   const top = r.bottom + 2;
   menu.style.left = (left / z) + 'px';
   menu.style.top = (top / z) + 'px';
+  // The phone sheet's top comes from here too (MSG-167646): under the ⊞.
+  menu.style.setProperty('--tc-sheet-top', (top / z) + 'px');
   // Cap the height to what is below the button and let the list scroll, so
   // the last rows are never past the fold.
   menu.style.maxHeight = (Math.max(120, vh - top - PAD) / z) + 'px';

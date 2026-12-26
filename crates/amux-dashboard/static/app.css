@@ -4630,7 +4630,26 @@
       box-shadow: 0 -6px 28px color-mix(in srgb, var(--shade) 45%, transparent);
     }
     .tab-customizer-item { padding: var(--space-3) var(--space-4); min-height: 44px; }
+    /* THE TAB LISTS OPEN AT THE TOP (owner, 2026-12-26, MSG-167646: "tab search
+       results should be at the top"). Pinned to the bottom, the filter and its
+       matches sat at the far end of the screen from the ⊞ that opened them, under
+       the keyboard's reach. The sheet now hangs from just under the ⊞
+       (--tc-sheet-top, measured from the button), so the filter is its first row
+       and the first match is right under it. */
+    #tab-customizer-menu, #peek-tab-customizer-menu {
+      top: var(--tc-sheet-top, calc(8px + env(safe-area-inset-top))) !important;
+      bottom: auto !important;
+      box-shadow: 0 6px 28px color-mix(in srgb, var(--shade) 45%, transparent);
+    }
   }
+  /* A flex column so the search can lead with its best match via `order`
+     (_tabCustApplyFilter) without moving rows in the DOM. Children keep their
+     height: in a capped, scrolling column they must overflow, never shrink.
+     The closed state is an inline display:none, which outranks this rule. */
+  #tab-customizer-menu, #peek-tab-customizer-menu { display: flex; flex-direction: column; }
+  #tab-customizer-menu > *, #peek-tab-customizer-menu > * { flex-shrink: 0; }
+  /* The filter stays first: matches are ordered -2 and -1. */
+  #tab-customizer-menu > .tab-cust-search-wrap, #peek-tab-customizer-menu > .tab-cust-search-wrap { order: -3; }
 
   /* Simple tab loading spinner (AMUX-3056) */
   .simple-spin {
