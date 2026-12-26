@@ -408,6 +408,20 @@ class Server(unittest.TestCase):
         with open(g.light_server_file()) as f:
             self.assertEqual(json.load(f), old, "the last answer stays")
 
+    def test_no_server_is_no_answer_only_when_a_browser_test_needs_one(self):
+        class Gate:
+            def __init__(self, sel, node=True):
+                self.affected, self.link_node_modules = (lambda t, b: sel), (lambda r, t: node)
+        says = lambda *a: light.without_a_server(Gate(*a), "b")["verdict"]
+        self.assertEqual(says({"e2e": {"run": False}}), "e2e_not_affected")
+        for unsure in (({"e2e": {"run": True}},), (None,), ({"e2e": {"run": False}}, False)):
+            self.assertEqual(says(*unsure), "e2e_unmeasured", unsure)
+        ps = whole()
+        ps[5].update(leg=light.without_a_server(Gate({"e2e": {"run": False}}), "b"), population=[], ran=[])
+        self.assertEqual(verdict(ps)["verdict"], "land_pass")
+        with open(light.__file__) as f:
+            self.assertIn("without_a_server(g, base) if not restored", f.read(), "the browser part asks it")
+
     def test_an_old_server_can_pass_a_change_and_never_block_it(self):
         old, own = {"exact": False, "commit": "d" * 40}, {"exact": True, "commit": "d" * 40}
         red = {"verdict": "e2e_fail", "failing": ["[desktop] a"]}

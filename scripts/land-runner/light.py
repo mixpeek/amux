@@ -237,6 +237,16 @@ def only_a_pass_counts(leg, note):
                     note.get("commit", "")[:12] or "an unknown commit", note.get("hours_behind", "?"), ", ".join(map(str, leg.get("failing") or []))[:300]))
 
 
+def without_a_server(g, base):
+    """The browser leg's answer when no server was restored. A land that selects no browser test needs none,
+    and land_gate.light_server names none for it. Calling that unmeasured threw away a run whose every other
+    part had passed, and the land was tested again on a loaded Mac (run 51978756020, 2026-12-26)."""
+    sel = g.affected(TREE, base) if g.link_node_modules(REPO, TREE) else None
+    if sel and not (sel.get("e2e") or {}).get("run"):
+        return {"verdict": "e2e_not_affected"}
+    return {"verdict": "e2e_unmeasured", "detail": "no server of main's was restored"}
+
+
 def setup_steps():
     """{name: function}: what a hosted machine lacks. They run beside each other."""
     def cmd(*a, **kw):
@@ -722,7 +732,7 @@ def run_part(name, base, head):
                 out["ran"] = mine
             return res
         g.playwright = sliced
-        why = ""
+        why, restored = "", True
         if elsewhere():   # the change's own server, with its own dashboard inside it
             g._server.update(tree=TREE, path=SERVER)
             g._server["ready"].set()
@@ -730,10 +740,12 @@ def run_part(name, base, head):
             g.e2e_server = lambda tree, main: server_of_main(tree) if main is None else mine_of(tree, main)
         else:
             t = time.time()
-            why = serves_the_change(TREE, SERVER) if os.path.exists(SERVER) else "no server of main's was restored"
+            restored = os.path.exists(SERVER)
+            why = serves_the_change(TREE, SERVER) if restored else "no server of main's was restored"
             out["server_probe"], out["probe_s"] = why or "serves the change's files", round(time.time() - t, 1)
             out["main_server"] = server_note()
-        out["leg"] = {"verdict": "e2e_unmeasured", "detail": why} if why else g.e2e_leg(REPO, TREE, base, base_tree)
+        out["leg"] = (without_a_server(g, base) if not restored else {"verdict": "e2e_unmeasured", "detail": why} if why
+                      else g.e2e_leg(REPO, TREE, base, base_tree))
         if "main_server" in out:
             out["leg"] = only_a_pass_counts(out["leg"], out["main_server"])
         if out["leg"].get("server") not in (None, "shared" if elsewhere() else "prebuilt"):
