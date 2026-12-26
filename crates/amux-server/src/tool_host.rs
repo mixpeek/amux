@@ -244,8 +244,21 @@ pub fn install(home: &Path) -> std::io::Result<PathBuf> {
 /// The program alone: worker terminals run it too (`rmux.rs`).
 pub fn install_program(home: &Path) -> std::io::Result<PathBuf> {
     let runner = home.join("bin").join(RUNNER);
-    install_runner(&std::env::current_exe()?, &runner)?;
+    let exe = std::env::current_exe()?;
+    if crate::config::amux_home_is_default() && home == crate::config::amux_home() && is_cargo_test(&exe) {
+        tracing::warn!(exe = %exe.display(), measured = true, n_considered = 1, verdict = "tool_runner_test_build_refused",
+            "a test build was about to replace the program every worker's commands run through");
+        return Err(std::io::Error::other(format!("{} is a test build; the installed command program stays", exe.display())));
+    }
+    install_runner(&exe, &runner)?;
     Ok(runner)
+}
+
+/// Whether `exe` is a test program cargo built (`<target>/<profile>/deps/<name>-<hash>`). One of these
+/// replaced the real program on 2026-12-25: it takes every argument for a test filter, so each command
+/// of each worker ran "0 tests" and reported success.
+fn is_cargo_test(exe: &Path) -> bool {
+    exe.parent().and_then(Path::file_name).is_some_and(|d| d == "deps")
 }
 
 /// The program commands and hosts run: this server's own binary, copied, under a
@@ -877,6 +890,14 @@ pub fn main_if_called() -> Option<i32> {
 mod tests {
     use super::*;
     use std::io::Seek;
+
+    #[test]
+    fn a_test_build_is_told_apart_from_the_server() {
+        assert!(is_cargo_test(&std::env::current_exe().expect("this test's own program")));
+        assert!(is_cargo_test(Path::new("/h/.amux/rust-build-target/debug/deps/amux_server-0a1b2c3d4e5f6071")));
+        assert!(!is_cargo_test(Path::new("/h/.local/bin/amux-server-rs")));
+        assert!(!is_cargo_test(Path::new("/h/.amux/rust-build-target/deploy/amux-server")));
+    }
 
     fn req(argv: &[&str], cwd: &Path) -> Request {
         Request {
