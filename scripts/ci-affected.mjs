@@ -106,6 +106,8 @@ export const TREE_GUARDS = {
   native_app_guards: { prefixes: [''], lines: /forKey|\.write\(to|electron|RunAsNode|EnableNodeCliInspect|EnableEmbeddedAsar|allow-dyld-environment|disable-library-validation|--entitlements/i },
   // Reads the dashboard's own .js, .mjs and .html for native dialogs.
   dashboard_assets: { prefixes: ['crates/amux-dashboard/'] },
+  // Reads each gate for a use of the review record (docs/design/reviews.md).
+  no_gate_reads_reviews: { prefixes: ['scripts/land_gate.py', 'scripts/git-hooks/pre-push', 'scripts/rust-auto-build.sh', 'crates/amux-server/src/api/land_approvals.rs', 'crates/amux-server/src/api/land_queue.rs', 'crates/amux-server/src/api/standing_approvals.rs'], lines: /reviews/ },
   // Reads the tree for a table migration 0178 dropped. The brackets keep this
   // line from being a match itself.
   telegram_links_are_bridge_links: { prefixes: ['crates/', 'scripts/', 'e2e/', '.claude/commands/', 'amux'], lines: /telegram[_]mappings/ },
