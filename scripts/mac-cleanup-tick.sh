@@ -975,19 +975,26 @@ family_exceeds() { # <family_kb> <phys_kb> <share_pct>
 }
 
 # single_compile_crate <ppid> <n>, "ppid command" rows on stdin: prints the crate
-# when the family is ONE compiler process (rustc or clippy-driver), "?" when that
-# compiler names none; fails for anything else.
+# when every one of the family's <n> children is a compiler (rustc or
+# clippy-driver) of that ONE crate, and fails for anything else: two crates, a
+# child that is not a compiler, or a count that does not match. One crate is
+# compiled by more than one process when a build checks several of its targets
+# at once (`cargo clippy --all-targets` runs the library and its test harness
+# side by side: Mac family RCA 20261226-044617, 10 GB + 8.5 GB of amux_server).
+# That is one build, and safe-cargo.sh gives one build a quarter of RAM.
 single_compile_crate() {
-  [ "$2" = 1 ] || return 1
   # Reads every row: an early exit SIGPIPEs ps, and under pipefail the caller
   # then sees a failure and the one-compile share silently never applies.
-  awk -v p="$1" '!seen && $1 == p {
-    seen = 1
+  awk -v p="$1" -v n="$2" '$1 == p {
+    k++; c = ""
     for (i = 2; i <= NF; i++) if ($i ~ /(^|\/)(rustc|clippy-driver)$/) {
       c = "?"; for (j = i + 1; j < NF; j++) if ($j == "--crate-name") { c = $(j + 1); break }
-      found = 1; break
+      break
     }
-  } END { if (found) print c; exit !found }'
+    if (c == "" || (c == "?" && n + 0 > 1)) bad = 1
+    else if (crate == "") crate = c
+    else if (c != crate) bad = 1
+  } END { ok = (k > 0 && k == n + 0 && !bad && crate != ""); if (ok) print crate; exit !ok }'
 }
 
 family_too_old() { # <oldest_secs> <ceiling_hours>
@@ -5255,7 +5262,7 @@ if [ -n "$fam" ]; then
      && fam_crate=$(ps -Ao ppid=,command= 2>/dev/null | single_compile_crate "$fam_ppid" "$fam_n") \
      && ! family_exceeds "$fam_kb" "$phys_kb" "$COMPILE_SHARE_PCT"; then
     FAMILY_SINGLE_COMPILE=1
-    echo "mac-cleanup: family ${fam_gb}G (${fam_pct}% of RAM) is ONE compiler, crate ${fam_crate}, child of pid ${fam_ppid}: over the ${FAMILY_SHARE_PCT}% family share, under the ${COMPILE_SHARE_PCT}% one-compile share, reported and not escalated (verdict=family_single_compile)"
+    echo "mac-cleanup: family ${fam_gb}G (${fam_pct}% of RAM) is one compile of crate ${fam_crate} (${fam_n} compiler process(es)), children of pid ${fam_ppid}: over the ${FAMILY_SHARE_PCT}% family share, under the ${COMPILE_SHARE_PCT}% one-compile share, reported and not escalated (verdict=family_single_compile)"
   elif family_exceeds "$fam_kb" "$phys_kb" "$FAMILY_SHARE_PCT"; then
     # The full command is read, then shortened for the line: a cut on ps output
     # is the truncation class test-mac-cleanup-tick.sh pins (AMUX-4686).

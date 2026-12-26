@@ -200,12 +200,24 @@ rows='1 /Users/x/.cargo/bin/cargo test -p amux-server --lib
 3864 /Users/x/.rustup/toolchains/t/bin/rustc --crate-name amux_server --edition=2021 crates/amux-server/src/lib.rs --test
 43188 /Users/x/.rustup/toolchains/t/bin/rustc -vV
 57469 /Users/x/bin/clippy-driver /Users/x/bin/rustc - --crate-name amux_core
-900 /usr/bin/python3 big.py'
+900 /usr/bin/python3 big.py
+41000 /Users/x/bin/clippy-driver /Users/x/bin/rustc --crate-name amux_server --edition=2021 crates/amux-server/src/lib.rs
+41000 /Users/x/bin/clippy-driver /Users/x/bin/rustc --crate-name amux_server --edition=2021 crates/amux-server/src/lib.rs --test
+42000 /Users/x/bin/rustc --crate-name amux_server --edition=2021
+42000 /Users/x/bin/rustc --crate-name amux_core --edition=2021
+43000 /Users/x/bin/rustc --crate-name amux_server --edition=2021
+43000 /usr/bin/python3 big.py'
 check "one rustc names its crate"            "amux_server" "$(printf '%s\n' "$rows" | single_compile_crate 3864 1)"
 check "one clippy-driver names its crate"    "amux_core"   "$(printf '%s\n' "$rows" | single_compile_crate 57469 1)"
 check "two compilers are a family"           "no"  "$(printf '%s\n' "$rows" | single_compile_crate 43188 2 >/dev/null && echo yes || echo no)"
+# Mac family RCA 20261226-044617: --all-targets compiles one crate's library and
+# test harness side by side, which is still one build.
+check "one crate's two compiles name it"     "amux_server" "$(printf '%s\n' "$rows" | single_compile_crate 41000 2)"
+check "two crates are a family"              "no"  "$(printf '%s\n' "$rows" | single_compile_crate 42000 2 >/dev/null && echo yes || echo no)"
+check "a compiler beside a non-compiler is a family" "no" "$(printf '%s\n' "$rows" | single_compile_crate 43000 2 >/dev/null && echo yes || echo no)"
+check "a child count that does not match is a family" "no" "$(printf '%s\n' "$rows" | single_compile_crate 41000 3 >/dev/null && echo yes || echo no)"
 check "one non-compiler is a family"         "no"  "$(printf '%s\n' "$rows" | single_compile_crate 900 1 >/dev/null && echo yes || echo no)"
-check "a long process list never breaks its pipe" "0" "$(set -o pipefail; { printf '%s\n' "$rows"; seq 1 200000 | sed 's/$/ x/'; } | single_compile_crate 3864 1 >/dev/null; echo $?)"
+check "a long process list never breaks its pipe" "0" "$(set -o pipefail; { printf '%s\n' "$rows"; seq 1 200000 | sed 's/^/z/; s/$/ x/'; } | single_compile_crate 3864 1 >/dev/null; echo $?)"
 check "the main flow keeps a single compile out of the constraints" "yes" "$(grep -q 'FAMILY_SINGLE_COMPILE:-0}" != 1' "$TICK" && grep -q 'verdict=family_single_compile' "$TICK" && echo yes || echo no)"
 # The return value alone cannot see this guard: without it awk dies on a
 # division by zero, which also returns non-zero and reads as "did not fire".
