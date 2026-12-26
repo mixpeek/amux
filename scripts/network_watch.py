@@ -36,6 +36,10 @@ Fail closed. Exit codes:
      reported as clean and state is not advanced.
   3  something new was found but the message was not delivered. State is not
      advanced, so the next run tries again.
+  4  every check ran except the tailnet probe (the tailscale CLI did not
+     answer), and anything new was delivered. The schedule logs 4 rather than
+     alerting; once the tailnet has gone unmeasured for TAILNET_GAP_ALERT_H
+     hours (default 6) the run exits 2 instead, so a long blind spot alerts.
 
 Request-log fields (paths, user agents) are attacker-controlled and this message
 lands in an agent's turn, so only addresses, counts, ports and process names are
@@ -593,7 +597,7 @@ def main() -> int:
         body += "\nTriage per docs/security/NETWORK-WATCH.md; --rebaseline once one is accepted as normal."
         if dry:
             print(body)
-            return 2 if snap.get("tailnet_error") else 0
+            return tailnet_gap_code(snap, record=False)
         try:
             p = subprocess.run([AMUX, "send", WORKER, "--no-board", "--stdin"], input=body,
                                text=True, capture_output=True, timeout=60)
@@ -611,10 +615,33 @@ def main() -> int:
         save("seen.json", remember(seen, [r["key"] for r in rows], time.time()))
         if not snap.get("tailnet_error"):
             save("cursor.json", {"ts": reqs["newest"]})
-    if snap.get("tailnet_error"):
-        print(f"network watch ran without the tailnet probe: {snap['tailnet_error']}", file=sys.stderr)
-        return 2
-    return 0
+    return tailnet_gap_code(snap, record=not dry)
+
+
+# A short tailscale outage is logged (exit 4); one this long alerts (exit 2).
+TAILNET_GAP_ALERT_H = float(os.environ.get("NETWORK_WATCH_TAILNET_GAP_ALERT_H", "6"))
+
+
+def tailnet_gap_code(snap: dict, record: bool) -> int:
+    """0 with the tailnet measured; 4 inside a short gap; 2 once it is long.
+
+    On 2026-12-26 the tailscale CLI hung for hours while the tailnet served
+    normally. Exit 2 on every run woke the owning worker with nothing it could
+    act on; a gap that lasts still alerts, because new peers, sharing and serve
+    or funnel go unseen while it does."""
+    gap = load("tailnet_gap.json", {})
+    if not snap.get("tailnet_error"):
+        if record and gap:
+            save("tailnet_gap.json", {})
+        return 0
+    now = time.time()
+    since = float(gap.get("since") or now)
+    if record and not gap.get("since"):
+        save("tailnet_gap.json", {"since": now})
+    hours = (now - since) / 3600
+    print(f"network watch ran without the tailnet probe for {hours:.1f}h: {snap['tailnet_error']}",
+          file=sys.stderr)
+    return 2 if hours >= TAILNET_GAP_ALERT_H else 4
 
 
 if __name__ == "__main__":

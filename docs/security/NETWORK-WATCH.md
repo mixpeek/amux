@@ -31,8 +31,13 @@ fields are attacker-controlled and the message lands in an agent's turn.
 
 Fail closed: exit 2 when a probe cannot run (state untouched), exit 3 when the
 message was not delivered. The scheduler reports a non-zero exit to the lane.
-`scripts/test-network-watch.py` (31 checks, macOS) proves each class fires, the
-auto-fix stops a real wide file server, and every probe failure exits 2.
+One exception: when only the tailnet probe fails (the tailscale CLI does not
+answer), the other checks still run and deliver, the request cursor is held,
+and the run exits 4, which SCHED-1117 maps to `log` in `exit_actions`. After
+`NETWORK_WATCH_TAILNET_GAP_ALERT_H` hours (default 6) of an unmeasured tailnet
+the run exits 2 again, so a long blind spot alerts. `scripts/test-network-watch.py`
+(69 checks, macOS) proves each class fires, the auto-fix stops a real wide file
+server, and every other probe failure exits 2.
 
 ## Why only one auto-fix
 

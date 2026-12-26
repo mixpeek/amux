@@ -278,20 +278,34 @@ try:
 finally:
     srv2.kill()
 
-# --- fail closed ------------------------------------------------------------
-before = (state / "seen.json").read_text()
+# --- the tailnet probe alone fails (2026-12-26: the tailscale CLI hung) -------
+# The other checks still run and deliver; the run exits 4 (logged by the
+# schedule), holds the request cursor and leaves the baseline alone.
+cursor_before = (state / "cursor.json").read_text()
+baseline_before = (state / "baseline.json").read_text()
 bad_ts = tmp / "badts"
 bad_ts.write_text("#!/bin/sh\necho boom >&2\nexit 7\n")
 bad_ts.chmod(0o755)
 p = watch(e={**env, "NETWORK_WATCH_TAILSCALE": str(bad_ts)})
-check("tailscale failure exits 2", p.returncode == 2, p.stdout + p.stderr)
-p = watch(e={**env, "NETWORK_WATCH_DB": str(tmp / "missing.db")})
-check("missing request log exits 2", p.returncode == 2, p.stdout + p.stderr)
+check("tailscale failure exits 4", p.returncode == 4, p.stdout + p.stderr)
+check("and names the gap", "tailnet NOT MEASURED" in p.stdout, p.stdout)
 garbage = tmp / "garbagets"
 garbage.write_text("#!/bin/sh\necho not-json\n")
 garbage.chmod(0o755)
 p = watch(e={**env, "NETWORK_WATCH_TAILSCALE": str(garbage)})
-check("unparseable tailscale exits 2", p.returncode == 2, p.stdout + p.stderr)
+check("unparseable tailscale exits 4", p.returncode == 4, p.stdout + p.stderr)
+check("the cursor is held during the gap", (state / "cursor.json").read_text() == cursor_before)
+check("the baseline is untouched during the gap", (state / "baseline.json").read_text() == baseline_before)
+p = watch(e={**env, "NETWORK_WATCH_TAILSCALE": str(bad_ts), "NETWORK_WATCH_TAILNET_GAP_ALERT_H": "0"})
+check("a long tailnet gap exits 2", p.returncode == 2, p.stdout + p.stderr)
+p = watch()
+check("a measured run clears the gap", p.returncode == 0 and json.loads((state / "tailnet_gap.json").read_text()) == {},
+      p.stdout + p.stderr)
+
+# --- fail closed ------------------------------------------------------------
+before = (state / "seen.json").read_text()
+p = watch(e={**env, "NETWORK_WATCH_DB": str(tmp / "missing.db")})
+check("missing request log exits 2", p.returncode == 2, p.stdout + p.stderr)
 check("state untouched by failed runs", (state / "seen.json").read_text() == before)
 nosend = tmp / "nosend"
 nosend.write_text("#!/bin/sh\nexit 1\n")

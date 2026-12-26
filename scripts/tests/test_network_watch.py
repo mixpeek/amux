@@ -4,7 +4,7 @@ On 2026-12-25 the append-only tables, _amux_request_log among them, moved out of
 amux-history.db (scripts/split-history-db.py). The watch read only amux.db, so every run exited 2
 with "no such table: _amux_request_log" and the 10-minute network watch went dark.
 """
-import importlib.util, os, sqlite3, sys, tempfile, unittest
+import importlib.util, os, sqlite3, sys, tempfile, time, unittest
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp())
@@ -158,8 +158,13 @@ class TailnetProbeFails(unittest.TestCase):
             import io, contextlib
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(nw.main(), 2)
+                self.assertEqual(nw.main(), 4, "a fresh gap is logged, not alerted")
             self.assertIn("baseline deferred", out.getvalue())
+            self.assertTrue((state / "tailnet_gap.json").exists(), "the gap start is recorded")
+            # Hours later the same gap alerts.
+            nw.save("tailnet_gap.json", {"since": time.time() - (nw.TAILNET_GAP_ALERT_H + 1) * 3600})
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(nw.main(), 2, "a long gap alerts")
             self.assertFalse((state / "baseline.json").exists(), "no first baseline without the tailnet")
             self.assertFalse((state / "cursor.json").exists(), "the cursor is held")
             self.assertTrue((state / "seen.json").exists())
@@ -167,6 +172,17 @@ class TailnetProbeFails(unittest.TestCase):
             nw.STATE, nw.requests_since, nw.github_nets_from_meta, nw.AMUX = real
             sys.argv = saved_argv
             shutil.rmtree(state, ignore_errors=True)
+
+    def test_a_measured_run_clears_the_gap(self):
+        state = Path(tempfile.mkdtemp())
+        real = nw.STATE
+        nw.STATE = state
+        try:
+            nw.save("tailnet_gap.json", {"since": 1.0})
+            self.assertEqual(nw.tailnet_gap_code({"tailnet_error": ""}, record=True), 0)
+            self.assertEqual(nw.load("tailnet_gap.json", None), {})
+        finally:
+            nw.STATE = real
 
     def test_a_rebaseline_during_the_gap_keeps_the_accepted_peers(self):
         snap = nw.collect()
