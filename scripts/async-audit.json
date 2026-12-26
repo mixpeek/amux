@@ -1,4 +1,20 @@
 {
+ "api/analytics/mod.rs sql": {
+  "class": "awaited",
+  "why": "stops a query after 20 s; the page waits for the answer"
+ },
+ "api/app_cicd.rs start_land": {
+  "class": "own-record",
+  "why": "app_lands: the App's page shows each step and the failure"
+ },
+ "api/app_release.rs begin": {
+  "class": "own-record",
+  "why": "app_releases: the App's page shows each step and the failure"
+ },
+ "api/app_sandbox.rs serve": {
+  "class": "housekeeping",
+  "why": "collects the exit of an App's process"
+ },
  "api/board.rs patch_item": {
   "class": "housekeeping",
   "why": "reconciles cards after a change; the sweeps do it again"
@@ -215,6 +231,10 @@
   "class": "operation",
   "why": "notetaker.call"
  },
+ "api/opportunities.rs refresh": {
+  "class": "own-record",
+  "why": "the opportunities state file, read by the Pipelines page"
+ },
  "api/ops.rs launch": {
   "class": "operation",
   "why": "the runner itself"
@@ -239,9 +259,25 @@
   "class": "own-record",
   "why": "undelivered asks stay in the page's folder until one goes"
  },
+ "api/photos_import.rs launch": {
+  "class": "own-record",
+  "why": "the import's status file, read by the Photos page"
+ },
+ "api/pipelines_data.rs github": {
+  "class": "housekeeping",
+  "why": "reads GitHub's checks again behind a reader"
+ },
+ "api/pipelines_data.rs history": {
+  "class": "housekeeping",
+  "why": "reads the landed history again behind a reader"
+ },
  "api/reclaim.rs begin_scan": {
   "class": "operation",
   "why": "storage.scan"
+ },
+ "api/reclaim.rs measure_folder": {
+  "class": "awaited",
+  "why": "reads the folder's sizes for the answer, inside its time budget"
  },
  "api/reclaim.rs spawn": {
   "class": "awaited",
@@ -258,6 +294,10 @@
  "api/recordings.rs retranscribe": {
   "class": "own-record",
   "why": "the recording's own file holds its transcript state, and the job retries it"
+ },
+ "api/replay_store.rs git": {
+  "class": "awaited",
+  "why": "reads git's two outputs while the caller waits"
  },
  "api/request_log.rs count_within": {
   "class": "awaited",
@@ -419,7 +459,11 @@
   "class": "own-record",
   "why": "undelivered asks stay in the page's folder until one goes"
  },
- "api/terminal.rs spawn_pty": {
+ "api/terminal.rs create_attached": {
+  "class": "housekeeping",
+  "why": "closes a terminal nobody is watching"
+ },
+ "api/terminal.rs open_pty": {
   "class": "stream",
   "why": "a terminal"
  },
@@ -442,6 +486,10 @@
  "api/tiering.rs tick_inner": {
   "class": "housekeeping",
   "why": "raises an alert"
+ },
+ "api/turn_capture.rs on_event": {
+  "class": "housekeeping",
+  "why": "saves the start and end of a turn"
  },
  "api/turn_end.rs on_turn_end": {
   "class": "housekeeping",
@@ -474,45 +522,5 @@
  "integrations/browser_keeper.rs keep_for": {
   "class": "stream",
   "why": "holds one connection to a page while a worker drives it"
- },
- "api/analytics/mod.rs sql": {
-  "class": "awaited",
-  "why": "stops a query after 20 s; the page waits for the answer"
- },
- "api/app_cicd.rs start_land": {
-  "class": "own-record",
-  "why": "app_lands: the App's page shows each step and the failure"
- },
- "api/app_release.rs begin": {
-  "class": "own-record",
-  "why": "app_releases: the App's page shows each step and the failure"
- },
- "api/app_sandbox.rs serve": {
-  "class": "housekeeping",
-  "why": "collects the exit of an App's process"
- },
- "api/photos_import.rs launch": {
-  "class": "own-record",
-  "why": "the import's status file, read by the Photos page"
- },
- "api/pipelines_data.rs history": {
-  "class": "housekeeping",
-  "why": "reads the landed history again behind a reader"
- },
- "api/pipelines_data.rs github": {
-  "class": "housekeeping",
-  "why": "reads GitHub's checks again behind a reader"
- },
- "api/replay_store.rs git": {
-  "class": "awaited",
-  "why": "reads git's two outputs while the caller waits"
- },
- "api/turn_capture.rs on_event": {
-  "class": "housekeeping",
-  "why": "saves the start and end of a turn"
- },
- "api/opportunities.rs refresh": {
-  "class": "own-record",
-  "why": "the opportunities state file, read by the Pipelines page"
  }
 }

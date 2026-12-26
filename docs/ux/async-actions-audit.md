@@ -29,6 +29,7 @@ The request, or the work above it, waits for this and carries its result.
 
 | Where | What |
 | --- | --- |
+| `api/analytics/mod.rs sql` | stops a query after 20 s; the page waits for the answer |
 | `api/box_ui.rs supervise` | reads the tunnel's error text |
 | `api/browser.rs close_action` | writes a browser step's record and picture; the next step waits for it (action_closed) |
 | `api/browser.rs sync_logins` | the reply carries the result; spawned so a hang-up does not cut a login copy in half |
@@ -41,15 +42,15 @@ The request, or the work above it, waits for this and carries its result.
 | `api/dictation_clean.rs ask_model` | the take waits for it, up to its budget |
 | `api/file_viewer.rs do_prepare` | reads the encoder's error text for media.prepare |
 | `api/mdai.rs complete_measured` | the model call the run waits for |
+| `api/reclaim.rs measure_folder` | reads the folder's sizes for the answer, inside its time budget |
 | `api/reclaim.rs spawn` | the scan reads directories through it |
 | `api/recording_ask.rs post_ask` | the reply carries the answer; it is saved if the page left |
+| `api/replay_store.rs git` | reads git's two outputs while the caller waits |
 | `api/request_log.rs count_within` | a timer for the query beside it |
 | `api/session_verbs.rs drop` | the send itself, detached from a client that leaves |
 | `api/session_verbs.rs send_text_inner_bound_body` | a check the send waits for |
 | `api/sessions_legacy.rs build_array` | joined by its caller |
 | `api/sessions_legacy.rs capture_panes` | joined by its caller |
-| `api/analytics/mod.rs sql` | stops a query after 20 s; the page waits for the answer |
-| `api/replay_store.rs git` | reads git's two outputs while the caller waits |
 
 ## own-record
 
@@ -57,6 +58,8 @@ Has a durable record and a surface of its own, and something that picks it up ag
 
 | Where | What |
 | --- | --- |
+| `api/app_cicd.rs start_land` | app_lands: the App's page shows each step and the failure |
+| `api/app_release.rs begin` | app_releases: the App's page shows each step and the failure |
 | `api/box_ui.rs ensure` | the box screen shows the tunnel's state |
 | `api/bridge.rs slack_hook` | an incoming message: it becomes a post |
 | `api/bridge.rs whatsapp_hook` | an incoming message: it becomes a post |
@@ -75,8 +78,10 @@ Has a durable record and a surface of its own, and something that picks it up ag
 | `api/contract.rs spawn_verification` | the card shows the check; contract-watch runs one that was lost |
 | `api/conversations.rs post_inner` | each delivery is recorded on the post |
 | `api/land_queue.rs tick` | the land queue is a table; the lane is told how it ended |
+| `api/opportunities.rs refresh` | the opportunities state file, read by the Pipelines page |
 | `api/outbound.rs files_gate` | files the message for approval again; the reply says so |
 | `api/pages.rs schedule_ask_delivery` | undelivered asks stay in the page's folder until one goes |
+| `api/photos_import.rs launch` | the import's status file, read by the Photos page |
 | `api/recordings.rs retranscribe` | the recording's own file holds its transcript state, and the job retries it |
 | `api/schedules.rs run_now` | the run is a row in schedule_runs with its outcome |
 | `api/session_verbs.rs pipe_reconcile_loop` | a registered runtime job |
@@ -87,10 +92,6 @@ Has a durable record and a surface of its own, and something that picks it up ag
 | `api/signatures/mod.rs nudge` | the signatures job does the same every minute |
 | `api/static_files/domains.rs attach_requested` | the app lists the domain as asked for until it is added |
 | `api/static_files/endpoint_links.rs schedule_delivery` | undelivered asks stay in the page's folder until one goes |
-| `api/app_cicd.rs start_land` | app_lands: the App's page shows each step and the failure |
-| `api/app_release.rs begin` | app_releases: the App's page shows each step and the failure |
-| `api/photos_import.rs launch` | the import's status file, read by the Photos page |
-| `api/opportunities.rs refresh` | the opportunities state file, read by the Pipelines page |
 
 ## stream
 
@@ -108,7 +109,7 @@ The connection or listener is the feature; its page shows it directly.
 | `api/sse.rs async_stream` | an event stream |
 | `api/static_files/app_ports.rs port_for_box` | a listener |
 | `api/static_files/app_ports.rs spawn` | a listener |
-| `api/terminal.rs spawn_pty` | a terminal |
+| `api/terminal.rs open_pty` | a terminal |
 | `bridge/whatsapp_native.rs spawn` | the linked WhatsApp device |
 | `integrations/browser.rs keep_awake` | holds a page awake while it is driven |
 | `integrations/browser.rs spawn_exit_monitor` | watches for browsers that died |
@@ -120,6 +121,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 
 | Where | What |
 | --- | --- |
+| `api/app_sandbox.rs serve` | collects the exit of an App's process |
 | `api/board.rs patch_item` | reconciles cards after a change; the sweeps do it again |
 | `api/converse.rs upsert` | closes a finished call's helpers |
 | `api/dictation_clean.rs model_gate` | refreshes a cached check |
@@ -136,6 +138,8 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/native_status.rs post` | end of turn work |
 | `api/outbound.rs pace_gate` | writes a time on the row |
 | `api/page_api.rs log_central` | writes the call log |
+| `api/pipelines_data.rs github` | reads GitHub's checks again behind a reader |
+| `api/pipelines_data.rs history` | reads the landed history again behind a reader |
 | `api/request_log.rs middleware` | writes the request log |
 | `api/request_log.rs spawn_with` | writes the request log |
 | `api/session_verbs.rs apply_live_config_change` | restores a config file |
@@ -154,15 +158,13 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/skill_examples.rs prewarm` | warms a cache |
 | `api/skill_examples.rs spawn_warmer` | warms a cache |
 | `api/static_files/domains.rs release` | gives back a removed app's hostnames; a failure is logged |
+| `api/terminal.rs create_attached` | closes a terminal nobody is watching |
 | `api/tiering.rs cold_read_blocked` | raises an alert |
 | `api/tiering.rs spawn` | the first pass of a registered runtime job |
 | `api/tiering.rs tick` | raises an alert |
 | `api/tiering.rs tick_inner` | raises an alert |
+| `api/turn_capture.rs on_event` | saves the start and end of a turn |
 | `api/turn_end.rs on_turn_end` | end of turn work |
 | `api/usage.rs get_usage` | writes usage history |
 | `api/work.rs name_later` | names a task; without one the text is shown |
 | `integrations/browser.rs start` | hides the browser window |
-| `api/app_sandbox.rs serve` | collects the exit of an App's process |
-| `api/pipelines_data.rs history` | reads the landed history again behind a reader |
-| `api/pipelines_data.rs github` | reads GitHub's checks again behind a reader |
-| `api/turn_capture.rs on_event` | saves the start and end of a turn |

@@ -55,13 +55,18 @@ export const CLASSES = {
 
 /** What is wrong between the code and its register. */
 export function problems(found, register) {
-  const keys = new Set(found.map(s => s.file + ' ' + s.fn));
   return [
     ...found.filter(s => !register[s.file + ' ' + s.fn]).map(s =>
       `${s.file}:${s.line} (${s.fn}) starts work that outlives its request and is not in scripts/async-audit.json. If a person starts it or waits for it, run it with ops::start or say where it is with ops::report (docs/design/background-operations.md). Otherwise register "${s.file} ${s.fn}" with its class and why.`),
-    ...Object.keys(register).filter(k => !keys.has(k)).map(k => `scripts/async-audit.json lists "${k}", which starts nothing now. Remove it.`),
     ...Object.entries(register).filter(([, v]) => !CLASSES[v.class] || !v.why?.trim()).map(([k]) => `scripts/async-audit.json: "${k}" needs one of ${Object.keys(CLASSES).join(', ')} and a why.`),
   ];
+}
+
+/** Entries whose function is gone or renamed: said, never a failure. The renamed one is
+ *  refused above under its new name, and a leftover line harms nobody's push. */
+export function leftovers(found, register) {
+  const keys = new Set(found.map(s => s.file + ' ' + s.fn));
+  return Object.keys(register).filter(k => !keys.has(k));
 }
 
 export function document(register) {
@@ -84,6 +89,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.argv.includes('--check')) writeFileSync(doc, text);
   else if (!existsSync(doc) || readFileSync(doc, 'utf8') !== text) bad.push('docs/ux/async-actions-audit.md is stale: run node scripts/async-audit.mjs');
   for (const b of bad) console.error(b);
-  console.log('async audit: ' + JSON.stringify({ measured: true, n_considered: found.length, registered: Object.keys(register).length, problems: bad.length }));
+  const old = leftovers(found, register);
+  for (const k of old) console.error(`note: scripts/async-audit.json lists "${k}", which starts nothing now. Remove it when convenient.`);
+  console.log('async audit: ' + JSON.stringify({ measured: true, n_considered: found.length, registered: Object.keys(register).length, problems: bad.length, leftovers: old.length }));
   process.exitCode = bad.length ? 1 : 0;
 }

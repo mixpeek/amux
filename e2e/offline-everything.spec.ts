@@ -110,7 +110,7 @@ test('amux being out of reach never uses up the tries of a change', async ({ pag
   await expect.poll(async () => { await ev(page, `runSyncBanner(true)`); return ev(page, `offlineQueue.length`); }, { timeout: 30000 }).toBe(0);
 });
 
-test('a file and a message wait on the device, are listed, and arrive once', async ({ page, context }, info) => {
+test('a file and a message wait on the device, are listed, and arrive once', async ({ page }, info) => {
   const tag = info.project.name + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   await boot(page);
   await ev(page, `switchView('scratchpad')`);
@@ -118,8 +118,7 @@ test('a file and a message wait on the device, are listed, and arrive once', asy
   const conv = await page.evaluate(async () => ((await (await fetch('/api/conversations')).json()).conversations || [])[0]?.key || 'g:general');
   // amux stops answering. Not setOffline: under it Playwright's WebKit cannot read a
   // File's own bytes (NotReadableError), which Safari with no network can.
-  const gone = (r: any) => r.abort();
-  await context.route(/\/api\//, gone);
+  await page.route(/\/api\//, r => r.abort());
   await ev(page, `setOnline(false)`);
   await page.evaluate(t => { void (0, eval)('_spUploadFiles')([new File(['bytes of ' + t], 'photo-' + t + '.txt', { type: 'text/plain' })]); }, tag);
   await page.evaluate(([c, t]) => { void fetch('/api/conversations/' + encodeURIComponent(c) + '/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'hello ' + t }) }); }, [conv, tag]);
@@ -132,7 +131,7 @@ test('a file and a message wait on the device, are listed, and arrive once', asy
   await expect(panel).toContainText('New message');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('queues.png') });
-  await context.unroute(/\/api\//, gone);
+  await page.unroute(/\/api\//);
   const there = async () => (await get(page, '/api/ls?path=' + encodeURIComponent(await ev(page, '_spPath')) + '&hidden=0')).entries.filter((e: any) => e.name.includes(tag)).length;
   await expect.poll(there, { timeout: 25000 }).toBe(1);
   await expect.poll(async () => (await get(page, '/api/conversations/' + encodeURIComponent(conv) + '/posts')).posts.filter((p: any) => String(p.body).includes(tag)).length, { timeout: 15000 }).toBe(1);
