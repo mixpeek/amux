@@ -174,6 +174,13 @@ fn take_paths(v: &mut Value, file: bool, take: &mut dyn FnMut(&str) -> Result<St
     Ok(())
 }
 
+/// Whether nothing shows where `c` is: all of Unicode's Default_Ignorable_Code_Point, and the blank braille cell. The whole
+/// set, because a list of the ones somebody thought of left out U+2066 (land review, 2026-12-26).
+fn unseen(c: char) -> bool {
+    matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F
+        | 0x2800 | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+
 /// A message is its words. `!` opens a shell in the agent's terminal and `/` commands the agent itself, neither of
 /// which one worker decides for another.
 fn message_refused(v: &Value) -> Option<&'static str> {
@@ -186,7 +193,7 @@ fn message_refused(v: &Value) -> Option<&'static str> {
         return Some("a message may not hold control characters");
     }
     // Characters nobody sees do not make a command something else.
-    let seen = |s: &str| s.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}')).chars().next();
+    let seen = |s: &str| s.trim_start_matches(|c: char| c.is_whitespace() || unseen(c)).chars().next();
     if matches!(seen(t), Some('!' | '/')) || t.lines().any(|l| seen(l) == Some('!')) {
         return Some("a message may not start with ! or /, or have a line that starts with !: those are commands to the agent");
     }
@@ -366,6 +373,14 @@ mod tests {
         for b in [json!({"text": " !cat x"}), json!({"text": "/clear"}), json!({"text": "hi", "from": "owner"}), json!("hi"), json!({"text": "hello\n!cat x"}), json!({"text": "hello\n \u{200b}! cat x"}),
             json!({"text": "\u{feff}/clear"}), json!({"text": "hi\u{1b}[201~\r!cat x"}), json!({"text": "hi\r"}), json!({"text": "\u{3}"}), json!({"text": "hi\u{9b}201~"})] {
             assert!(message_refused(&b).is_some(), "{b}");
+        }
+        for c in ['\u{ad}', '\u{34f}', '\u{61c}', '\u{3164}', '\u{180e}', '\u{2028}', '\u{2066}', '\u{2069}', '\u{206f}', '\u{2800}', '\u{fe0f}', '\u{ffa0}', '\u{e0021}', '\u{a0}', '\u{3000}'] {
+            for t in [format!("{c}!cat x"), format!("{c}{c} /clear"), format!("hello\n{c}!cat x")] {
+                assert!(message_refused(&json!({"text": t})).is_some(), "U+{:04X}", u32::from(c));
+            }
+        }
+        for t in ["\u{2192} /srv/a is ready", "\u{1f642}! done", "caf\u{e9} /menu"] {
+            assert!(message_refused(&json!({"text": t})).is_none(), "{t}");
         }
     }
 
