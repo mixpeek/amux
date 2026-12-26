@@ -6750,6 +6750,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekDirApply": {
+      "kind": "command._peekDirApply",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekDirFetchLate": {
+      "kind": "command._peekDirFetchLate",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekEditSchedule": {
       "kind": "command._peekEditSchedule",
       "feedback_required": true,

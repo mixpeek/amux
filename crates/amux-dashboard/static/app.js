@@ -8780,6 +8780,7 @@ function _refreshOpenPeekOnSessions() {
     if (typeof peekSession !== 'undefined' && peekSession && pov && pov.classList.contains('active')) {
       if (typeof updatePeekStatus === 'function') updatePeekStatus();
       if (!document.hidden) _peekPollNow();
+      if (!peekSessionDir) _peekDirApply(_peekDirOf(sessions.find(s => s.name === peekSession)), 'sessions_refresh', _peekIdentity(peekSession));
       // The Board switch renders only once the worker is in `sessions`. A peek
       // opened on a worker the list did not have yet kept it hidden until the
       // tab's board fetch came back, however long that took. Every list
@@ -12678,6 +12679,58 @@ async function _fetchGitBranches(sess) {
     render();
     if (peekSession) _peekUpdateBranch();   // keep the peek dir-bar branch fresh
   }
+}
+
+// THE PEEK FOLDER BAR FILLS IN WHEN THE FOLDER BECOMES KNOWN (MSG-167579).
+// openPeek read the folder only from the page's `sessions` list, once. A worker
+// the list did not have yet (a Home Work item opened right after it started, a
+// cold #peek link before the first list read) showed "(unknown)" for its whole
+// open, though the server knew the folder. Now a missing folder reads
+// "Finding folder…", is fetched from GET /api/sessions/<name>, and is also
+// taken from the next sessions refresh. Both write only into the same open
+// (_peekIdentityCurrent), so a late answer cannot land in another worker's view.
+// Each late fill sends a client-debug beacon, kind=peek-dir verdict=peek_dir_late.
+function _peekDirOf(rec) {
+  if (!rec) return '';
+  return (rec.worktree_active && rec.worktree_path) ? rec.worktree_path : (rec.dir || '');
+}
+function _peekDirPaint(state) {
+  const el = document.getElementById('peek-dir-text');
+  if (!el) return;
+  el.textContent = peekSessionDir
+    || (state === 'loading' ? 'Finding folder\u2026' : state === 'failed' ? 'Folder not read yet' : 'No folder');
+  el.dataset.state = peekSessionDir ? 'known' : (state || 'none');
+}
+function _peekDirApply(dir, source, identity) {
+  if (!dir || peekSessionDir) return false;
+  if (identity && !_peekIdentityCurrent(identity)) return false;
+  peekSessionDir = dir;
+  _peekDirPaint('');
+  _peekUpdateBranch();
+  if (_peekTrees.name === peekSession) {
+    _peekTrees = { name: peekSession, list: _peekTrees.list.filter(t => t.path !== dir) };
+    _peekTreesPaint();
+  }
+  if (!(gitInfo[peekSession] || {}).branch) { _gitBranchesLast = 0; _fetchGitBranches(sessions); }
+  try {
+    fetch(API + '/api/client-debug', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ kind: 'peek-dir', verdict: 'peek_dir_late', source,
+        session: peekSession, measured: true, n_considered: 1,
+        ver: (typeof APP_VER !== 'undefined' ? APP_VER : '?') })
+    }).catch(e => console.warn('[peek] peek_dir_late beacon not sent:', e));
+  } catch (e) { console.warn('[peek] peek_dir_late beacon not sent:', e); }
+  return true;
+}
+async function _peekDirFetchLate(identity) {
+  let rec = null;
+  try {
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(identity.name), { headers: _authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    rec = await r.json();
+  } catch (e) { console.warn('[peek] folder not read:', e); }
+  if (!_peekIdentityCurrent(identity) || peekSessionDir) return;
+  if (!_peekDirApply(_peekDirOf(rec), 'session_get', identity)) _peekDirPaint(rec ? 'none' : 'failed');
 }
 
 // Show the working directory's git branch to the right of the peek dir bar —
@@ -25062,7 +25115,7 @@ function openPeek(name, opts) {
   _peekPlanLast = 0;
   const _pp = document.getElementById('peek-plan'); if (_pp) _pp.style.display = 'none';
   const peekSessionRecord = sessions.find(s => s.name === name) || {};
-  peekSessionDir = (peekSessionRecord.worktree_active && peekSessionRecord.worktree_path) ? peekSessionRecord.worktree_path : (peekSessionRecord.dir || '');
+  peekSessionDir = _peekDirOf(peekSessionRecord);
   // Reset to terminal tab
   _peekGitData = null;
   const _gtp = document.getElementById('peek-git-tree-panel');
@@ -25084,9 +25137,12 @@ function openPeek(name, opts) {
   document.getElementById('peek-cost-panel').classList.remove('active');
   _peekMessagesBadge();
   // Update dir bar
-  document.getElementById('peek-dir-text').textContent = peekSessionDir || '(unknown)';
+  _peekDirPaint(peekSessionDir ? '' : 'loading');
   _peekUpdateBranch();
   _peekTreesLoad(name);
+  // Not in the list yet (a just-started Home Work item, a cold #peek link):
+  // read the folder from the worker itself instead of leaving the bar empty.
+  if (!peekSessionDir) _peekDirFetchLate(openIdentity);
   // If we don't yet know this session's branch (cold load / new session), fetch
   // it now so the badge appears promptly instead of after the next 20s cycle.
   if (peekSessionDir && !(gitInfo[peekSession] || {}).branch) { _gitBranchesLast = 0; _fetchGitBranches(sessions); }
