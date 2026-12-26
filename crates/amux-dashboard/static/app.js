@@ -111106,7 +111106,14 @@ async function _facAsk(id) {
 }
 
 // A setting changes the factory's record, and the rhythm its schedule.
-async function _facSet(id, key, value) {
+// One change at a time: a second change made while the first was still saving was
+// compared with the old value, so the worker was not told about it.
+let _facSetting = Promise.resolve();
+function _facSet(id, key, value) {
+  _facSetting = _facSetting.then(() => _facSetNow(id, key, value));
+  return _facSetting;
+}
+async function _facSetNow(id, key, value) {
   const f = _fac.list.find(x => x.id === id);
   if (!f) return;
   const meta = Object.assign({}, f);
@@ -111131,7 +111138,8 @@ async function _facSet(id, key, value) {
       await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text, record_history: true }) });
     }
     await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
-    Object.assign(f, meta);
+    // The list may have been read again while this saved.
+    Object.assign(_fac.list.find(x => x.id === id) || f, meta);
     showToast('Saved');
   } catch (e) { showToast('Not saved: ' + e.message); }
 }

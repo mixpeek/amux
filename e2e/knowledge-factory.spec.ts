@@ -147,6 +147,14 @@ test('a new person starts the five factories, sees each result and ask in one pl
     expect(JSON.stringify(sched)).toContain('.last-run');
     await details(page);
     await page.locator('.fac-settings summary').click();
+    // Slow answers to each save, so the next change is made while this one is still saving.
+    const slowSave = async (r: any) => {
+      if (r.request().method() !== 'PUT') return r.fallback();
+      const response = await r.fetch();
+      await new Promise(done => setTimeout(done, 1500));
+      await r.fulfill({ response });
+    };
+    await page.route('**/api/file', slowSave);
     await page.locator('#fac-approvals').selectOption('never');
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).approvals).toBe('never');
     // And back: the worker is told it may draft again, each one held for an OK.
@@ -155,6 +163,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
     await page.locator('#fac-approvals').selectOption('hold');
     expect((await told).ok(), 'the worker is told it may draft again').toBe(true);
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).approvals).toBe('hold');
+    await page.unroute('**/api/file', slowSave);
     const d = page.locator('.fac-side-btn');
     if (await d.isVisible()) await d.click();
     await page.locator('#fac-ask-input').fill('Rerun this week with the new export');
