@@ -8,6 +8,8 @@ Server: `crates/amux-server/src/api/pipelines.rs` (the join), `pipelines_data.rs
 record). Dashboard: `_pipe*` in `app.js`. It keeps no record of its own. It joins what the land
 gate, the merge queues, git, the builder and GitHub already record.
 
+The plan for where stages run, images and the whole release: [`pipeline-placement.md`](pipeline-placement.md).
+
 ## The unit is a change
 
 Owner, 2026-12-25: "at a high level, see the progress in the lifecycle of every change that we've
