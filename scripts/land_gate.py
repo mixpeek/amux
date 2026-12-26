@@ -542,9 +542,36 @@ def checkout(repo, tree, ref):
     git(tree, "clean", "-fdq", "-e", "node_modules", "-e", "target", timeout=600)
 
 
+def clear_unfinished(tree):
+    """Drop what a gate killed while composing left in its checkout. `reset
+    --hard` clears a stopped cherry-pick only when it was of one commit: of
+    several, git keeps .git/sequencer, and every later pick there answers "a
+    cherry-pick or revert is already in progress". On 2026-12-25 that was
+    reported as a conflict of a 13-commit change that rebases cleanly. A git
+    killed mid-write also leaves its lock file, which fails the reset itself.
+    The caller has claimed the tree and compose's git holds the claim too
+    (its inherited lock), so nothing alive owns what this removes."""
+    if not os.path.exists(os.path.join(tree, ".git")):
+        return []
+    gd = git(tree, "rev-parse", "--absolute-git-dir").strip()
+    found = [n for n in ("index.lock", "HEAD.lock", "CHERRY_PICK_HEAD", "sequencer") if os.path.exists(os.path.join(gd, n))]
+    for n in found:
+        if n.endswith(".lock"):
+            os.unlink(os.path.join(gd, n))
+    if "sequencer" in found or "CHERRY_PICK_HEAD" in found:
+        sh(["git", "-C", tree, "cherry-pick", "--quit"])
+        left = os.path.join(gd, "sequencer")
+        if os.path.isdir(left):  # a folder killed before it was filled is not one --quit knows
+            shutil.rmtree(left)
+    if found:
+        log("verdict=land_gate_compose_cleared left=%s tree=%s lane=%s" % (",".join(found), os.path.basename(tree), lane() or "human"))
+    return found
+
+
 def compose(repo, tree, base, head, main):
     """origin/main with the change's commits replayed on it, hooks off. The
     result's commits are new; their trees are what lands."""
+    clear_unfinished(tree)
     if sh(["git", "-C", repo, "merge-base", "--is-ancestor", main, head]).returncode == 0:
         # Straight to head: by way of main, a file the last check left as it is in head was
         # written twice, and its new mtime made cargo compile it again.
@@ -565,13 +592,27 @@ def compose(repo, tree, base, head, main):
             len(mine) - len(picks), len(picks), main[:12], lane() or "human"))
     if not picks:
         return git(tree, "rev-parse", "HEAD").strip()
-    r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "cherry-pick", "--allow-empty",
-            "--keep-redundant-commits", *picks], timeout=600)
+
+    def replay(*a):
+        """One git command of the replay. It inherits this gate's claim on the tree: one that
+        outlives a killed gate keeps the tree claimed, so the next gate takes another. No
+        background maintenance, which would inherit it too; and git's own words, read below."""
+        cmd = ["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "-c", "core.editor=true", "-c", "gc.auto=0",
+               "-c", "maintenance.auto=false", *a]
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=600, pass_fds=[f.fileno() for f in _held],
+                                  env=dict(os.environ, LC_ALL="C"))
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(cmd, -1, "", "the replay did not end in 600 s")
+
+    def under_way(what):
+        return os.path.exists(os.path.join(git(tree, "rev-parse", "--absolute-git-dir").strip(), what))
+    r = replay("cherry-pick", "--allow-empty", "--keep-redundant-commits", *picks)
     conf, kept, turns = regen_conf(repo, main), set(), 0
     while r.returncode != 0:
         turns += 1
         files = [f for f in git(tree, "diff", "--name-only", "--diff-filter=U", check=False).splitlines() if f]
-        if files and all(is_generated(f, conf) for f in files) and turns <= len(picks):
+        if r.returncode > 0 and files and all(is_generated(f, conf) for f in files) and turns <= len(picks):
             # Main's copy for now, as amux land's replay keeps; rendered from the whole result below.
             for f in files:
                 if sh(["git", "-C", tree, "checkout", "--ours", "--", f]).returncode:
@@ -579,18 +620,23 @@ def compose(repo, tree, base, head, main):
                 else:
                     git(tree, "add", "--", f)
             kept |= set(files)
-            r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "-c", "core.editor=true", "cherry-pick",
-                    "--continue"], timeout=600)
-            if r.returncode and not git(tree, "diff", "--name-only", "--diff-filter=U", check=False).strip() \
-                    and sh(["git", "-C", tree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).returncode == 0:
+            r = replay("cherry-pick", "--continue")
+            if r.returncode > 0 and not git(tree, "diff", "--name-only", "--diff-filter=U", check=False).strip() \
+                    and under_way("CHERRY_PICK_HEAD"):
                 # Nothing else was in that commit, so git asks whether to keep it empty.
-                sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "--no-edit"])
-                r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "-c", "core.editor=true", "cherry-pick",
-                        "--continue"], timeout=600)
-                if r.returncode and sh(["git", "-C", tree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).returncode:
-                    r = sh(["true"])  # that was the last one
+                r = replay("commit", "-q", "--allow-empty", "--no-edit")
+                if r.returncode == 0 and under_way("sequencer"):  # else that was the last one
+                    r = replay("cherry-pick", "--continue")
             continue
-        sh(["git", "-C", tree, "cherry-pick", "--abort"])
+        # Only a commit git tried to apply and could not is the change's conflict.
+        if r.returncode < 0 or "could not apply" not in r.stderr:
+            why = (r.stderr or r.stdout)[-600:]
+            clear_unfinished(tree)
+            log("verdict=land_gate_compose_unfinished rc=%d main=%s lane=%s error=%s" % (
+                r.returncode, main[:12], lane() or "human", json.dumps(why[-300:])))
+            raise RuntimeError("the gate could not replay the change on origin/main %s; this says nothing about the change. "
+                               "Run it again.\n%s" % (main[:12], why))
+        replay("cherry-pick", "--abort")
         log("verdict=land_gate_compose_conflict files=%s main=%s lane=%s" % (
             ",".join(files[:10]) or "-", main[:12], lane() or "human"))
         raise RuntimeError("the change conflicts with origin/main %s in %s; rebase and run again.\n%s"

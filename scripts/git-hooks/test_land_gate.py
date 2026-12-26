@@ -325,6 +325,7 @@ def main():
     pool_decides_the_ci_line(tmp)
     the_gate_drops_its_test_programs(tmp)
     compose_replays_like_rebase(tmp)
+    compose_survives_a_killed_gate(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
@@ -1388,6 +1389,142 @@ def compose_replays_like_rebase(tmp):
     finally:
         lg.LOG = saved
 
+
+def compose_survives_a_killed_gate(tmp):
+    """A gate killed while it replays several commits leaves a half-done
+    cherry-pick in its checkout. The next gate there clears it, and never calls
+    it a conflict of the change (2026-12-25, 13 commits that rebase cleanly)."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import signal
+    import land_gate as lg
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    repo, trees, mark = (os.path.join(tmp, n) for n in ("killed-repo", "killed-trees", "killed-mark"))
+
+    def g(*a, cwd=None, ok=True):
+        return subprocess.run(["git", "-C", cwd or repo, *a], check=ok, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(name, text, msg):
+        open(os.path.join(repo, name), "w").write(text)
+        g("add", "-A"); g("commit", "-qm", msg)
+        return g("rev-parse", "HEAD")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    g("config", "user.name", "t"); g("config", "user.email", "t@t")
+    # A merge of `f` waits here while `mark` exists, so the kill lands inside the replay.
+    g("config", "merge.slow.driver", "if [ -e '%s' ]; then ps -o args= -p $PPID > '%s'; sleep 60; fi; git merge-file %%A %%O %%B" % (mark, mark))
+    open(os.path.join(repo, ".gitattributes"), "w").write("f merge=slow\n")
+    body = ["line %d" % i for i in range(20)]
+    # `gen` is rendered from src/, so two changes conflict in it and the replay goes on (--continue).
+    os.makedirs(os.path.join(repo, "src")); os.makedirs(os.path.join(repo, ".amux"))
+    open(os.path.join(repo, ".amux", "land.conf"), "w").write(
+        "[amux]\n\tlandRegenerable = gen\n\tlandRegenerateInput = src\n\tlandRegenerate = cat src/* > gen\n")
+    for n in ("src/a", "gen"):
+        open(os.path.join(repo, n), "w").write("a\n")
+    base = commit("f", "\n".join(body) + "\n", "base")
+    open(os.path.join(repo, "src", "m"), "w").write("m\n"); open(os.path.join(repo, "gen"), "w").write("a\nm\n")
+    main_ = commit("f", "\n".join(["top"] + body[1:]) + "\n", "main moves the top of f")
+    g("checkout", "-q", "--detach", base)
+    commit("g", "1\n", "one")
+    commit("f", "\n".join(body[:-1] + ["end"]) + "\n", "two")
+    head = commit("h", "3\n", "three")
+    # The same, after a commit of its own to the generated file and one that is that file alone.
+    g("checkout", "-q", "--detach", base)
+    open(os.path.join(repo, "src", "b"), "w").write("b\n"); commit("gen", "a\nb\n", "generated")
+    empty_last = commit("gen", "a\nb \n", "generated, and nothing else")
+    g("cherry-pick", "%s..%s" % (base, head))
+    regen = g("rev-parse", "HEAD")
+    g("checkout", "-q", "main")
+    gate = lambda head: ("import sys; sys.path.insert(0, %r); import land_gate as lg; lg.LOG = %r; n = lg.claim_tree('k'); "
+            "lg.compose(%r, lg.gate_tree(n), %r, %r, %r)" % (
+                os.path.join(ROOT, "scripts"), os.path.join(tmp, "killed.log"), repo, base, head, main_))
+
+    def kill_mid_compose(whole_group, sig=signal.SIGKILL, head=head):
+        open(mark, "w").close()
+        p = subprocess.Popen([sys.executable, "-c", gate(head)], env=dict(env, AMUX_LAND_GATE_TREES=trees), start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(600):
+            if os.path.exists(mark) and os.path.getsize(mark):
+                break
+            time.sleep(0.1)
+        (os.killpg if whole_group else os.kill)(p.pid, sig)
+        p.wait()
+        return p.pid
+    saved = lg.LOG, os.environ.get("AMUX_LAND_GATE_TREES"), list(lg._held)
+    lg.LOG = os.path.join(tmp, "killed.log")
+    os.environ["AMUX_LAND_GATE_TREES"] = trees
+    want = ("top", "end", "1", "3")
+
+    def composed(tree, head=head, more=()):
+        try:
+            c = lg.compose(repo, tree, base, head, main_)
+        except RuntimeError as e:
+            return str(e)[:200]
+        f = g("show", c + ":f").splitlines()
+        return f[0], f[-1], g("show", c + ":g"), g("show", c + ":h"), *(g("show", c + ":" + n) for n in more)
+    try:
+        # A TERM lets git remove its lock files; a KILL leaves them, and the reset itself then fails.
+        for name, sig in (("term", signal.SIGTERM), ("kill", signal.SIGKILL)):
+            kill_mid_compose(True, sig)
+            os.unlink(mark)
+            tree = lg.gate_tree("k")
+            gd = g("rev-parse", "--absolute-git-dir", cwd=tree)
+            check("compose cut by %s: the half-done cherry-pick is really there" % name, os.path.isdir(os.path.join(gd, "sequencer")), True)
+            check("compose cut by %s: its checkout is free again" % name, lg.claim_tree("k"), "k")
+            check("compose cut by %s: the next gate there composes the whole change" % name, composed(tree), want)
+            said = open(lg.LOG).read() if os.path.exists(lg.LOG) else ""
+            check("compose cut by %s: what it cleared is logged, and no conflict" % name,
+                  ("verdict=land_gate_compose_cleared" in said, "land_gate_compose_conflict" in said), (True, False))
+            while len(lg._held) > len(saved[2]):
+                lg._held.pop().close()
+        # Killed in a --continue, after a conflict in a generated file was settled.
+        kill_mid_compose(True, head=regen)
+        check("compose cut in a --continue: that is where it was", "cherry-pick --continue" in open(mark).read(), True)
+        os.unlink(mark)
+        tree = lg.gate_tree("k")
+        gd = g("rev-parse", "--absolute-git-dir", cwd=tree)
+        check("compose cut in a --continue: the half-done cherry-pick is really there", os.path.isdir(os.path.join(gd, "sequencer")), True)
+        check("compose cut in a --continue: its checkout is free again", lg.claim_tree("k"), "k")
+        check("compose cut in a --continue: the next gate composes it all and renders the file",
+              composed(tree, regen, ("gen",)), want + ("a\nb\nm",))
+        check("compose cut in a --continue: no conflict is logged", "land_gate_compose_conflict" in open(lg.LOG).read(), False)
+        while len(lg._held) > len(saved[2]):
+            lg._held.pop().close()
+        c = lg.compose(repo, lg.gate_tree("k"), base, empty_last, main_)
+        check("a last commit left empty by the settled file ends the replay, with every commit in it",
+              (g("rev-list", "--count", main_ + ".." + c + "~1"), g("show", c + ":src/b"), g("show", c + ":gen")), ("2", "b", "a\nb\nm"))
+        # And that git keeps the checkout as well when only its gate dies.
+        pid = kill_mid_compose(False, head=regen)
+        check("killed gate, live --continue: the next gate takes another checkout",
+              ("cherry-pick --continue" in open(mark).read(), lg.claim_tree("k")), (True, "k-2"))
+        os.unlink(mark)
+        os.killpg(pid, signal.SIGKILL)
+        while len(lg._held) > len(saved[2]):
+            lg._held.pop().close()
+        for _ in range(100):  # the kill takes a moment to give the claim back
+            if lg.claim_tree("k") == "k":
+                break
+            lg._held.pop().close(); time.sleep(0.1)
+        while len(lg._held) > len(saved[2]):
+            lg._held.pop().close()
+        # Only the gate dies; its git goes on. The checkout is still that git's.
+        pid = kill_mid_compose(False)
+        check("killed gate, live cherry-pick: the next gate takes another checkout", lg.claim_tree("k"), "k-2")
+        os.unlink(mark)
+        check("killed gate, live cherry-pick: and composes the whole change there", composed(lg.gate_tree("k-2")), want)
+        os.killpg(pid, signal.SIGKILL)
+        # A replay git refuses to start is the gate's trouble, never the change's.
+        real, lg.clear_unfinished = lg.clear_unfinished, lambda tree: []
+        try:
+            os.makedirs(os.path.join(g("rev-parse", "--absolute-git-dir", cwd=lg.gate_tree("k-2")), "sequencer"))
+            got = composed(lg.gate_tree("k-2"))
+        finally:
+            lg.clear_unfinished = real
+        check("an unfinished cherry-pick is never reported as a conflict of the change",
+              ("conflicts with" in got, "says nothing about the change" in got), (False, True))
+    finally:
+        while len(lg._held) > len(saved[2]):
+            lg._held.pop().close()
+        lg.LOG = saved[0]
+        os.environ.pop("AMUX_LAND_GATE_TREES") if saved[1] is None else os.environ.update(AMUX_LAND_GATE_TREES=saved[1])
 
 
 if __name__ == "__main__":
