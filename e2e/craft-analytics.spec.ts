@@ -37,6 +37,7 @@ test('a site sends events and the owner reads them, saves a funnel and flips a f
   await expect(page.locator('.ck-stat', { hasText: 'Visitors' }).locator('b')).toHaveText('1');
   await expect(page.locator('.ck-card', { hasText: 'Pages' }).last()).toContainText('/pricing');
   await expect(page.locator('.ck-chart')).toHaveCount(1);
+  expect(await page.locator('.ck-chart').evaluate(c => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll('.ck-tick')].filter(t => t.getBoundingClientRect().right > r.right + 1).map(t => t.textContent); }), 'no label is cut at the edge').toEqual([]);
   await page.screenshot({ path: info.outputPath('web.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing pushes the page sideways').toBe(true);
 

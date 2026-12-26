@@ -78,7 +78,7 @@
     const g = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'ck-chart', role: 'img', 'aria-label': (o.label || 'Chart') + ': ' + list.map(q => q.name).join(', ') });
     for (const v of bottom < 0 ? [bottom, 0, top] : [0, top / 2, top]) g.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'ck-base' : 'ck-gridline' }), s('text', { x: L - 8, y: y(v) + 4, class: 'ck-tick', 'text-anchor': 'end' }, num(v)));
     const every = Math.ceil(n / Math.floor(W / 100));
-    idx.forEach(i => { if (i % every === 0) g.append(s('text', { x: x(i), y: H - 6, class: 'ck-tick', 'text-anchor': 'middle' }, labels[i])); });
+    idx.forEach(i => { if (i % every === 0) { const last = i && x(i) > W - 24; g.append(s('text', { x: last ? W : x(i), y: H - 6, class: 'ck-tick', 'text-anchor': last ? 'end' : 'middle' }, labels[i])); } });
     if (o.stack || o.bars) {
       const up = idx.map(() => 0), dn = idx.map(() => 0), w = Math.min(o.stack ? 36 : 28, band * 0.8 / (o.stack ? 1 : list.length));
       list.forEach((q, k) => q.data.forEach((v, i) => {
