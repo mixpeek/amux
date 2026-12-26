@@ -150,6 +150,11 @@ pub fn recorded(dir: &Path) -> Vec<String> {
     records(dir).into_iter().map(|r| r.1).collect()
 }
 
+/// The process of one terminal, by its record.
+pub fn pid(dir: &Path, name: &str) -> Option<i32> {
+    std::fs::read_to_string(record(dir, name)).ok()?.split_once(' ')?.0.parse().ok()
+}
+
 /// The terminals whose process runs, whether or not they answer.
 pub fn living(dir: &Path) -> Vec<String> {
     records(dir).into_iter().filter(|(p, _)| alive(*p)).map(|r| r.1).collect()

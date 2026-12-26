@@ -21,7 +21,7 @@ pub struct Out { pub code: u8, pub out: Vec<u8>, pub err: Vec<u8> }
 fn good(out: impl Into<Vec<u8>>) -> Out { Out { code: 0, out: out.into(), err: vec![] } }
 fn fail(err: impl std::fmt::Display) -> Out { Out { code: 1, out: vec![], err: format!("{err}\n").into_bytes() } }
 
-type Env = BTreeMap<String, String>;
+pub type Env = BTreeMap<String, String>;
 
 /// The folder a command line and its environment name. `-S`/`-L`, `$TMUX_TMPDIR`
 /// and `$RMUX_DIR` are separate sets of terminals, as they are separate
@@ -275,7 +275,16 @@ fn single(dir: &Path, said: &Path, is_fleet: bool, a: &[String], env: &Env, inpu
             let tx = tx.clone();
             s.spawn(move || {
                 let got = call(dir, n, &["display-message", "-p", f], Duration::from_secs(2));
-                let line = match got { Ok((0, b)) => Some(b), _ => { crate::say!("rmux: {n} did not answer"); None } };
+                let line = match got {
+                    Ok((0, b)) => { remember(dir, n, f, &b); Some(b) }
+                    Err(e) if slow(&e) => {
+                        // Running and only slow. Left out, it reads as stopped to whoever asked.
+                        let b = if f == "#{session_name}" { Some(format!("{n}\n").into_bytes()) } else { remembered(dir, n, f) };
+                        crate::say!("rmux: {n} did not answer in time verdict={}", if b.is_some() { "listed_from_last_answer" } else { "left_out_of_list" });
+                        b
+                    }
+                    _ => { crate::say!("rmux: {n} did not answer"); None }
+                };
                 if tx.send((i, line)).is_err() { crate::say!("rmux: nobody waits for {n}"); }
             });
         });
@@ -364,12 +373,38 @@ fn asleep(dir: &Path, said: &Path, n: Nap, a: &[String], env: &Env) -> Out {
     }
 }
 
+/// Connected, and no answer in time: the terminal is there, and slow or stopped.
+fn slow(e: &std::io::Error) -> bool { matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) }
+
+type Said = std::collections::HashMap<(PathBuf, String, String), (std::time::Instant, i32, Vec<u8>)>;
+/// What each terminal last said in a list, for the times it is too slow to say it again.
+static SAID: std::sync::Mutex<Option<Said>> = std::sync::Mutex::new(None);
+const SAID_FOR: Duration = Duration::from_secs(120);
+
+fn remember(dir: &Path, name: &str, f: &str, line: &[u8]) {
+    let Some(pid) = crate::pid(dir, name) else { return };
+    let mut g = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(Said::new);
+    if m.len() > 4000 { m.retain(|_, v| v.0.elapsed() < SAID_FOR); }
+    m.insert((dir.into(), name.into(), f.into()), (std::time::Instant::now(), pid, line.to_vec()));
+}
+
+/// Only of the same process: a terminal started again under the name has said nothing yet.
+fn remembered(dir: &Path, name: &str, f: &str) -> Option<Vec<u8>> {
+    let pid = crate::pid(dir, name)?;
+    let g = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, of, line) = g.as_ref()?.get(&(dir.to_path_buf(), name.to_string(), f.to_string()))?;
+    (*of == pid && at.elapsed() < SAID_FOR).then(|| line.clone())
+}
+
 fn ask(dir: &Path, name: &str, a: &[String]) -> Out {
     let args: Vec<&str> = a.iter().map(String::as_str).collect();
     match call(dir, name, &args, ANSWER) {
         Ok((0, b)) => good(b),
         Ok((c, b)) => Out { code: c, out: vec![], err: [&b[..], b"\n"].concat() },
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => fail(format!("can't find session: {name}")),
+        // It took the connection, so it exists, which is all this asks.
+        Err(e) if a[0] == "has-session" && slow(&e) => good(""),
         Err(e) => fail(format!("{name} did not answer: {e}")),
     }
 }

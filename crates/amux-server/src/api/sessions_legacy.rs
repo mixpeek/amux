@@ -837,7 +837,7 @@ pub async fn task_history(
     let who = name.clone();
     let rows = state.store.read_async(move |c| {
         let mut st = c.prepare(
-            "SELECT ts, data FROM session_events WHERE type='task.renamed' AND session=?1 ORDER BY id DESC LIMIT ?2",
+            "SELECT ts, data FROM session_events WHERE type='task.renamed' AND session=?1 ORDER BY ts DESC, id DESC LIMIT ?2",
         )?;
         let out = st.query_map(rusqlite::params![who, limit], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)))?
             .flatten()

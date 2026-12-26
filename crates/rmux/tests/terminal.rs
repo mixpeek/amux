@@ -54,6 +54,35 @@ fn gone(pid: &str) -> bool {
     (0..200).any(|_| { std::thread::sleep(Duration::from_millis(20)); !rmux::alive(pid.parse().unwrap()) })
 }
 
+/// Under load a terminal can miss the 2 s a list waits. It was left out with exit 0, and
+/// amux read a running worker as stopped (2026-12-26). A paused process is that, on demand.
+#[test]
+fn a_terminal_too_slow_to_answer_is_still_listed_as_running() {
+    let t = Set::new("slow");
+    for n in ["quick", "slow"] { t.ok(&["new-session", "-d", "-s", n, "/bin/sh"]); }
+    let env: rmux::front::Env = [("TMUX_TMPDIR".to_string(), t.dir.to_string_lossy().into_owned())].into();
+    // The server asks from one process that stays, so it can remember.
+    let ask = |f: &str| {
+        let o = rmux::front::run(&["list-sessions".into(), "-F".into(), f.into()], &env, &mut Vec::new);
+        String::from_utf8(o.out).unwrap()
+    };
+    let before = ask("#{session_name} #{session_created} #{pane_pid}");
+    assert_eq!(before.lines().count(), 2, "{before}");
+    let pid = rmux::pid(&t.folder(), "slow").unwrap();
+    // SAFETY: pauses and resumes this test's own process.
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    let names = t.ok(&["list-sessions", "-F", "#{session_name}"]);
+    let again = ask("#{session_name} #{session_created} #{pane_pid}");
+    let has = t.out(&["has-session", "-t", "=slow"]).status.success();
+    let not = t.out(&["has-session", "-t", "=nobody"]).status.success();
+    unsafe { libc::kill(pid, libc::SIGCONT) };
+    assert_eq!(names, "quick\nslow\n");
+    assert_eq!(again, before, "the last answer stands in");
+    assert!(has && !not, "a slow one exists, one that never was does not");
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    t.until("a dead terminal to leave the list", || ask("#{session_name} #{session_created} #{pane_pid}").lines().count() == 1);
+}
+
 /// tmux's three names for one set of terminals are one set here too, and so is `$TMUX`.
 #[test]
 fn a_label_a_folder_and_a_socket_path_name_the_same_terminals() {

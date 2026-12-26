@@ -200,7 +200,7 @@ pub fn decide(prev: Option<&(String, String)>, status: &str, decided_by: &str) -
 fn coalesce_row(c: &Connection, session: &str, decided_by: &str, now: f64) -> rusqlite::Result<bool> {
     let row: Option<(i64, String)> = c
         .query_row(
-            "SELECT id, data FROM session_events WHERE type=?1 AND session=?2 ORDER BY id DESC LIMIT 1",
+            "SELECT id, data FROM session_events WHERE type=?1 AND session=?2 ORDER BY ts DESC, id DESC LIMIT 1",
             rusqlite::params![EVENT, session],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

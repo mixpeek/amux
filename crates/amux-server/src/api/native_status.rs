@@ -509,8 +509,13 @@ fn session_event(from: &str, to: &str, report: Value) -> (amux_core::revision::M
     }
 }
 
+/// Ordered as `idx_sev_session_type_ts` is. Ordered by `id` alone, SQLite walked every
+/// worker's status events to find one quiet worker's: 11 s per worker list warm, 113 s
+/// cold, and every page that asks about a worker got a 503 (2026-12-26).
+const HISTORY: &str = "SELECT data FROM session_events WHERE session=?1 AND type='session.native_status' ORDER BY ts DESC, id DESC LIMIT 50";
+
 pub(crate) fn history(conn: &rusqlite::Connection, name: &str) -> Vec<Value> {
-    let Ok(mut statement) = conn.prepare("SELECT data FROM session_events WHERE session=?1 AND type='session.native_status' ORDER BY id DESC LIMIT 50") else { return vec![]; };
+    let Ok(mut statement) = conn.prepare_cached(HISTORY) else { return vec![]; };
     let Ok(rows) = statement.query_map([name], |r| r.get::<_, String>(0)) else {
         return vec![];
     };
@@ -846,6 +851,27 @@ mod tests {
         assert_eq!(next["by_type"]["lock_budget_exceeded"], 1);
         f.write_all(b"\"}\n").unwrap();
         assert_eq!(super::observer_error_census(dir.path()).unwrap()["by_type"]["partial"], 1);
+    }
+
+    /// The worker list asks this for every Home worker. By `id` it read the whole fleet's
+    /// status events to find a quiet worker's few: 113 s a list, 503s on every page.
+    #[test]
+    fn a_quiet_workers_status_is_found_without_reading_the_fleets() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("t.db")).unwrap();
+        store.write(|c| {
+            for i in 0..300 {
+                let who = if i % 100 == 0 { "quiet" } else { "busy" };
+                c.execute("INSERT INTO session_events(ts,session,type,data) VALUES(?1,?2,'session.native_status',?3)",
+                    rusqlite::params![i as f64, who, format!("{{\"n\":{i}}}")])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let c = store.read().unwrap();
+        let n: Vec<_> = super::history(&c, "quiet").iter().map(|v| v["n"].clone()).collect();
+        assert_eq!(n, [200, 100, 0], "newest first, and only its own");
+        let plan: String = c.query_row(&format!("EXPLAIN QUERY PLAN {}", super::HISTORY), ["quiet"], |r| r.get(3)).unwrap();
+        assert!(plan.contains("(session=? AND type=?)"), "{plan}");
     }
 
     /// An unchanged state is recorded as a bare update; only a real transition
