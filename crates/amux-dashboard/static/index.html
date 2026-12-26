@@ -884,7 +884,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico" data-ic="list"></span><span class="tab-lbl">Logs</span></button>
   <button id="tab-messages" onclick="switchView('messages')"><span class="tab-ico" data-ic="mail"></span><span class="tab-lbl">Messages</span></button>
   <button id="tab-skills" onclick="switchView('skills')"><span class="tab-ico" data-ic="wrench"></span><span class="tab-lbl">Skills</span></button>
-  <button id="tab-draw" onclick="switchView('draw')"><span class="tab-ico" data-ic="pencil"></span><span class="tab-lbl">Draw</span></button>
   <button id="tab-sql" onclick="switchView('sql')"><span class="tab-ico" data-ic="table-2"></span><span class="tab-lbl">Database</span></button>
   <button id="tab-map" onclick="switchView('map')"><span class="tab-ico" data-ic="map-pin"></span><span class="tab-lbl">Map</span></button>
   <button id="tab-metrics" onclick="switchView('metrics')"><span class="tab-ico" data-ic="trending-up"></span><span class="tab-lbl">Metrics</span></button>
@@ -3270,7 +3269,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 
-<!-- Draw tab: freehand diagrams on Excalidraw, saved as .excalidraw files in a
+<!-- Draw, opened from Craft: freehand diagrams on Excalidraw, saved as .excalidraw files in a
      folder you choose. The editor bundle (static/vendor/draw, built by
      scripts/build-draw.mjs) loads the first time this tab opens. -->
 <div id="draw-view" class="draw-view" style="display:none;">
@@ -3294,6 +3293,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="draw-lib-scrim" id="draw-lib-scrim" onclick="_drawToggleLib(false)"></div>
   <section class="draw-main">
     <header class="draw-head">
+      <button class="draw-icon-btn" id="draw-back" onclick="_drawToCraft()" aria-label="Back to Craft" title="Back to Craft"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
       <button class="draw-icon-btn draw-lib-open" id="draw-lib-open" onclick="_drawToggleLib(true)" aria-label="Show library" title="Library"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
       <div class="draw-title-wrap">
         <div class="draw-title-row">

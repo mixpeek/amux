@@ -15835,7 +15835,7 @@ async function _viewLand() {
     } catch (e) { console.warn('[view] home app not opened', e); }
     return false;
   }
-  if (!document.getElementById('tab-' + h)) return false;
+  if (!document.getElementById('tab-' + _tabOfView(h))) return false;
   switchView(h);
   return true;
 }
@@ -58300,9 +58300,12 @@ function _wsMenu(e) {
   m.querySelector('[data-act]').focus();
   document.addEventListener('click', _wsMenuAway, true);
 }
+// Draw is part of Craft (owner, 2026-12-25): it has no tab of its own, so Craft's stands for it.
+// Its view, its links (#view=draw) and a saved screen on it still open.
+function _tabOfView(view) { return view === 'draw' ? 'craft' : view; }
 function _pageTitleSync(view) {
   const el = document.getElementById('page-title'), tab = document.querySelector('#tab-' + view + ' .tab-lbl');
-  if (el) el.textContent = tab ? tab.textContent.trim() : '';
+  if (el) el.textContent = tab ? tab.textContent.trim() : _tabOfView(view) !== view ? _navTabLabel(view) : '';
 }
 (function navSideWatch() {
   const go = () => { _pageTitleSync(activeView); _navSideSync(); addEventListener('resize', _navSideSync); new MutationObserver(_navSideSync).observe(document.body, { attributes: true, attributeFilter: ['class'] }); };
@@ -58327,7 +58330,7 @@ function switchView(view) {
   // saved screen never adds a tab by itself (see _homeBootChoice).
   // Not in a view somebody chose: there the tab shows while it is open (app.css .active) and
   // their bar stays as they set it.
-  if (window._homeChoiceSettled && document.body.classList.contains('intent-simple') && !_view.home) _tabsShowAdd(view);
+  if (window._homeChoiceSettled && document.body.classList.contains('intent-simple') && !_view.home) _tabsShowAdd(_tabOfView(view));
   _navVisit('view', view, ((document.querySelector('[id^="tab-"][onclick*="switchView(\'' + view + '\')"]') || {}).textContent || view)
     .replace(/[^\p{L}\p{N} &'-]/gu, ' ').replace(/\s+/g, ' ').trim());
   // Explicit navigation supersedes a pending restore of an older worker.
@@ -58373,7 +58376,7 @@ function switchView(view) {
     const ve = document.getElementById(domId + '-view');
     if (ve) ve.style.display = view === name ? (display || '') : 'none';
     const te = document.getElementById('tab-' + name);
-    if (te) te.classList.toggle('active', view === name);
+    if (te) te.classList.toggle('active', _tabOfView(view) === name);
   }
   if (view !== 'record') _recChatLeave();
   // Disk is Metrics on its Disk tab: the same page and the same row of tabs,
@@ -72771,7 +72774,7 @@ function exitGridMode() {
   }
   gv.classList.remove('active');
   document.getElementById('tab-grid')?.classList.remove('active');
-  document.getElementById('tab-' + (activeView || 'workers')).classList.add('active');
+  document.getElementById('tab-' + _tabOfView(activeView || 'workers')).classList.add('active');
 }
 
 function _renderGridChips() {
@@ -79541,7 +79544,7 @@ async function _handleDeeplink(hash) {
     // try/catch here SWALLOWED that throw and the deeplink silently no-oped —
     // the same half-boot trap _restoreScreen's own comment documents.
     const tryView = (attempt) => {
-      if (document.getElementById('grid-view') && document.getElementById('tab-' + v)) {
+      if (document.getElementById('grid-view') && document.getElementById('tab-' + _tabOfView(v))) {
         if (document.getElementById('peek-overlay')?.classList.contains('active')) closePeek();
         if (document.getElementById('board-detail-overlay')?.classList.contains('active')) closeBoardDetail();
         let opened = false;
@@ -79954,7 +79957,7 @@ function _restoreScreen(bootHash) {
       // is the general case, not a notes special-case — any view we remove later
       // is stale in someone's localStorage the moment it ships.
       if (_v && _v.v && _v.v !== 'workers' && (Date.now() - (_v.ts || 0) < _UI_RESTORE_MAX_AGE)
-          && document.getElementById('tab-' + _v.v)) {
+          && document.getElementById('tab-' + _tabOfView(_v.v))) {
         try { switchView(_v.v); } catch(e) {}
         document.documentElement.classList.remove('boot-home-pending');
         window._homeChoiceSettled = true;
@@ -100416,7 +100419,13 @@ function _drawOpenPath(path) {
   _drawOpen(path);
 }
 
-// New drawing in a folder, from outside the Draw tab (Craft).
+// Back to Craft, on the drawings. An editor left open there keeps its unsaved work.
+function _drawToCraft() {
+  if (!_craft.edit && _craft.kind !== 'draw') { _craft.kind = 'draw'; _craft.path = ''; }
+  switchView('craft');
+}
+
+// New drawing in a folder, from Craft.
 function _drawNewFrom(dir) {
   const d = _drawS();
   if (!d.api) d.pendingNew = dir;   // the editor starts it once it is up

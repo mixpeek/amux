@@ -25,7 +25,6 @@ async function setTool(page: Page, type: string) {
 
 async function openDraw(page: Page) {
   await page.waitForFunction(() => typeof (window as unknown as Win).switchView === 'function');
-  await expect(page.locator('#tab-draw')).toHaveCount(1);
   await page.evaluate(() => (window as unknown as Win).switchView('draw'));
   await expect(page.locator('#draw-view')).toBeVisible();
   // The editor bundle loads lazily on first open, then the API arrives.

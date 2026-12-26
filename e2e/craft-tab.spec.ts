@@ -180,15 +180,30 @@ test('the controls are one row with room to tap', async ({ page }, info) => {
   }
 });
 
-test('Draw is a kind here: its folder lists drawings, and New starts one in the Draw tab', async ({ page }, info) => {
+test('Draw is a kind here: its folder lists drawings, and New starts one in the Draw editor', async ({ page }, info) => {
   await openCraft(page, info);
   await kind(page, 'Draw').click();
   await expect(page.locator('#craft-body h1')).toContainText('Draw');
   await page.locator('#craft-bar .craft-new').click();
   await expect(page.locator('#draw-view')).toBeVisible();
   await expect(page.locator('#draw-title')).toHaveValue(/^Untitled/, { timeout: 30000 });
+  // Draw has no tab of its own: Craft's stands for it.
+  await expect(page.locator('#tab-draw')).toHaveCount(0);
+  await expect(page.locator('#tab-craft')).toHaveClass(/active/);
   // Back in Craft, the kind is where it was left.
-  await page.evaluate(() => (window as any).switchView('craft'));
+  await page.locator('#draw-back').click();
+  await expect(page.locator('#craft-body h1')).toContainText('Draw');
+});
+
+test('Draw has no tab, and a link to it or a reload on it still opens it', async ({ page }, info) => {
+  await openCraft(page, info);
+  expect(await page.evaluate(() => (window as any).eval("ALL_TABS.some(t => t.id === 'draw')"))).toBe(false);
+  await page.goto('/#view=draw');
+  await page.reload();
+  await expect(page.locator('#draw-view')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#tab-craft')).toHaveClass(/active/);
+  // From a link, Back lands on the drawings rather than Craft's home.
+  await page.locator('#draw-back').click();
   await expect(page.locator('#craft-body h1')).toContainText('Draw');
 });
 
