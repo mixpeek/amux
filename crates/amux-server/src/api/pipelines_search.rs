@@ -678,12 +678,13 @@ fn hit(d: &Doc, w: &Word, end: usize) -> Option<(i32, usize)> {
     Some((weight + i32::from(starts) * 15 + i32::from(starts && ends) * 25, part))
 }
 
-/// The words around a match, from the words as they were written where they are kept.
-fn snippet(d: &Doc, x: &Index, w: &Word, part: usize) -> Option<Value> {
+/// The words around a match, from the words as they were written where they are kept. `whole` as in
+/// `shown`: without it, only what was said to the change's own worker may be quoted.
+fn snippet(d: &Doc, x: &Index, w: &Word, part: usize, whole: bool) -> Option<Value> {
     let kept: String;
     let whole: &str = match part {
         0 | 4 | 5 | 6 => return None,
-        2 | ELSEWHERE => { kept = d.keys.iter().filter_map(|k| x.said.get(k)).map(|s| s.text.as_str()).find(|t| t.to_ascii_lowercase().contains(&w.text))?.to_string(); &kept }
+        2 | ELSEWHERE => { kept = d.keys.iter().filter_map(|k| x.said.get(k)).filter(|s| whole || s.worker == d.worker).map(|s| s.text.as_str()).find(|t| t.to_ascii_lowercase().contains(&w.text))?.to_string(); &kept }
         _ => d.part(part),
     };
     let low = whole.to_ascii_lowercase();
@@ -699,7 +700,7 @@ fn shown(d: &Doc, x: &Index, words: &[Word], end: usize, set: &Map<String, Value
     let mut why = Vec::new();
     for w in words {
         if let Some((_, part)) = hit(d, w, end) {
-            if let Some(s) = snippet(d, x, w, part).filter(|s| !why.contains(s)) {
+            if let Some(s) = snippet(d, x, w, part, whole).filter(|s| !why.contains(s)) {
                 why.push(s);
             }
         }
@@ -1136,6 +1137,19 @@ mod tests {
         let v = ask_as(&x, &Viewer::worker("cloud", false), "hidden words");
         assert_eq!(v["total"], json!(0));
         assert!(!ask_as(&x, &Viewer::worker("cloud", false), "fix").to_string().contains("hidden words"));
+    }
+
+    #[test]
+    fn a_match_is_quoted_from_a_message_the_viewer_may_read() {
+        // Both messages hold the word, and the one to another worker is cited first (land review F2, 12-26).
+        let rows = vec![row(commit(1, NOW - 50, "cloud", "fix: it", &["MSG-9", "MSG-7"], ""), "", "")];
+        let said = vec![asked(9, NOW - 100, "secret", "deploy the hidden words", ""), asked(7, NOW - 90, "cloud", "deploy it today", "")];
+        let x = build(Inputs { home: "/h".into(), now: NOW, workers: workers(), logs: vec![(Arc::new(Repo { name: "r".into(), ..Default::default() }), Arc::new(rows), true)], asked: said, ..Default::default() });
+        for viewer in [Viewer::worker("cloud", false), Viewer::worker("mobile-app", false)] {
+            let v = ask_as(&x, &viewer, "deploy").to_string();
+            assert!(v.contains("deploy it today") && !v.contains("hidden words"), "{v}");
+        }
+        assert!(ask_as(&x, &Viewer::everyone(), "deploy").to_string().contains("hidden words"), "the owner reads both");
     }
 
     #[test]
