@@ -1,40 +1,35 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1', RUSTC_BOOTSTRAP: '1' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  real:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false, fetch-depth: 200, filter: 'blob:none', ref: main }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true; sudo fallocate -l 10G /swap2; sudo chmod 600 /swap2; sudo mkswap /swap2 >/dev/null; sudo swapon /swap2
+          export CARGO_TARGET_DIR=$HOME/t; lscpu | grep "Model name" | sed 's/^/CPU /'
+          cat > /tmp/p.py <<'PY'
+          import json,re
+          r=[]; s=open("o.log",errors="replace").read()
+          for l in s.split("\n"):
+              m=re.search(r"time: (\{.*\})",l)
+              if m:
+                  try: d=json.loads(m.group(1)); r.append((d["time"],d["pass"]))
+                  except Exception: pass
+          r.sort(reverse=True); print("   PASSES"," ".join("%s=%.0f"%(p,t) for t,p in r[:15]))
+          for l in s.split("\n"):
+              if "[incremental]" in l and not re.search(r"completing|copy|garbage|session dir",l): print("   ",l[:200])
+              if l.startswith("error"): print("   ",l[:200])
+          PY
+          C() { local t=$(date +%s) rc=0; cargo rustc -p amux-server --lib --profile deploy -- -Ztime-passes -Ztime-passes-format=json -Zincremental-info > o.log 2>&1 || rc=$?; echo "RESULT $1 rc=$rc secs=$(( $(date +%s) - t ))"; python3 /tmp/p.py; }
+          p=28ef07e5d; git checkout -q --detach $p; C cold-$p
+          for c in 4538bc471 f7f2210ad 94b85fc9e 5d9ca8cbc 723e85b05; do git checkout -q --detach $c; C $c; done
+          # the same content under new file times, and the dashboard alone
+          git ls-files -z crates | xargs -0 touch; C times-only
+          echo "/* x */" >> crates/amux-dashboard/static/app.css; C dashboard-only
