@@ -2337,8 +2337,10 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Down arrow | `_wtKey` | onclick |
 | index.html | Escape | `_wtKey` | onclick |
 | index.html | Left arrow | `_wtKey` | onclick |
+| index.html | Paste | `_wtKey` | onclick |
 | index.html | Right arrow | `_wtKey` | onclick |
 | index.html | Shift Tab | `_wtKey` | onclick |
+| index.html | Show or hide the keyboard | `_wtKey` | onclick |
 | index.html | Slash | `_wtKey` | onclick |
 | index.html | Tab | `_wtKey` | onclick |
 | index.html | Up arrow | `_wtKey` | onclick |
@@ -2446,6 +2448,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | JSON | `exportPeekBoard` | onclick |
 | index.html | MD | `exportPeekBoard` | onclick |
 | app.js | {}); } catch (err) {} } } const r = _cssRect(m); | `f` | onclick |
+| app.js | b | `fn` | addEventListener |
 | app.js | {}); } catch (err) {} } } const r = _cssRect(m); | `fn` | onclick |
 | index.html | Tap to force update | `forceUpdate` | onclick |
 | app.js | board-columns | `function` | addEventListener |
@@ -2480,6 +2483,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Open in Mail | `showToast` | onclick |
 | app.js | showToast(\Copied\))&gt;Copy | `showToast` | onclick |
 | app.js | … | `state` | onclick |
+| app.js | latest | `stop` | addEventListener |
 | index.html | active-btn | `toggleActiveDropdown` | onclick |
 | index.html | Create or connect | `toggleAddMenu` | onclick |
 | index.html | + Add | `toggleAddServer` | onclick |

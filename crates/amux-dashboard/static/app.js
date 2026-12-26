@@ -24222,6 +24222,7 @@ function _wtMake(host) {
   _wt.ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(_wtFit, 80); });
   _wt.ro.observe(host);
   _wtFit();
+  _termTouch(term, host, size => { try { localStorage.setItem('amux_term_fontsize', size); } catch (e) { _termQuiet('local storage unavailable', e); } _wtFit(); });
 }
 // A hidden pane measures as nothing; fitting then would shrink the worker.
 function _wtFit() {
@@ -24384,6 +24385,8 @@ function _wtCtrl(on) {
 }
 function _wtKey(name) {
   if (!_wt.term) return;
+  if (name === 'paste') { _termPaste(_wt.term); return; }
+  if (name === 'keyboard') { if (document.activeElement === _wt.term.textarea) _wt.term.blur(); else _wt.term.focus(); return; }
   if (name === 'ctrl') _wtCtrl(!_wt.ctrl);
   else {
     let seq = _termKeySeq(name, _wt.term);
@@ -24391,7 +24394,8 @@ function _wtKey(name) {
     _wtCtrl(false);
     if (_wt.id) _wt.send(seq);
   }
-  _wt.term.focus();
+  // Under a finger an arrow must not raise the keyboard; one that is up stays up.
+  if (_termKeyByMouse) _wt.term.focus();
 }
 // Find: 0 = the text changed, 1 = next (older), -1 = back.
 function _wtFind(dir) {
@@ -84803,6 +84807,159 @@ function _xtermOptions(fontSize) {
     fastScrollModifier: 'shift',
   };
 }
+// A TERMINAL UNDER A FINGER (owner, 2026-12-26: "on phone when I switch to
+// terminal view I cant scroll and do all the shit as if its a native terminal").
+// xterm's own touch handling moved 2 lines for a 180 px drag, because the browser
+// took the gesture over, and it stops at the finger with no glide. Here:
+//   drag            scrolls with the finger and glides on after it lifts
+//   tap             the keyboard, or the link under it
+//   hold            selects the word, and dragging on extends it; Copy and Paste appear
+//   two fingers     text size
+// A program that takes the mouse, or a full-screen one, gets the scrolling itself,
+// as a wheel would give it.
+const _TERM_FONT = [7, 28];
+function _termTouch(term, host, onFont) {
+  if (!host || host._termTouchOff) host?._termTouchOff?.();
+  const ctl = new AbortController(), on = (el, ev, fn) => el.addEventListener(ev, fn, { signal: ctl.signal, capture: true, passive: false });
+  host.classList.add('term-touch');
+  const pane = () => term.element?.querySelector('.xterm-viewport');
+  const cell = () => { const s = term.element.querySelector('.xterm-screen').getBoundingClientRect(); return { s, w: s.width / term.cols, h: s.height / term.rows }; };
+  let mode = '', x0 = 0, y0 = 0, t0 = 0, last = 0, trail = [], glide = 0, hold = 0, carry = 0, from = null, pinch = null;
+  const stop = () => { cancelAnimationFrame(glide); glide = 0; };
+  // Whole lines, by the terminal's own call. Moving its scroll position instead
+  // raced its redraw, which puts that position back: Safari lost lines to it.
+  const scroll = (dy, x, y) => {
+    const h = cell().h, b = term.buffer.active; carry += dy;
+    const lines = Math.trunc(carry / h); carry -= lines * h;
+    if (!lines) return true;
+    if (term.modes.mouseTrackingMode !== 'none' || b.type === 'alternate') {
+      for (let i = 0; i < Math.abs(lines); i++) term.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -Math.sign(lines), deltaMode: 1, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      return true;
+    }
+    const was = b.viewportY; term.scrollLines(-lines);
+    return b.viewportY !== was;
+  };
+  // [column, line] under a point, held inside the screen.
+  const at = (x, y) => { const c = cell(), n = (v, max) => Math.max(0, Math.min(max - 1, Math.floor(v)));
+    return [n((x - c.s.left) / c.w, term.cols), n((y - c.s.top) / c.h, term.rows) + term.buffer.active.viewportY]; };
+  const wordAt = ([col, line]) => {
+    const text = term.buffer.active.getLine(line)?.translateToString(false) || '', inWord = i => /[^\s"'`()<>|]/.test(text[i] || ' ');
+    let a = col, b = col;
+    if (inWord(col)) { while (a > 0 && inWord(a - 1)) a--; while (b < term.cols - 1 && inWord(b + 1)) b++; }
+    return [[a, line], [b, line]];
+  };
+  const select = (a, b) => { const n = p => p[1] * term.cols + p[0]; if (n(a) > n(b)) [a, b] = [b, a]; term.select(a[0], a[1], n(b) - n(a) + 1); };
+  const bar = document.createElement('div');
+  bar.className = 'term-select-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected text'); bar.hidden = true;
+  const button = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = label;
+    b.addEventListener('pointerdown', e => e.preventDefault()); b.addEventListener('click', e => { e.stopPropagation(); fn(); }); bar.append(b); };
+  const done = () => { bar.hidden = true; term.clearSelection(); };
+  button('Copy', () => { const text = term.getSelection(); navigator.clipboard.writeText(text).then(() => { showToast('Copied'); done(); }, e => { console.warn('[amux] terminal: copy refused', e); showToast('The browser did not allow copying', 'error'); }); });
+  button('Paste', () => { _termPaste(term); done(); });
+  button('Select all', () => term.selectAll());
+  button('Done', done);
+  const latest = document.createElement('button');
+  latest.type = 'button'; latest.className = 'btn term-latest'; latest.hidden = true; latest.textContent = '\u2193'; latest.setAttribute('aria-label', 'Jump to the latest output');
+  latest.addEventListener('click', e => { e.stopPropagation(); stop(); term.scrollToBottom(); });
+  host.append(bar, latest);
+  const mark = () => { const b = term.buffer.active; latest.hidden = b.viewportY >= b.baseY; };
+  if (pane()) pane().addEventListener('scroll', () => requestAnimationFrame(mark), { signal: ctl.signal, passive: true });
+  const written = term.onWriteParsed ? term.onWriteParsed(mark) : null;
+
+  const ours = e => !e.target.closest('.term-select-bar, .term-latest');
+  // A touch belongs to the element it began on until it ends. xterm replaces its
+  // rows as it draws, and events on a removed row no longer pass through the host:
+  // the drag died after a line or two. So that element is listened to as well. While
+  // it is in the page the host hears first and stops the event there.
+  const began = new Set(), kinds = () => [['touchmove', move], ['touchend', end], ['touchcancel', cancel]];
+  const follow = el => { began.add(el); for (const [ev, fn] of kinds()) el.addEventListener(ev, fn, { signal: ctl.signal, passive: false }); };
+  const unfollow = () => { for (const el of began) for (const [ev, fn] of kinds()) el.removeEventListener(ev, fn); began.clear(); };
+  on(host, 'touchstart', e => {
+    if (!ours(e)) return;
+    follow(e.target);
+    e.stopPropagation();
+    // A finger on a gliding page stops it, and that touch is not a tap.
+    const gliding = !!glide; stop(); clearTimeout(hold); carry = 0;
+    if (e.touches.length === 2) {
+      const [a, b] = e.touches; mode = 'pinch'; pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), size: term.options.fontSize };
+      e.preventDefault(); return;
+    }
+    if (e.touches.length > 1) return;
+    const p = e.touches[0]; x0 = p.clientX; y0 = last = p.clientY; t0 = e.timeStamp; trail = [[e.timeStamp, y0]]; mode = gliding ? 'scroll' : 'press';
+    if (gliding) e.preventDefault();
+    hold = setTimeout(() => {
+      if (mode !== 'press') return;
+      mode = 'select'; from = wordAt(at(x0, y0)); select(from[0], from[1]);
+      try { navigator.vibrate?.(10); } catch (_e) { /* not on this device */ }
+    }, 420);
+  });
+  function move(e) {
+    if (!ours(e)) return;
+    e.stopPropagation();
+    if (mode === 'pinch' && e.touches.length === 2) {
+      e.preventDefault();
+      const [a, b] = e.touches, size = Math.round(Math.max(_TERM_FONT[0], Math.min(_TERM_FONT[1], pinch.size * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d)));
+      if (size !== term.options.fontSize) term.options.fontSize = size;
+      return;
+    }
+    const p = e.touches[0], dx = p.clientX - x0, dy = p.clientY - y0;
+    // On a busy page the hold's timer runs before a drag that had already begun.
+    // The finger moved first, so it is a scroll.
+    if (mode === 'select' && e.timeStamp - t0 < 400 && Math.hypot(dx, dy) > 8) { term.clearSelection(); mode = 'press'; }
+    if (mode === 'press' && Math.hypot(dx, dy) > 8) { clearTimeout(hold); mode = Math.abs(dy) >= Math.abs(dx) ? 'scroll' : 'side'; last = p.clientY; }
+    if (mode === 'scroll') {
+      e.preventDefault(); scroll(p.clientY - last, p.clientX, p.clientY); last = p.clientY;
+      trail.push([e.timeStamp, last]); while (trail.length > 2 && e.timeStamp - trail[0][0] > 90) trail.shift();
+    } else if (mode === 'select') {
+      e.preventDefault(); const to = at(p.clientX, p.clientY), before = to[1] < from[0][1] || (to[1] === from[0][1] && to[0] < from[0][0]);
+      select(before ? to : from[0], before ? from[1] : [Math.max(to[0], to[1] === from[1][1] ? from[1][0] : 0), to[1]]);
+    }
+  }
+  function end(e) {
+    if (!ours(e)) return;
+    e.stopPropagation(); clearTimeout(hold);
+    const was = mode;
+    if (!e.touches.length) unfollow();
+    if (e.touches.length) { mode = 'rest'; if (was === 'pinch') onFont?.(term.options.fontSize); return; }
+    mode = '';
+    if (was === 'pinch') { onFont?.(term.options.fontSize); return; }
+    if (was === 'select') { e.preventDefault(); bar.hidden = !term.getSelection(); return; }
+    if (was === 'press') { if (!bar.hidden) done(); return; }   // a tap: the browser's click focuses it or opens the link
+    if (was !== 'scroll') return;
+    e.preventDefault();
+    const [t0, p0] = trail[0], [t1, p1] = trail[trail.length - 1];
+    let v = t1 > t0 && e.timeStamp - t1 < 60 ? (p1 - p0) / (t1 - t0) : 0, then = performance.now();
+    const step = now => {
+      const dt = Math.min(48, now - then); then = now; v *= Math.pow(0.998, dt);
+      if (Math.abs(v) < 0.03 || !scroll(v * dt, x0, y0)) { glide = 0; return; }
+      glide = requestAnimationFrame(step);
+    };
+    if (Math.abs(v) > 0.15) glide = requestAnimationFrame(step);
+  }
+  function cancel(e) {
+    unfollow(); clearTimeout(hold);
+    if (mode === 'select') bar.hidden = !term.getSelection();
+    mode = ''; e.stopPropagation();
+  }
+  on(host, 'touchmove', move); on(host, 'touchend', end); on(host, 'touchcancel', cancel);
+  // The browser's own long-press menu takes the finger away and clears the selection.
+  on(host, 'contextmenu', e => { if (mode && ours(e)) { e.preventDefault(); e.stopPropagation(); } });
+  return host._termTouchOff = () => { stop(); clearTimeout(hold); ctl.abort(); written?.dispose(); bar.remove(); latest.remove(); host._termTouchOff = null; };
+}
+async function _termPaste(term) {
+  try { const text = await navigator.clipboard.readText(); if (text) term.paste(text); else showToast('The clipboard has no text'); }
+  catch (e) { console.warn('[amux] terminal: paste refused', e); showToast('The browser did not allow pasting', 'error'); }
+}
+// A held arrow repeats, as on a keyboard.
+let _termKeyByMouse = false;
+function _termKeyHold(event, press) {
+  _termKeyByMouse = event.pointerType === 'mouse';
+  const b = event.target.closest('button[data-repeat]');
+  if (!b) return;
+  let t = setTimeout(function again() { press(b.dataset.repeat); t = setTimeout(again, 70); }, 380);
+  const off = () => { clearTimeout(t); for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.removeEventListener(ev, off); };
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, off);
+}
 function _xtermAddons(term) {
   const out = { search: null };
   try {
@@ -84987,6 +85144,7 @@ async function _termMake() {
     _xtermWebgl(made);
   }, e => console.warn('[amux] terminal: renderer/search addons did not load', e));
   _term.attachCustomKeyEventHandler(_termKeyHandler);
+  _termTouch(_term, container, size => { const box = document.getElementById('term-fontsize'); if (box) { box.value = size; box.dispatchEvent(new Event('change')); } });
   _termLayout();   // pin container to full viewport height BEFORE measuring cols/rows
   _termFit.fit();
   _termExited = false;

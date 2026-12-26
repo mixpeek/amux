@@ -3933,17 +3933,19 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="peek-status" class="overlay-status" onclick="_peekGeoDebug()" title="Tap for layout debug"></div>
     <div class="peek-cmd-bar">
-      <div id="peek-term-keys" class="term-keys" role="toolbar" aria-label="Terminal keys" onpointerdown="if(event.target.closest('button'))event.preventDefault()">
+      <div id="peek-term-keys" class="term-keys" role="toolbar" aria-label="Terminal keys" onpointerdown="if(event.target.closest('button'))event.preventDefault();_termKeyHold(event,_wtKey)">
+        <button class="btn" onclick="_wtKey('keyboard')" aria-label="Show or hide the keyboard">&#x2328;&#xfe0e;</button>
         <button class="btn" onclick="_wtKey('esc')" aria-label="Escape">esc</button>
         <button class="btn" id="peek-term-ctrl" onclick="_wtKey('ctrl')" aria-label="Control, applies to the next key">ctrl</button>
         <button class="btn" onclick="_wtKey('tab')" aria-label="Tab">tab</button>
         <button class="btn" onclick="_wtKey('shift-tab')" aria-label="Shift Tab">&#x21e7;tab</button>
         <button class="btn" onclick="_wtKey('ctrl-c')" aria-label="Control C, interrupt">^C</button>
-        <button class="btn" onclick="_wtKey('up')" aria-label="Up arrow">&uarr;</button>
-        <button class="btn" onclick="_wtKey('down')" aria-label="Down arrow">&darr;</button>
-        <button class="btn" onclick="_wtKey('left')" aria-label="Left arrow">&larr;</button>
-        <button class="btn" onclick="_wtKey('right')" aria-label="Right arrow">&rarr;</button>
+        <button class="btn" data-repeat="up" onclick="_wtKey('up')" aria-label="Up arrow">&uarr;</button>
+        <button class="btn" data-repeat="down" onclick="_wtKey('down')" aria-label="Down arrow">&darr;</button>
+        <button class="btn" data-repeat="left" onclick="_wtKey('left')" aria-label="Left arrow">&larr;</button>
+        <button class="btn" data-repeat="right" onclick="_wtKey('right')" aria-label="Right arrow">&rarr;</button>
         <button class="btn" onclick="_wtKey('/')" aria-label="Slash">/</button>
+        <button class="btn" onclick="_wtKey('paste')" aria-label="Paste">paste</button>
       </div>
       <button class="peek-cmd-toggle" id="peek-cmd-toggle" onclick="togglePeekCmd()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg> Send command</button>
       <button class="btn btn-sm" id="peek-pending-pill" onclick="setPeekTab('messages')" style="display:none;margin:0 auto var(--space-1);" title="Messages queued locally — will send when the server is reachable. Tap to view."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg> queued</button>

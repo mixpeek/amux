@@ -1205,7 +1205,16 @@
   }
   .overlay-header h2 { font-size: var(--fs-3xl); }
   /* A worker's own terminal in place of the drawn output and the message box. */
-  .peek-term { display:none; flex:1; min-height:0; min-width:0; overflow:hidden; border-radius:var(--radius-lg); background:var(--term-bg); touch-action:pan-y; }
+  .peek-term { display:none; flex:1; min-height:0; min-width:0; overflow:hidden; border-radius:var(--radius-lg); background:var(--term-bg); }
+  /* Every finger here is _termTouch's: the browser taking a drag over is what stopped the scrolling. */
+  /* No wait for a second tap that would zoom: Safari held each key back 450 ms. */
+  .term-keys .btn { touch-action:manipulation; }
+  .term-touch { position:relative; touch-action:none; -webkit-touch-callout:none; }
+  .term-touch .xterm-viewport { overscroll-behavior:contain; }
+  .term-select-bar { position:absolute; left:50%; bottom:var(--space-3); transform:translateX(-50%); z-index:5; display:flex; gap:var(--space-1); padding:var(--space-1); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-lg); }
+  .term-select-bar[hidden], .term-latest[hidden] { display:none; }
+  .term-select-bar .btn { min-height:44px; white-space:nowrap; }
+  .term-latest { position:absolute; right:var(--space-2-5); bottom:var(--space-2-5); z-index:4; width:44px; height:44px; padding:0; border-radius:var(--radius-round); }
   .peek-term .xterm { height:100%; box-sizing:border-box; padding:var(--space-1-5) var(--space-1) var(--space-1) var(--space-2); }
   #peek-overlay[data-input="terminal"] .peek-term { display:block; }
   #peek-overlay[data-input="terminal"] :is(#peek-body, #peek-cmd-row, #peek-cmd-toggle, #peek-msg-nav) { display:none !important; }
