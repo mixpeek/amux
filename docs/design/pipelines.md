@@ -105,6 +105,25 @@ under its releases.
 
 **Not recorded:** past generated titles, and which part of a message a task covers.
 
+## Search, filters and moving about
+
+`GET /api/pipelines/search?q=` answers "where is X right now?" from an index in memory
+(`api/pipelines_search.rs`): every main here for a year, lands in flight and stopped, App releases,
+and every message a person sent. It is rebuilt behind the answers at most every 10 s, and each
+answer carries its age, what was searched and how far back.
+
+- **Words** match anywhere, all of them. **Filters** are `key:value`: stage, worker, group, repo, by,
+  reviewer, priority, where, since, before, landed, older, is, app, pr, file, check, error, msg, sha.
+- `by` groups (stage, worker, group, repo, message), `sort` orders (best, nearest, waiting, newest,
+  priority), `base` holds it to upcoming, released or change, `open` shows one group whole, `flat=N`
+  is a plain list. Every thing is in one group, so the groups add up to `total`.
+- `strip` is each stage's count with the search that lists exactly those rows.
+- Checks and refusals go back 30 days, as receipts do. The words of a message sent to another worker
+  are searched by the owner alone.
+- Saved and recent searches stay in the browser they were made in.
+
+**Measured** 2026-12-25, optimised build, 4 cores: 17 to 30 ms over 50,000 changes and 5,000 messages.
+
 ## Priority: one change, from message to production
 
 A change is First, High, Normal or Low, set on its row, its page or its message. **It changes order

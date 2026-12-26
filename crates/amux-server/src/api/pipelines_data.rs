@@ -367,8 +367,10 @@ async fn refresh_history(home: PathBuf, workers: Workers, landed_keys: HashSet<S
     let n: usize = read.iter().map(|r| r.marks.len()).sum();
     tracing::debug!(repos = read.len(), measured = true, n_considered = n, secs = crate::config::now_f64() - now,
         verdict = "pipelines_history_read", "commits on origin/main read for the Pipelines tab");
+    let repos: Vec<Arc<Repo>> = read.into_iter().map(Arc::new).collect();
+    tokio::spawn(learn_patches(home.clone(), repos.clone()));
     if let Ok(mut slot) = HISTORY.lock() {
-        *slot = Some(History { home, at: crate::config::now_f64(), found_at, found_from: from, repos: read.into_iter().map(Arc::new).collect() });
+        *slot = Some(History { home, at: crate::config::now_f64(), found_at, found_from: from, repos });
     }
 }
 
@@ -388,6 +390,64 @@ pub(crate) async fn history(home: &Path, workers: &Workers, landed_keys: HashSet
             "the reader was answered with what was known; the read goes on behind it");
     }
     history_now(home).or(have)
+}
+
+/// sha -> patch-id for the commits the page lists, kept across restarts: a sha never changes.
+static PATCHES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+pub(crate) fn patch_of(sha: &str) -> Option<String> {
+    PATCHES.lock().ok()?.get(sha).cloned()
+}
+
+/// Learn the patch-ids of a gated repository's recent commits, 40 at a time, behind the answers.
+/// A receipt names every commit it judged by patch, and its title only for one of them: of 150
+/// commits on 2026-12-25, titles matched 33 to their checks and patches 144.
+async fn learn_patches(home: PathBuf, repos: Vec<Arc<Repo>>) {
+    static TURN: LazyLock<tokio::sync::Mutex<bool>> = LazyLock::new(Default::default);
+    let Ok(mut loaded) = TURN.try_lock() else { return };
+    let file = home.join("pipelines/patch-ids.json");
+    if !*loaded {
+        let f = file.clone();
+        let old = tokio::task::spawn_blocking(move || std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok())).await.ok().flatten();
+        if let (Some(old), Ok(mut m)) = (old, PATCHES.lock()) {
+            m.extend(old);
+        }
+        *loaded = true;
+    }
+    let mut wanted = HashSet::new();
+    let mut learned = 0;
+    for r in repos.iter().filter(|r| r.has_gate) {
+        wanted.extend(r.recent.iter().map(|c| c.sha.clone()));
+        let ask: Vec<String> = r.recent.iter().map(|c| c.sha.clone()).filter(|s| patch_of(s).is_none()).collect();
+        for some in ask.chunks(40) {
+            let (dir, some) = (r.git_dir.clone(), some.to_vec());
+            let got = tokio::task::spawn_blocking(move || {
+                use std::process::{Command, Stdio};
+                let mut log = Command::new("git").args(["-C", &dir, "log", "--no-walk=unsorted", "-p", "--format=commit %H"]).args(&some).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+                let out = Command::new("git").args(["-C", &dir, "patch-id", "--stable"]).stdin(log.stdout.take()?).stderr(Stdio::null()).output().ok()?;
+                log.wait().ok()?;
+                Some(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_once(' ').map(|(p, s)| (s.trim().to_string(), p.to_string()))).collect::<Vec<_>>())
+            }).await.ok().flatten().unwrap_or_default();
+            if got.is_empty() {
+                break;
+            }
+            learned += got.len();
+            if let Ok(mut m) = PATCHES.lock() {
+                m.extend(got);
+            }
+        }
+    }
+    if learned == 0 {
+        return;
+    }
+    let keep = PATCHES.lock().map(|mut m| { if m.len() > 20_000 { m.retain(|s, _| wanted.contains(s)); } json!(*m).to_string() }).unwrap_or_default();
+    let wrote = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(home.join("pipelines"))?;
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, keep)?;
+        std::fs::rename(&tmp, &file)
+    }).await;
+    tracing::info!(learned, kept = wrote.is_ok_and(|w| w.is_ok()), measured = true, n_considered = wanted.len(), verdict = "pipelines_patches_learned", "commits were matched to their checks by patch");
 }
 
 /// The commits that landed between two times, for a calendar day older than the list.
@@ -623,6 +683,10 @@ pub(crate) struct Receipt {
     pub run_url: Option<String>,
     /// The tests and checks that stopped it, as the pool named them.
     pub failing: Vec<String>,
+    /// What a refusal said, in its own words.
+    pub why: Vec<String>,
+    /// The patch-id of every commit it judged. A rebase keeps them.
+    pub patches: Vec<String>,
     /// What each sampled leg used (api/pipelines_usage.rs).
     pub usage: Vec<(String, Value)>,
 }
@@ -652,6 +716,10 @@ pub(crate) fn parse_receipt(v: &Value) -> Option<Receipt> {
         },
         review_findings: legs["review"]["blocking"].as_array().map_or(0, Vec::len),
         tests_on_ci: ["rust", "e2e"].iter().any(|l| legs[*l]["via"].as_str() == Some("ci")),
+        patches: v["commit_patch_ids"].as_array().into_iter().flatten().chain([&v["patch_id"]]).filter_map(|p| p.as_str().map(str::to_string)).collect(),
+        why: legs["review"]["blocking"].as_array().into_iter().flatten().filter_map(|f| f["title"].as_str())
+            .chain(legs.as_object().into_iter().flatten().filter(|(_, l)| l["verdict"].as_str().is_some_and(|v| v.contains("fail") || v.contains("missing"))).filter_map(|(_, l)| l["detail"].as_str().or(l["why"].as_str())))
+            .map(|s| s.chars().take(300).collect()).take(20).collect(),
         usage: super::pipelines_usage::of_receipt(legs),
         failing: ["pool", "rust", "e2e", "checks"].iter().filter_map(|l| legs[*l]["failing"].as_array()).flatten()
             .filter_map(|x| x.as_str().map(|s| s.chars().take(300).collect())).take(50).collect(),
@@ -1076,7 +1144,7 @@ fn github_path(home: &Path) -> PathBuf {
     home.join("pipelines/github.json")
 }
 
-fn github_now(home: &Path) -> Value {
+pub(crate) fn github_now(home: &Path) -> Value {
     std::fs::read_to_string(github_path(home)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
 }
 
