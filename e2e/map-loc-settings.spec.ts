@@ -16,7 +16,8 @@ async function boot(page: Page) {
     } } } };
   });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
 }
 
 test('recorder controls live in a collapsed Settings section at the bottom of Location history', async ({ page }) => {

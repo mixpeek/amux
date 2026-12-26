@@ -7,7 +7,7 @@ import { test, expect, Page, allowUnusedRoute } from './fixtures';
 
 async function boot(page: Page) {
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any).updateBoardItem === 'function' && typeof (window as any)._mapLoad === 'function');
+  await page.waitForFunction(() => typeof (window as any).updateBoardItem === 'function');
 }
 const slow = (ms: number) => new Promise(res => setTimeout(res, ms));
 
@@ -126,6 +126,7 @@ test('a pin dropped while the map loads is kept', async ({ page }) => {
   await page.route('**/api/map/meta', r => r.fulfill({ json: { ok: true } }));
   allowUnusedRoute(page, '**/api/map/meta');   // sent only when tags changed before the load
   await boot(page);
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await page.evaluate(() => {
     const g = window as any;
     g._mapLoad();

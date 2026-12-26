@@ -35,7 +35,8 @@ pub fn routes() -> Router<AppState> {
         .route("/places/link", post(post_places_link))
         .route("/places/refresh", post(post_places_refresh))
         .route("/lists/{id}/share", get(get_share).post(post_share).delete(delete_share))
-        .route("/search", get(search))
+        // Search, photos, "what's here" and directions (map_geo.rs).
+        .merge(super::map_geo::routes())
         // Location history (AMUX-5458): owned by the Map, stored in SQLite.
         .merge(super::location::routes())
 }
@@ -128,7 +129,9 @@ fn ok(v: Value) -> Response {
 async fn get_map(State(state): State<AppState>) -> Response {
     match run(&state, ms::doc).await {
         Ok(mut d) => {
-            d["settings"]["googleMapsKey"] = json!(std::env::var("GOOGLE_MAPS_API_KEY").unwrap_or_default());
+            // The Google key stays on the server (A22); the page asks
+            // /api/map/photo for pictures and only needs to know if it can.
+            d["places"] = json!({"google": super::map_geo::google_key().is_some()});
             ok(d)
         }
         Err(e) => err(e),
@@ -321,17 +324,13 @@ struct PlacesBody {
 }
 
 fn places_key() -> Result<String, MapError> {
-    std::env::var("GOOGLE_MAPS_API_KEY")
-        .ok()
-        .filter(|k| !k.is_empty())
+    super::map_geo::google_key()
         .ok_or_else(|| MapError::Bad("GOOGLE_MAPS_API_KEY is not set, so pins cannot be linked to Google places".into()))
 }
 
-fn places_base() -> String {
-    std::env::var("AMUX_GOOGLE_PLACES_BASE").unwrap_or_else(|_| "https://places.googleapis.com/v1".into())
-}
-
-const PLACE_FIELDS: &str = "id,displayName,location,businessStatus,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,googleMapsUri";
+/// Address, phone and website bill at the tier `rating` and the hours already
+/// put this request in, so they add nothing to its price.
+const PLACE_FIELDS: &str = "id,displayName,location,businessStatus,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,googleMapsUri,formattedAddress,nationalPhoneNumber,websiteUri,primaryTypeDisplayName";
 
 /// Pick pins to work on: the ids given, or up to `limit` that need it.
 async fn pick_pins(state: &AppState, ids: Option<Vec<String>>, limit: usize, linked: bool) -> Result<Vec<Value>, MapError> {
@@ -384,7 +383,7 @@ async fn post_places_link(State(state): State<AppState>, Json(b): Json<PlacesBod
             "locationBias": {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": 200.0}}});
         calls += 1;
         let resp = client
-            .post(format!("{}/places:searchText", places_base()))
+            .post(format!("{}/places:searchText", super::map_geo::places_base()))
             .header("X-Goog-Api-Key", &key)
             .header("X-Goog-FieldMask", PLACE_FIELDS.split(',').map(|f| format!("places.{f}")).collect::<Vec<_>>().join(","))
             .json(&body)
@@ -441,7 +440,7 @@ async fn post_places_refresh(State(state): State<AppState>, Json(b): Json<Places
         let Some(id) = p["placeId"].as_str().map(str::to_string) else { continue };
         calls += 1;
         let resp = client
-            .get(format!("{}/places/{id}", places_base()))
+            .get(format!("{}/places/{id}", super::map_geo::places_base()))
             .header("X-Goog-Api-Key", &key)
             .header("X-Goog-FieldMask", PLACE_FIELDS)
             .send()
@@ -554,187 +553,4 @@ a{{color:#0b63ce;font-size:13px}}@media (prefers-color-scheme:dark){{body{{backg
 var b=[];P.forEach(function(p){{var ll=[p.lat,p.lng];b.push(ll);L.marker(ll).addTo(m).bindPopup(p.name.replace(/</g,'&lt;'))}});
 if(b.length)m.fitBounds(b,{{padding:[30,30],maxZoom:15}});else m.setView([40.73,-73.99],12);</script></body></html>"#);
     Html(page).into_response()
-}
-
-#[derive(serde::Deserialize, Default)]
-pub struct SearchParams {
-    #[serde(default)]
-    q: Option<String>,
-    #[serde(default)]
-    lat: Option<String>,
-    #[serde(default)]
-    lon: Option<String>,
-}
-
-async fn search(State(_): State<AppState>, Query(p): Query<SearchParams>) -> Response {
-    let q = p.q.as_deref().unwrap_or("").trim().to_string();
-    if q.is_empty() {
-        return Json(json!([])).into_response();
-    }
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return Json(json!([])).into_response(),
-    };
-    let gkey = std::env::var("GOOGLE_MAPS_API_KEY").unwrap_or_default();
-    if !gkey.is_empty() {
-        if let Some(results) = google_places(&client, &gkey, &q, &p).await {
-            return Json(Value::Array(results)).into_response();
-        }
-        // fall through to Nominatim, like Python
-    }
-    let results = nominatim(&client, &q).await.unwrap_or_default();
-    Json(Value::Array(results)).into_response()
-}
-
-/// Google Places text search, Python's field mask + result mapping
-/// (py:66546-66610). None on any failure -> caller falls to Nominatim.
-async fn google_places(
-    client: &reqwest::Client,
-    gkey: &str,
-    q: &str,
-    p: &SearchParams,
-) -> Option<Vec<Value>> {
-    let mut payload = json!({ "textQuery": q, "languageCode": "en", "maxResultCount": 6 });
-    if let (Some(lat), Some(lon)) = (
-        p.lat.as_deref().and_then(|v| v.parse::<f64>().ok()),
-        p.lon.as_deref().and_then(|v| v.parse::<f64>().ok()),
-    ) {
-        payload["locationBias"] = json!({ "circle": {
-            "center": { "latitude": lat, "longitude": lon },
-            "radius": 50000.0
-        }});
-    }
-    let resp = client
-        .post("https://places.googleapis.com/v1/places:searchText")
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Key", gkey)
-        .header(
-            "X-Goog-FieldMask",
-            "places.id,places.displayName,places.formattedAddress,places.location,places.types,\
-             places.rating,places.userRatingCount,places.priceLevel,places.currentOpeningHours,\
-             places.photos",
-        )
-        .json(&payload)
-        .send()
-        .await
-        .ok()?;
-    let data: Value = resp.json().await.ok()?;
-    let price_map = |lvl: &str| -> Option<i64> {
-        match lvl {
-            "PRICE_LEVEL_FREE" => Some(0),
-            "PRICE_LEVEL_INEXPENSIVE" => Some(1),
-            "PRICE_LEVEL_MODERATE" => Some(2),
-            "PRICE_LEVEL_EXPENSIVE" => Some(3),
-            "PRICE_LEVEL_VERY_EXPENSIVE" => Some(4),
-            _ => None,
-        }
-    };
-    let mut results = Vec::new();
-    for place in data
-        .get("places")
-        .and_then(|p| p.as_array())
-        .unwrap_or(&Vec::new())
-    {
-        let loc = &place["location"];
-        let mut r = json!({
-            "name": place["displayName"]["text"].as_str().unwrap_or(""),
-            "display_name": place["formattedAddress"].as_str().unwrap_or(""),
-            // Python str()s the coordinates; the SPA parses them back.
-            "lat": loc["latitude"].as_f64().unwrap_or(0.0).to_string(),
-            "lon": loc["longitude"].as_f64().unwrap_or(0.0).to_string(),
-            "type": place["types"].as_array().and_then(|t| t.first()).and_then(|t| t.as_str()).unwrap_or(""),
-            "source": "google",
-            "place_id": place["id"].as_str().unwrap_or(""),
-        });
-        let o = r.as_object_mut().expect("result is an object");
-        if let Some(rating) = place["rating"].as_f64() {
-            o.insert("rating".into(), json!(rating));
-        }
-        if let Some(n) = place["userRatingCount"].as_i64() {
-            o.insert("rating_count".into(), json!(n));
-        }
-        if let Some(pl) = place["priceLevel"].as_str().and_then(price_map) {
-            o.insert("price_level".into(), json!(pl));
-        }
-        if let Some(open_now) = place["currentOpeningHours"]["openNow"].as_bool() {
-            o.insert("open_now".into(), json!(open_now));
-        }
-        if let Some(photo) = place["photos"]
-            .as_array()
-            .and_then(|p| p.first())
-            .and_then(|p| p["name"].as_str())
-            .filter(|s| !s.is_empty())
-        {
-            o.insert("photo_name".into(), json!(photo));
-        }
-        results.push(r);
-    }
-    Some(results)
-}
-
-/// Nominatim fallback (py:66612-66633).
-async fn nominatim(client: &reqwest::Client, q: &str) -> Option<Vec<Value>> {
-    let url = format!(
-        "https://nominatim.openstreetmap.org/search?q={}&format=json&limit=6&addressdetails=1",
-        urlencoding_encode(q)
-    );
-    let resp = client
-        .get(&url)
-        .header("Accept-Language", "en")
-        .header("User-Agent", "amux/1.0")
-        .send()
-        .await
-        .ok()?;
-    let data: Value = resp.json().await.ok()?;
-    let mut results = Vec::new();
-    for r in data.as_array()? {
-        let display = r["display_name"].as_str().unwrap_or("");
-        let name = r["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| display.split(',').next().unwrap_or(""));
-        results.push(json!({
-            "name": name,
-            "display_name": display,
-            "lat": r["lat"].as_str().unwrap_or("0"),
-            "lon": r["lon"].as_str().unwrap_or("0"),
-            "type": r["type"].as_str().unwrap_or(""),
-            "category": r["category"].as_str().unwrap_or(""),
-            "source": "osm",
-        }));
-    }
-    Some(results)
-}
-
-/// Python's urllib.parse.quote for the query (no external crate needed).
-fn urlencoding_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quote_matches_python_urllib_defaults() {
-        // urllib.parse.quote keeps '/' by default; spaces become %20.
-        assert_eq!(
-            urlencoding_encode("cafe near 5th/main"),
-            "cafe%20near%205th/main"
-        );
-        assert_eq!(urlencoding_encode("naïve"), "na%C3%AFve");
-    }
-
 }

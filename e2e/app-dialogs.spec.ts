@@ -110,8 +110,9 @@ test('Map: a pin\'s Delete asks above the pin editor; Cancel keeps the pin', asy
   const pin = (await r.json()).pin;
   const onServer = async () => ((await (await page.request.get('/api/map', { headers })).json()).pins as any[]).some(p => p.id === pin.id);
   try {
-    await page.waitForFunction(() => typeof (window as any)._mapRenderStatus === 'function');
+    await page.waitForFunction(() => typeof (window as any).switchView === 'function');
     await page.evaluate(() => (window as any).switchView('map'));
+    await page.waitForFunction(() => typeof (window as any)._mapRenderStatus === 'function' && !!document.getElementById('map-pin-list'));
     await page.evaluate(() => (0, eval)("if (!_mapSettings.sidebarOpen) _mapToggleSidebar(); _mapSidebarTab('pins');"));
     await page.locator('#map-search').fill(RUN);
     const item = page.locator('.map-pin-item', { hasText: `${RUN} pin` });

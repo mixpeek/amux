@@ -209,6 +209,7 @@ pub mod bluetooth;
 pub mod screens;
 pub mod map;
 pub mod model_helper;
+mod map_geo;
 pub mod models;
 pub mod map_store;
 pub mod mcp;

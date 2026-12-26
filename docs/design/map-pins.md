@@ -1,5 +1,7 @@
 # Map pins: storage, status, visits, places, lists
 
+The tab around the pins (search, place page, directions, phone sheet) is `maps.md`.
+
 2026-10-20. The owner asked for eight improvements to managing pins and locations in
 the Map tab ("do em all and verify e2e"). This is how they are built.
 

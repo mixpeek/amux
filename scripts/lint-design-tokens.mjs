@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC = path.join(ROOT, 'crates/amux-dashboard/static');
-export const FILES = ['app.css', 'app.js', 'index.html', 'state/feedback.css'];
+export const FILES = ['app.css', 'app.js', 'map.css', 'map.js', 'index.html', 'state/feedback.css'];
 
 const COLOR = /(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])|\b(?:rgba?|hsla?)\((?=\s*(?:[\d.]|\$\{|var\())/g;
 const FONT_SIZE = /font-size\s*:\s*([^;"'`}]+)/g;

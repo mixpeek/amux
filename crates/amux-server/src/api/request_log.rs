@@ -5250,6 +5250,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/map/photo",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/map/reverse",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/map/directions",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/map/meta",
         methods: &["PUT"],
     },

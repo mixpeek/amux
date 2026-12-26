@@ -130,8 +130,8 @@ pub fn get_meta(c: &Connection, key: &str) -> R<Option<Value>> {
 }
 
 pub fn set_meta(c: &Connection, key: &str, v: &Value) -> R<()> {
-    // The server adds the Google key to settings on every read; older
-    // dashboards saved it back into map.json. It is never stored here.
+    // The server used to add the Google key to settings on every read, and
+    // older dashboards save it back. It is never stored here.
     let mut v = v.clone();
     if key == "settings" {
         if let Some(o) = v.as_object_mut() {
@@ -582,6 +582,8 @@ pub fn apply_place(pin: &mut Value, place: &Value) {
         "id": place["id"], "name": place["displayName"]["text"], "businessStatus": status,
         "rating": place["rating"], "ratingCount": place["userRatingCount"], "hours": hours,
         "mapsUri": place["googleMapsUri"], "refreshedAt": iso(now()),
+        "address": place["formattedAddress"], "phone": place["nationalPhoneNumber"],
+        "website": place["websiteUri"], "type": place["primaryTypeDisplayName"]["text"],
     });
     if status == "CLOSED_PERMANENTLY" && s(pin, "status") != "closed" {
         pin["status"] = json!("closed");
@@ -859,7 +861,9 @@ mod tests {
         assert!(pick_candidate(&p, &[wrong]).is_none(), "a different name 55 m away is not the place");
         let mut q = p.clone();
         apply_place(&mut q, &json!({"id": "g1", "displayName": {"text": "Blue Bottle"}, "businessStatus": "CLOSED_PERMANENTLY",
-            "rating": 4.4, "regularOpeningHours": {"weekdayDescriptions": ["Monday: 7 AM – 6 PM"]}}));
+            "rating": 4.4, "regularOpeningHours": {"weekdayDescriptions": ["Monday: 7 AM – 6 PM"]},
+            "formattedAddress": "1 Main St", "nationalPhoneNumber": "(212) 555-0100", "websiteUri": "https://example.com"}));
+        assert_eq!((q["place"]["address"].as_str(), q["place"]["phone"].as_str()), (Some("1 Main St"), Some("(212) 555-0100")));
         assert_eq!((q["placeId"].as_str(), q["status"].as_str()), (Some("g1"), Some("closed")));
         assert_eq!(q["place"]["hours"][0], "Monday: 7 AM – 6 PM");
     }

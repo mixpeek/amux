@@ -56,7 +56,8 @@ test('Map > Location history lists a day, draws it, and focuses a trip', async (
   });
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_map_tab'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any).switchView === 'function' && typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   const tab = page.locator('#map-tab-history');
   await expect(tab).toBeVisible();
@@ -105,7 +106,8 @@ test('Map > Location history says so when a day has nothing, and shows the iPhon
   await page.route('**/api/map/location/timeline**', route => route.fulfill({json: {ok: true, measured: true, n_considered: 0, segments: []}}));
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_map_tab', 'history'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.evaluate(() => (window as any)._mapSidebarTab('history'));
   await page.evaluate(() => (window as any)._locShowDay());
@@ -157,7 +159,8 @@ test('Map > Location history overview: mode switches, period, distances, top pla
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_map_tab', 'history');
     localStorage.removeItem('amux_loc_period'); localStorage.removeItem('amux_loc_modes_off'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.evaluate(() => (window as any)._mapSidebarTab('history'));
   // Default period is All; the request spans ten years.
@@ -234,7 +237,8 @@ test('Map > Location history overview says when a period has nothing', async ({ 
   await page.route('**/api/map/location/heatmap**', route => route.fulfill({json: {ok: true, measured: true, n_considered: 0, cells: [], n_cells: 0, points_by_mode: {}}}));
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_map_tab', 'history'); localStorage.setItem('amux_loc_period', '7d'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.evaluate(() => (window as any)._mapSidebarTab('history'));
   await expect(page.locator('#map-loc-dist')).toHaveText('Nothing recorded in the last 7 days.');
@@ -246,7 +250,8 @@ test('Map > Location history overview says when a period has nothing', async ({ 
 test('Map > Location history shows the iPhone recording detail and delivered vs stored', async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_map_tab', 'history'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.evaluate(() => (window as any)._mapSidebarTab('history'));
   await page.evaluate(() => (window as any).__amuxNativeLocation({enabled: true, authorization: 'always', precise: true, motion: 'on',
@@ -278,7 +283,8 @@ test('Map > Location history shows an unrecorded move as a gap row and a dashed 
   await page.route('**/api/map/location/timeline**', route => route.fulfill({json: GAP_DAY}));
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_map_tab'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any).switchView === 'function' && typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.locator('#map-tab-history').click();
   await page.locator('#map-loc-open-day').click();
@@ -309,7 +315,8 @@ test('Map > Location history dates an edge on another day and never prints an em
   await page.route('**/api/map/location/timeline**', route => route.fulfill({json: DAY2}));
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_map_tab'); });
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any).switchView === 'function' && typeof (window as any)._mapSidebarTab === 'function');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; this spec needs it before
   await openMapSidebar(page);
   await page.locator('#map-tab-history').click();
   await page.locator('#map-loc-open-day').click();

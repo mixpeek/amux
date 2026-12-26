@@ -50,6 +50,7 @@ for (const theme of ['amux-light', 'amux-dark']) {
     await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
     await page.goto('/');
     await page.waitForFunction(() => typeof (window as any).openWorkflowWizard === 'function');
+    await page.evaluate(() => (0, eval)("_lazyLib('map')"));   // map.js loads with the tab; its dialogs come with it
     await page.evaluate(t => (window as any).themeActivate(t, { local: true }), theme);
     const wrong: string[] = [];
     let measured = 0;

@@ -33,8 +33,10 @@ async function boot(page: Page) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await autoAcceptAppDialogs(page);
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._mapRenderStatus === 'function');
+  // map.js loads when the tab first opens.
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
   await page.evaluate(() => (window as any).switchView('map'));
+  await page.waitForFunction(() => typeof (window as any)._mapRenderStatus === 'function' && !!document.getElementById('map-pin-list'));
   // _mapSettings is a top-level let, so it is reached through global eval.
   await page.evaluate(() => (0, eval)("if (!_mapSettings.sidebarOpen) _mapToggleSidebar(); _mapSidebarTab('pins');"));
   await expect(page.locator('#map-pin-list')).toBeVisible();

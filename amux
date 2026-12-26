@@ -7643,7 +7643,54 @@ import json, sys; d = json.load(sys.stdin)
 if not d.get("ok"): print("error:", d.get("error", d), file=sys.stderr); sys.exit(1)
 print("merged into", d["pin"]["id"])'
       ;;
-    *) die "Usage: amux map ls [status=..] [group=..] [q=..] | add | set | visits | dups | merge" ;;
+    search|find)
+      [ $# -gt 0 ] || die "Usage: amux map search WORDS [near=LAT,LNG]"
+      python3 - "$AMUX_API" "$@" <<'MAP_PY'
+import json, ssl, sys, urllib.parse, urllib.request
+api, args = sys.argv[1], sys.argv[2:]
+near = next((a[5:] for a in args if a.startswith("near=")), "")
+q = {"q": " ".join(a for a in args if not a.startswith("near=")), "limit": 10}
+if near: q["lat"], q["lon"] = near.split(","); q["radius"] = 1500
+ctx = ssl._create_unverified_context()
+try: rows = json.load(urllib.request.urlopen(api + "/api/map/search?" + urllib.parse.urlencode(q), context=ctx, timeout=20))
+except Exception as e: sys.exit("amux map: place search failed (%s)" % e)
+for r in rows:
+    print("%s,%s  %s  %s  %s" % (r["lat"][:9], r["lon"][:10], r["name"], ("%s*" % r["rating"]) if r.get("rating") else "", r["display_name"]))
+print("%d place(s) from %s" % (len(rows), rows[0]["source"] if rows else "the search"), file=sys.stderr)
+MAP_PY
+      ;;
+    route|directions)
+      [ $# -ge 2 ] || die "Usage: amux map route FROM TO [mode=walking|driving|cycling]   (each end: a pin id or LAT,LNG)"
+      python3 - "$AMUX_API" "$@" <<'MAP_PY'
+import json, re, ssl, sys, urllib.error, urllib.parse, urllib.request
+api, args = sys.argv[1], sys.argv[2:]
+mode = next((a[5:] for a in args if a.startswith("mode=")), "walking")
+ends = [a for a in args if not a.startswith("mode=")]
+ctx = ssl._create_unverified_context()
+def get(path):
+    try: return json.load(urllib.request.urlopen(api + path, context=ctx, timeout=30))
+    except urllib.error.HTTPError as e:
+        try: why = json.load(e).get("error")
+        except Exception: why = None
+        sys.exit("amux map: %s" % (why or e))
+    except Exception as e: sys.exit("amux map: %s" % e)
+if len(ends) != 2: sys.exit("amux map route: give two ends, each a pin id or LAT,LNG")
+pins = None
+def point(e):
+    global pins
+    if re.match(r"^-?[\d.]+,-?[\d.]+$", e): return e
+    if pins is None: pins = {p["id"]: p for p in get("/api/map")["pins"]}
+    if e not in pins: sys.exit("amux map: no pin %s (amux map ls)" % e)
+    return "%s,%s" % (pins[e]["lat"], pins[e]["lng"])
+d = get("/api/map/directions?" + urllib.parse.urlencode({"from": point(ends[0]), "to": point(ends[1]), "mode": mode}))
+for i, r in enumerate(d["routes"]):
+    print("%d. %s min, %.1f km%s" % (i + 1, max(1, round(r["duration_s"] / 60)), r["distance_m"] / 1000, " via " + r["summary"] if r["summary"] else ""))
+    if i == 0:
+        for s in r["steps"]: print("   - %s (%d m)" % (s["text"], s["distance_m"]))
+print(d["attribution"] + "; no live traffic", file=sys.stderr)
+MAP_PY
+      ;;
+    *) die "Usage: amux map ls [status=..] [group=..] [q=..] | search | route | add | set | visits | dups | merge" ;;
   esac
 }
 
@@ -9252,6 +9299,8 @@ ${BOLD}CRM:${RESET}
 
 ${BOLD}Map pins:${RESET}
   amux map ls [status=want] [group=Coffee] [q=..]   List pins
+  amux map search WORDS [near=LAT,LNG]              Find places (one billed Google request)
+  amux map route FROM TO [mode=walking]             Directions between pins or LAT,LNG (free)
   amux map add "Name" place="search text"           Add a pin found by place search (or lat= lng=)
                  [group=A,B] [status=want] [rating=4] [note=..] [at=2026-11-01T19:00 adds a calendar event]
   amux map set PIN status=been rating=5             Change a pin
