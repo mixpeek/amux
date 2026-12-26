@@ -2505,6 +2505,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "PUT"],
     },
     RouteEntry {
+        path: "/api/pipelines/search",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/pipelines/priority",
         methods: &["GET", "PUT"],
     },
