@@ -8,6 +8,7 @@ Connects one customer's amux server to their Outlook mailboxes and one SharePoin
 | Files down | A SharePoint folder, such as the company's procedures, is copied here with its changes and deletions. |
 | Mail in | Each new message in a named mailbox becomes a file the workers can read. The mailbox is not changed. |
 | Mail out | Sent from their own mailbox, after a named person approves it, and only to the domains in `send_to`. |
+| Signatures | amux's own signing app sends its emails from `sign_from`, one of the mailboxes, once a person has sent the document. `sign_to` is who may be asked to sign: domains, or `"*"` for anyone. |
 
 AI workers never hold a Microsoft credential. The certificate is made on the server, only `amux-m365` can read it, and it never leaves. The app's key, which is needed to send, is out of the workers' reach too.
 
@@ -20,6 +21,7 @@ AI workers never hold a Microsoft credential. The certificate is made on the ser
   "folders": [{"way": "up", "there": "Violations"}, {"way": "down", "there": "Procedures"}],
   "mailboxes": [{"address": "turnover@acme.com"}],
   "send_to": ["acme.com"],
+  "sign_from": "turnover@acme.com", "sign_to": ["*"],
   "must_not_read": ["ceo@acme.com"]
 }
 ```
@@ -30,6 +32,8 @@ AI workers never hold a Microsoft credential. The certificate is made on the ser
 sudo cloud/connectors/install-microsoft365.sh settings.json      # first with client_id "": prints the certificate
 sudo -u amux-m365 python3 -I /etc/amux-m365/microsoft365.py /etc/amux-m365/config.json check
 ```
+
+Leave `sign_from` out and Signatures sends nothing from here. A signed PDF over about 1.5 MB goes as a link, to stay well inside what Microsoft accepts in one request.
 
 Files are in `/srv/m365/up`, `/srv/m365/down` and `/srv/m365/mail`. On AWS, set `sharepoint_host` in `server.tfvars` first: without it the server cannot look up Microsoft's names.
 

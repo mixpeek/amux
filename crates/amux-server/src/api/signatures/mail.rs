@@ -352,15 +352,31 @@ async fn one(ctx: &Ctx, doc: &str, kind: &str, signer: &str, to: &str) -> Result
     let mut m = Mail { from: ctx.from(&d)?, from_name: d.sender.name.clone(), to: to.into(), reply_to: d.sender.email.clone(), subject: w.subject, plain: w.plain, html: w.html, attachments: vec![] };
     if let ("completed", Some(sha)) = (kind, &d.finished) {
         let b = store::get_file(&ctx.home, sha).map_err(|e| e.message)?;
-        if b.len() <= ATTACH_MAX {
-            m.attachments.push(Attachment { filename: file_name(&d, "signed"), content_type: "application/pdf".into(), data: b });
-        } else {
+        let by_link = |m: &mut Mail| {
             let note = format!("The signed PDF is too large to attach. {}", if link.is_empty() { "Download it from Signatures.".to_string() } else { format!("Download it here: {link}") });
+            m.attachments.clear();
             m.plain = m.plain.replace("The signed PDF is attached, with", &format!("{note} It has"));
             m.html = m.html.replace("The signed PDF is attached, with", &format!("{} It has", esc(&note)));
+        };
+        if b.len() > ATTACH_MAX {
+            by_link(&mut m);
+        } else {
+            m.attachments.push(Attachment { filename: file_name(&d, "signed"), content_type: "application/pdf".into(), data: b });
+            match ctx.mailer.send(&m).await {
+                Err(e) if too_large(&e) => {
+                    tracing::info!(verdict = "signature_mail_by_link", measured = true, n_considered = 1, document = %d.id, "the mail server takes no message this large, so the signed PDF goes as a link");
+                    by_link(&mut m);
+                }
+                r => return r.map(|()| true),
+            }
         }
     }
     ctx.mailer.send(&m).await.map(|()| true)
+}
+
+/// Whether a mail server said no to the size alone: 552, or 523 and 5.3.4 (RFC 5321, 4954 and 3463).
+fn too_large(e: &str) -> bool {
+    ["(552)", "(523)", "5.3.4"].iter().any(|c| e.contains(c))
 }
 
 /// `Master services agreement (signed).pdf`

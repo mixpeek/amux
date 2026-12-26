@@ -11,6 +11,8 @@ struct Box_ {
     sent: Mutex<Vec<mail::Mail>>,
     none: bool,
     two: bool,
+    /// The mail server takes no attachments.
+    small: bool,
     fail: Mutex<bool>,
 }
 
@@ -22,6 +24,9 @@ impl mail::Mailer for Box_ {
     async fn send(&self, m: &mail::Mail) -> Result<(), String> {
         if *self.fail.lock().unwrap() {
             return Err("the mail server is down".into());
+        }
+        if self.small && !m.attachments.is_empty() {
+            return Err("the mail server refused it: permanent error (552): the message is too large for this mailbox".into());
         }
         self.sent.lock().unwrap().push(m.clone());
         Ok(())
@@ -338,6 +343,19 @@ async fn mail_that_fails_is_retried_and_shown_to_the_sender() {
     store::write(&f.ctx.store, |c| Ok(c.execute("UPDATE sig_mail SET next_at=0", [])?)).await.unwrap();
     f.settle().await;
     assert_eq!(f.mails(ZOE.1).len(), 1);
+    assert_eq!(f.ok("GET", &format!("/api/signatures/{id}"), &[], Value::Null).await["mail_problems"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_signed_pdf_the_mail_server_finds_too_large_goes_as_a_link() {
+    let f = fx_with(Box_ { small: true, ..Box_::default() }, "");
+    let id = f.ready(&[ZOE]).await;
+    f.ok("POST", &format!("/api/signatures/{id}/send"), &[], Value::Null).await;
+    f.settle().await;
+    assert_eq!(f.sign(ZOE.1, "Zoë Quill", "s0").await.0, StatusCode::OK);
+    f.settle().await;
+    let m = f.mails(ZOE.1).pop().unwrap();
+    assert!(m.attachments.is_empty() && m.plain.contains("Download it here: https://sign.contoso.test/pub/sign") && !m.plain.contains("is attached"), "{}", m.plain);
     assert_eq!(f.ok("GET", &format!("/api/signatures/{id}"), &[], Value::Null).await["mail_problems"].as_array().unwrap().len(), 0);
 }
 

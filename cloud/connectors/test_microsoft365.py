@@ -2,7 +2,7 @@
 """microsoft365.py against a stand-in for Microsoft Graph that checks what the real one checks: the signed
 certificate, one site, one mailbox, and that a token is not sent where it does not belong. It also slows down,
 forgets its place and refuses, as the real one does. Run: python3 cloud/connectors/test_microsoft365.py"""
-import base64, http.server, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, email, email.message, email.policy, http.server, importlib.util, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -107,6 +107,9 @@ class Fake:
                                        {"@odata.type": "#microsoft.graph.itemAttachment", "name": "a meeting", "size": 3}]}, {}
             if rest == "sendMail" or rest.endswith("/reply"):
                 if self.mode.get("sendfail"): return no(self.mode["sendfail"], "nope")
+                if headers["Content-Type"] == "text/plain":
+                    if len(body) > 3 * 1024 * 1024: return no(413, "too large")
+                    self.sent.append(("mime", base64.b64decode(body, validate=True))); return 202, {}, {}
                 self.sent.append((rest, json.loads(body))); return 202, {}, {}
         return no(404, f"no such thing {path}")
 
@@ -195,6 +198,47 @@ class Tests(unittest.TestCase):
             except urllib.error.HTTPError as e: return e.code
         m = {"id": "draft-0009", "mailbox": BOX, "to": ["pm@acme.example"], "body": "Hi", "approved_by": "Dana"}
         self.assertEqual((post("", m), post("wrong", m), len(self.f.sent)), (401, 401, 0)); self.assertEqual((post(key, m), len(self.f.sent)), (200, 1))
+
+    def door(self, **kw):
+        c = self.c(sign_from=BOX, sign_port=0, **kw); d = M.signing_door(c, "p" * 40); threading.Thread(target=d.serve_forever, daemon=True).start()
+        self.addCleanup(d.server_close); self.addCleanup(d.shutdown); return d.server_address[1]
+
+    def letter(self, to="sam@elsewhere.example", frm=BOX, pdf=b"%PDF-1", **heads):
+        m = email.message.EmailMessage(policy=email.policy.SMTP); m["From"] = f"Dana Reyes <{frm}>"; m["To"] = to; m["Subject"] = "Dana Reyes sent you a lease to sign"; m["Message-ID"] = "<1@acme.example>"
+        for k, v in heads.items(): m[k] = v
+        m.set_content("Open it.\n.a line that starts with a dot\nZo\u00eb", cte="8bit"); m.add_attachment(pdf, maintype="application", subtype="pdf", filename="lease.pdf"); return m
+
+    def post(self, port, m, frm=BOX, to="sam@elsewhere.example", password="p" * 40):
+        """What the mail library in Signatures says, line by line: the first refusal, or how the message was answered."""
+        with socket.create_connection(("127.0.0.1", port), 20) as s, s.makefile("rwb") as f:
+            def say(line):
+                if line: f.write(line + b"\r\n"); f.flush()
+                while True:
+                    a = f.readline()
+                    if a[3:4] != b"-": return int(a[:3])
+            say(b""); say(b"EHLO here")
+            lines = [b"AUTH PLAIN " + base64.b64encode(b"\0signatures\0" + password.encode())] if password is not None else []
+            for x in lines + [f"MAIL FROM:<{frm}> BODY=8BITMIME".encode(), f"RCPT TO:<{to}>".encode(), b"DATA"]:
+                if (n := say(x)) >= 400: return n
+            f.write(m.as_bytes().replace(b"\r\n.", b"\r\n..")); n = say(b"\r\n."); say(b"QUIT"); return n
+
+    def test_signatures_sends_from_the_mailbox_what_a_person_sent(self):
+        p = self.door(sign_to=["*"]); m = self.letter(); self.assertEqual(self.post(p, m), 250)
+        kind, raw = self.f.sent[0]; got = email.message_from_bytes(raw, policy=email.policy.default); self.assertEqual((kind, len(self.f.sent)), ("mime", 1))
+        self.assertEqual((got["From"], got["To"], got["Message-ID"]), (m["From"], m["To"], m["Message-ID"])); self.assertIn("\n.a line that starts with a dot\nZo\u00eb", got.get_body().get_content().replace("\r\n", "\n"))
+        self.assertEqual([a.get_content() for a in got.iter_attachments()], [b"%PDF-1"])
+        self.f.mode["sendfail"] = 500; self.assertEqual(self.post(p, m), 451, "it is tried again later"); self.f.mode.clear()
+        self.assertEqual(self.post(p, self.letter(pdf=os.urandom(2_000_000))), 552, "Signatures sends the link instead"); self.assertEqual(self.post(p, self.letter(pdf=os.urandom(1_500_000))), 250)
+        self.f.mode["sendfail"] = 413; self.assertEqual(self.post(p, m), 552)
+
+    def test_the_signing_door_opens_to_its_password_and_sends_as_one_mailbox_to_one_address(self):
+        p = self.door(sign_to=["elsewhere.example"]); ok = self.letter()
+        self.assertEqual([self.post(p, ok, password=w) for w in ("wrong", "", None)], [535, 535, 530])
+        self.assertEqual(self.post(p, ok, frm=OTHER), 550); self.assertEqual(self.post(p, self.letter(frm=OTHER)), 550)
+        for h in ({"Cc": "x@evil.example"}, {"Bcc": "x@evil.example"}, {"Sender": OTHER}): self.assertEqual(self.post(p, self.letter(**h)), 550, h)
+        self.assertEqual(self.post(p, self.letter(to="pm@elsewhere.example")), 550, "the header names someone else")
+        self.assertEqual(self.post(p, self.letter(to="x@evil.example"), to="x@evil.example"), 550); self.assertEqual(self.f.sent, [])
+        self.assertEqual(self.post(self.door(), ok), 550, "without sign_to, only send_to"); self.assertEqual(self.post(p, ok), 250)
 
     def test_check_says_what_works_and_that_it_cannot_read_anyone_else(self):
         rows = self.c().check(); self.assertTrue(all(r[1] for r in rows), rows); self.assertIn((f"cannot read {OTHER}", True, "refused (403)"), rows)

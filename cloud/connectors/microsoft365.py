@@ -17,6 +17,9 @@ access for applications on those mailboxes. README.md has the steps for their ad
   mailbox is not changed: nothing is marked read, moved or deleted.
 - Mail `out`: POST /send on loopback, with the app's own key, naming the person who approved it. Only to
   `send_to` domains. The same id is never sent twice.
+- Signatures: amux's own signing app sends its emails from `sign_from`, one of the mailboxes, through a mail server
+  here that only this machine reaches and only its password opens. A person sent the document. `sign_to` is who may
+  be asked to sign: domains, or "*" for anyone. Without it, `send_to`.
 
     microsoft365.py CONFIG check     what works and what does not, one line each
     microsoft365.py CONFIG once      one pass
@@ -29,6 +32,7 @@ import http.server
 import json
 import os
 import re
+import socketserver
 import sqlite3
 import sys
 import threading
@@ -37,6 +41,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from email import message_from_bytes
 from email.utils import getaddresses
 from pathlib import Path, PurePosixPath
 
@@ -45,6 +50,7 @@ LOGIN = "https://login.microsoftonline.com"
 SMALL = 4 * 1024 * 1024           # larger files go up in parts
 PART = 10 * 320 * 1024            # Microsoft wants multiples of 320 KiB
 BIG = 250 * 1024 * 1024
+MAIL_MAX = 3 * 1024 * 1024 * 3 // 4   # as base64, 3 MB: larger files go to Graph another way, which needs a wider permission
 SKIP = re.compile(r"(^|/)(\.|~\$)|\.(tmp|partial)$", re.I)
 
 
@@ -377,6 +383,29 @@ class Connector:
         say("sent", id=mid, mailbox=box, to=",".join(to + cc)[:200], approved_by=who)
         return 200, "sent"
 
+    def sign_mail(self, frm, to, raw):
+        """One email from Signatures: (SMTP code, words). Its headers say the same as the envelope, so nothing else is let through."""
+        box, to = str(self.cfg.get("sign_from") or "").lower(), to.lower()
+        allow = [x.lower().lstrip("@") for x in self.cfg.get("sign_to") or self.cfg.get("send_to", [])]
+        if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", to) or ("*" not in allow and to.rsplit("@", 1)[1] not in allow):
+            say("sign_outside", warn=True, to=to[:200])
+            return 550, "this address is not on the list of who may be asked to sign (sign_to)"
+        m = message_from_bytes(raw)
+        said = lambda *names: [a.lower() for _, a in getaddresses([str(v) for n in names for v in m.get_all(n, [])])]
+        if frm.lower() != box or said("From", "Sender") != [box] or said("To", "Cc", "Bcc") != [to]:
+            say("sign_mismatch", warn=True, to=to[:200])
+            return 550, "the message is not from the signing mailbox to the one address it was given for"
+        if len(raw) > MAIL_MAX:
+            say("sign_too_large", to=to[:200], bytes=len(raw))
+            return 552, "the message is too large for this mailbox"
+        try:
+            self.g.call("POST", f"/users/{quote(box)}/sendMail", base64.b64encode(raw), "text/plain")
+        except Refused as e:
+            say("sign_failed", warn=True, to=to[:200], why=str(e))
+            return (552, "the message is too large for this mailbox") if e.code == 413 else (451, f"Microsoft did not take it: {e}"[:300])
+        say("sign_sent", mailbox=box, to=to[:200])
+        return 250, "sent"
+
     # ── a pass ──
     def once(self):
         ok = True
@@ -462,6 +491,78 @@ def handler(c, token):
     return H
 
 
+def signing_door(c, password):
+    """The part of SMTP that Signatures speaks: its password, one sender, one address, one message."""
+    class S(socketserver.StreamRequestHandler):
+        timeout = 60
+
+        def tell(self, code, words, more=False):
+            self.wfile.write(f"{code}{'-' if more else ' '}{re.sub(r'[^ -~]+', ' ', words)}\r\n".encode())
+
+        def handle(self):
+            ok, frm, to, bad = False, "", "", 0
+            self.tell(220, "amux signing mail")
+            while bad < 5:
+                line = self.rfile.readline(4096)
+                if not line.endswith(b"\n"):
+                    return
+                verb, _, rest = line.decode("ascii", "replace").strip().partition(" ")
+                verb, addr = verb.upper(), re.match(r"(?:FROM|TO):\s*<([^<>]*)>", rest, re.I)
+                if verb == "QUIT":
+                    return self.tell(221, "bye")
+                if verb in ("EHLO", "HELO"):
+                    self.tell(250, "amux", more=True)
+                    self.tell(250, "8BITMIME", more=True)
+                    self.tell(250, "AUTH PLAIN")
+                elif verb == "AUTH":
+                    try:
+                        got = base64.b64decode(rest.split(" ")[1]).split(b"\0")[-1]
+                    except (IndexError, ValueError):
+                        got = b""
+                    ok = hmac.compare_digest(got, password.encode())
+                    if not ok:
+                        bad += 1
+                        say("sign_unauthorized", warn=True)
+                        time.sleep(0.2 * bad)
+                    self.tell(*((235, "ok") if ok else (535, "wrong password")))
+                elif verb in ("RSET", "NOOP"):
+                    frm, to = ("", "") if verb == "RSET" else (frm, to)
+                    self.tell(250, "ok")
+                elif not ok:
+                    bad += 1
+                    self.tell(530, "sign in first")
+                elif verb == "MAIL" and addr:
+                    frm, to = addr[1], ""
+                    self.tell(250, "ok")
+                elif verb == "RCPT" and addr and frm:
+                    if to:
+                        self.tell(452, "one address at a time")
+                    else:
+                        to = addr[1]
+                        self.tell(250, "ok")
+                elif verb == "DATA" and to:
+                    self.tell(354, "go on")
+                    raw, over = bytearray(), False
+                    while True:
+                        x = self.rfile.readline(1 << 16)
+                        if not x:
+                            return
+                        if x == b".\r\n":
+                            break
+                        over = over or len(raw) > 8 * MAIL_MAX
+                        if not over:
+                            raw += x[1:] if x.startswith(b".") else x
+                    self.tell(*((552, "the message is too large for this mailbox") if over else c.sign_mail(frm, to, bytes(raw))))
+                    frm = to = ""
+                else:
+                    bad += 1
+                    self.tell(503, "not now")
+
+    class Door(socketserver.ThreadingTCPServer):
+        allow_reuse_address = daemon_threads = True
+    return Door(("127.0.0.1", int(c.cfg.get("sign_port", 8897))), S)
+
+
 def main():
     if len(sys.argv) != 3 or sys.argv[2] not in ("check", "once", "serve"):
         raise SystemExit(__doc__)
@@ -480,6 +581,13 @@ def main():
         raise SystemExit("the app's key is shorter than 32 characters")
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", int(c.cfg.get("port", 8895))), handler(c, token))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    if c.cfg.get("sign_from"):
+        password = Path(c.cfg["sign_key"]).read_text().strip()
+        if c.cfg["sign_from"].lower() not in c.mailboxes or len(password) < 32:
+            raise SystemExit("sign_from is one of the mailboxes, and its password is 32 characters or more")
+        door = signing_door(c, password)
+        threading.Thread(target=door.serve_forever, daemon=True).start()
+        say("signing", port=door.server_address[1], mailbox=c.cfg["sign_from"])
     say("serving", port=srv.server_address[1], folders=len(c.cfg.get("folders", [])), mailboxes=len(c.mailboxes))
     while True:
         c.once()
