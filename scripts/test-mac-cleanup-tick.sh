@@ -297,7 +297,9 @@ unset AMUX_CLEANUP_SNAP_LIST_CMD
 echo "7c. end to end: the family line names a parent and its child count"
 out=$(AMUX_CLEANUP_PURGE_CMD=true AMUX_CLEANUP_FREE_FLOOR_GB=0 AMUX_CLEANUP_PRESSURE_PURGE=99 \
       AMUX_CLEANUP_SNAPSHOT_FLOOR_GB=0 AMUX_CLEANUP_AGENTS="" AMUX_CLEANUP_REPORT_GB=99999 \
-      AMUX_CLEANUP_FAMILY_SHARE_PCT=0.0001 "$TICK" 2>&1)
+      AMUX_CLEANUP_FAMILY_SHARE_PCT=0.0001 AMUX_CLEANUP_COMPILE_SHARE_PCT=0.0001 "$TICK" 2>&1)
+# The compile share too: on a Mac mid-build the largest family is one crate's compile,
+# which is judged on the build share and would otherwise print no FAMILY line.
 case "$out" in *"FAMILY "*"children of pid "*) echo "  ok   a family over the share is named with its parent" ;;
   *) echo "  FAIL no family line when the share threshold is effectively zero: $(printf '%s' "$out" | tail -3)"; fails=$((fails+1)) ;; esac
 out=$(AMUX_CLEANUP_PURGE_CMD=true AMUX_CLEANUP_FREE_FLOOR_GB=0 AMUX_CLEANUP_PRESSURE_PURGE=99 \
