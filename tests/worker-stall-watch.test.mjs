@@ -220,6 +220,13 @@ test('answer rung: the resume-mode selector gets the digit 1, never Enter', () =
   }
 });
 
+test('answer rung: the resume-mode selector is known by its new wording, and a third choice nobody has read is not answered', () => {
+  let r = run({ session: blocked(), inbound, peek: [RESUME_MENU.replace('ask me again', 'ask again'), 'working...'] });
+  assert.deepEqual(keyPosts(r.calls), ['1']);
+  r = run({ session: blocked(), inbound, peek: [RESUME_MENU.replace('Don’t ask me again', 'Something new'), 'working...'] });
+  assert.doesNotMatch(r.log, /prompt=resume_mode/);
+});
+
 test('answer rung: policy off is respected, and the ladder moves to interrupt', () => {
   const r = run({ session: blocked(), inbound, peek: [RATE_MENU], env: { AMUX_RATE_LIMIT_ACTION: 'off' } });
   assert.match(r.log, /verdict=ladder_skip rung=answer reason=policy_off prompt=rate_limit/);

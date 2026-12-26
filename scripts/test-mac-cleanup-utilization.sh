@@ -84,7 +84,7 @@ check "and lowers nothing"                            "" "$(calls)"
 
 echo "4. an unreadable census judges nothing and says so"
 echo 'not json' > "$FIX/res.json"; out=$(probe)
-check "unmeasured, with a verdict"                    yes "$(has "$out" 'utilization: unmeasured: the server did not answer \(verdict=util_unmeasured\)')"
+check "unmeasured, with a verdict"                    yes "$(has "$out" 'utilization: unmeasured: the server did not answer after [0-9]+s \(verdict=util_unmeasured took_s=[0-9]+\)')"
 check "no summary to attach"                          yes "$(has "$out" '^SUMMARY=$')"
 echo '{"machine":{"measured":false,"why_unmeasured":"ps did not run"}}' > "$FIX/res.json"; out=$(probe)
 check "the server's own reason is carried"            yes "$(has "$out" 'unmeasured: ps did not run')"

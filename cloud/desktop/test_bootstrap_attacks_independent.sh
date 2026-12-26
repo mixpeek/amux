@@ -51,7 +51,9 @@ mk docker 'case "$1" in create) echo cid;; image) echo sha256:abcdefabcdefabcdef
 # real tools, passed straight through; the wrapper only records the arguments (for the ARGV count)
 for c in jq python3 openssl git grep sed awk tee env sh bash sudo install cp mv cat su runuser setpriv; do r=$(command -v $c) && mk $c "exec $r \"\$@\""; done
 for b in amux-server-rs amux-rs; do printf '#!/bin/sh\n# image build of %s\nexit 0\n' $b > /srv/image/$b; chmod 755 /srv/image/$b; done
-printf '#!/bin/sh\nprintf %%s %s 2>/dev/null > "$HOME/.amux/front-door-owner"\n' $PROOF > /usr/local/bin/amux-server-rs; chmod 755 /usr/local/bin/amux-server-rs
+# Like the server it keeps a proof that is there. It rewrote one, and box-entry.sh, which reads the file as soon as it
+# is not empty, now and then read it between the truncate and the write (main, 2026-12-26).
+printf '#!/bin/sh\n[ -s "$HOME/.amux/front-door-owner" ] || printf %%s %s 2>/dev/null > "$HOME/.amux/front-door-owner"\n' $PROOF > /usr/local/bin/amux-server-rs; chmod 755 /usr/local/bin/amux-server-rs
 
 # ---- helpers (every function keeps its variables local: callers loop around them) ----
 as() { setpriv --reuid=$U --regid=$U --init-groups env HOME=$H PATH=/usr/bin:/bin "$@"; }   # the amux user, real tools
