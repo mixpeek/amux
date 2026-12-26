@@ -152,6 +152,13 @@ async fn end_overdue(home: &Path) {
     let ours = matches!(tokio::time::timeout(Duration::from_secs(10), ps).await, Ok(Ok(o)) if String::from_utf8_lossy(&o.stdout).contains("worktree-reaper.py"));
     if ours {
         kill_group(pid);
+        // Its lock goes with it, and the run about to start asks for that lock.
+        for _ in 0..20 {
+            if !pid_alive(pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
         tracing::warn!(pid, limit_s = RUN_LIMIT.as_secs(), ended = !pid_alive(pid), measured = true, n_considered = 1, verdict = "worktree_clean_overrun_killed",
             "a worktree clean-up from before this server started was past its limit, so it was ended");
     }
@@ -216,6 +223,10 @@ pub(crate) async fn clean_tick() {
     if last.contains("verdict=already_running") {
         tracing::warn!(summary = %last, measured = false, n_considered = 0, verdict = "worktree_clean_already_running",
             "another worktree clean-up holds the lock, so this one judged nothing");
+    } else if text.contains("verdict=run_limit_reached") {
+        // It ended itself, by the signal it sent its own group.
+        tracing::warn!(summary = %last, measured = true, n_considered = 1, verdict = "worktree_clean_cut",
+            "the worktree clean-up reached its limit and ended with its report written; the next run goes on from there");
     } else if out.status.success() {
         tracing::info!(summary = %last, measured = true, n_considered = text.lines().count(), verdict = "worktree_clean_run", "worktree clean-up ran");
     } else {
@@ -267,6 +278,49 @@ mod tests {
         for v in [json!({}), json!({"pid": 1, "started": 0.0}), json!({"pid": 4242}), json!({"pid": -7, "started": 0.0})] {
             assert_eq!(overdue(&v, 1e10), None, "{v}");
         }
+    }
+
+    /// The branch only a server that restarted reaches: a run it did not start, past its limit.
+    #[tokio::test]
+    async fn a_run_an_earlier_server_left_is_ended_with_what_it_started() {
+        use crate::runtime_jobs::shell_detached::{kill_group, pid_alive};
+        use std::os::unix::process::CommandExt;
+        let d = tempfile::tempdir().unwrap();
+        let state = d.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let script = state.join("worktree-reaper.py");
+        std::fs::write(&script, "sleep 120 &\necho $! > \"$1\"\nwait\n").unwrap();
+        let kid = d.path().join("kid");
+        let mut run = std::process::Command::new("sh").arg(&script).arg(&kid).process_group(0).spawn().unwrap();
+        let pid = i32::try_from(run.id()).unwrap();
+        let mut child = None;
+        for _ in 0..100 {
+            child = std::fs::read_to_string(&kid).ok().and_then(|t| t.trim().parse::<i32>().ok());
+            if child.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let child = child.expect("the run started its own child");
+        let hold = |ago: f64| std::fs::write(state.join("worktree-reaper.json.lock"), json!({"pid": pid, "started": crate::config::now_f64() - ago}).to_string()).unwrap();
+        hold(60.0);
+        end_overdue(d.path()).await;
+        assert!(pid_alive(pid), "a run within its limit is left alone");
+        hold(RUN_LIMIT.as_secs_f64() + 60.0);
+        end_overdue(d.path()).await;
+        assert!(!pid_alive(pid), "past it, it is gone before the next run asks for the lock");
+        let mut left = pid_alive(child);
+        for _ in 0..40 {
+            if !left {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            left = pid_alive(child);
+        }
+        kill_group(pid);
+        // Already waited for by `pid_alive`, which finds it is this process's own.
+        drop(run.wait());
+        assert!(!left, "and so is what it started");
     }
 
     #[test]
