@@ -383,6 +383,71 @@ def main():
         check("on a shared Mac a CLI change selects none of them", mod._script_tests_for("HEAD", ["amux"])[0], [])
         mod._git_show = real_show
 
+        # The steps of checks.yml that run no scripts/test-* file, on a runner only.
+        for d in (".github/workflows", "tests", "src/a", "src/b"):
+            os.makedirs(d, exist_ok=True)
+        for p, body in {
+            ".github/workflows/checks.yml": """jobs:
+  checks:
+    steps:
+      - name: verbs
+        run: node --test tests/verbs.test.mjs
+      - name: folded
+        run: >-
+          bash tests/folded.sh
+          'two words'
+      - name: block
+        run: |
+          set -uo pipefail
+          bash tests/block.sh
+      - name: a container
+        run: docker run -v "$PWD":/w ubuntu bash /w/tests/verbs.test.mjs
+      - name: only in a run
+        run: python3 tests/verbs.py --out "$RUNNER_TEMP/x"
+      - name: a script test
+        run: bash scripts/test-a.sh
+  other:
+    steps:
+      - uses: actions/checkout@v4
+""",
+            "tests/verbs.test.mjs": "read(join('src', 'a', 'verbs.rs')); // and mod.rs\n",
+            "tests/folded.sh": "[ \"$1\" = 'two words' ] || { echo 'FAIL: argument'; exit 1; }; cat src/a/mod.rs; echo; echo 'CANNOT RUN: no such tool'; exit 77\n",
+            "tests/block.sh": "cat src/b/mod.rs; [ ! -e red ] || { echo 'not ok 3 - the new case'; exit 1; }\n",
+            "src/a/verbs.rs": "x", "src/a/mod.rs": "x", "src/b/mod.rs": "x"}.items():
+            open(p, "w").write(body)
+
+        def saved(msg):
+            subprocess.run("git add -A && git -c user.name=t -c user.email=t@t commit -qm " + msg, shell=True, check=True, env=git_env)
+            return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+        def gate(*ref):
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said):
+                return mod._script_tests_gate([ref]), said.getvalue()
+        good = saved("steps")
+        check("a shared Mac picks none of them", mod._script_tests_for("HEAD", ["src/a/verbs.rs"])[0], [])
+        os.environ["AMUX_LAND_GATE_ONE_BUILD"] = "1"
+        steps_for = lambda *p: mod._script_tests_for("HEAD", list(p))[0]
+        check("a runner picks the step whose test names the changed file by its own name", steps_for("src/a/verbs.rs"), ["step: verbs"])
+        check("a name two files share counts only by its path", steps_for("src/a/mod.rs"), ["step: folded"])
+        check("a changed test picks its step, and no container is picked", steps_for("tests/verbs.test.mjs"), ["step: verbs"])
+        check("nor a step only a workflow run can do", [s for s in mod._other_steps("HEAD") if "only in" in s or "container" in s], [])
+        rc, said = gate(good, good, ["src/a/mod.rs"])
+        check("a step runs as written, and one that lacks a tool is named: no failure and no pass",
+              (rc, "folded (no such tool) verdict=script_tests_cannot_run" in said), (0, True))
+        open("red", "w").write("x")
+        bad = saved("red")
+        rc, said = gate(bad, good, ["src/b/mod.rs"])
+        check("a step the push breaks is refused, and its case is named", (rc, "the new case" in said), (1, True))
+        check("one main already fails is not", gate(bad, bad, ["src/b/mod.rs"])[0], 0)
+        limit, mod._STEPS_WALL_S = mod._STEPS_WALL_S, 1
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            check("a step over the time limit is left to main", steps_for("src/a/verbs.rs"), [])
+        check("and named", "main runs the other 1: verbs" in said.getvalue(), True)
+        mod._STEPS_WALL_S = limit
+        del os.environ["AMUX_LAND_GATE_ONE_BUILD"]
+
         # A test out of time here blames the push only when the remote's copy is
         # quick: on 2026-12-24 an overloaded Mac refused a change the runner passed.
         first = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()

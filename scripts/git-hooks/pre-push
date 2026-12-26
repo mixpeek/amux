@@ -724,7 +724,8 @@ _RUNS_TEST_FILE = re.compile(
 # already fails on the remote for one case must not hide a new case: on a Mac
 # test-cargo-budget.py always fails its /proc case, which made bfc81b6d5's new
 # failure in the same file read as inherited (AF-1197).
-_FAIL_CASE = re.compile(r"^(?:FAIL|ERROR)\b:?\s*(.+)$", re.M)
+# Node's runner writes `not ok 3 - name` or `✖ name (12ms)`.
+_FAIL_CASE = re.compile(r"^(?:(?:FAIL|ERROR)\b:?\s*|\s*(?:not ok \d+ -|✖)\s+)(.+?)(?: \([\d.]+ms\))?$", re.M)
 _TMP_PATH = re.compile(r"(?:/private)?/var/folders/\S+|/tmp/\S+")
 
 
@@ -767,6 +768,71 @@ def _git_show(sha, path):
 
 
 _CLI_TESTS_BUDGET_S = 600
+_STEPS_WALL_S = 240
+
+
+def _step_seconds(sha):
+    """{step name in checks.yml: the seconds it took on GitHub}."""
+    try:
+        return json.loads(_git_show(sha, "scripts/ci-checks-durations.json"))["seconds"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+_STEP = "step: "
+# Not for a pod: a container, a package install, a browser, and what only a workflow run has.
+_NEEDS_MORE_THAN_THE_TREE = re.compile(r"\bdocker\b|\bnpm (?:ci|install)\b|playwright install|\$\{\{|RUNNER_TEMP|GITHUB_")
+_NAMED_FILE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*\.[a-z]{1,5}\b")
+
+
+def _other_steps(sha):
+    """{"step: <name>": its script} for each checks.yml step that runs no scripts/test-* file and needs no
+    more than the tree. Until 2026-12-26 no rule here saw these: a change to session_verbs.rs reddened
+    main through tests/worker-stall-watch.test.mjs, which names it."""
+    out = {}
+    for m in re.finditer(r"(?ms)^( +)- name: (.+?)\n(.*?)(?=^\1- |^  \S|\Z)", _git_show(sha, ".github/workflows/checks.yml")):
+        keys = m.group(1) + "  "
+        got = re.search(r"(?ms)^%srun: *([|>]?)-?[ \t]*(.*?)(?=^%s\w|\Z)" % (keys, keys), m.group(3))
+        if not got or re.search(r"(?m)^%s(?:env|if|shell|working-directory):" % keys, m.group(3)):
+            continue
+        lines = [l for l in got.group(2).splitlines() if not l.lstrip().startswith("#")]
+        if got.group(1):
+            pad = min((len(l) - len(l.lstrip()) for l in lines if l.strip()), default=0)
+            lines = [l[pad:] for l in lines]
+        text = (" " if got.group(1) == ">" else "\n").join(lines).strip()
+        if text and not _SCRIPT_TEST_STEP.search(text) and not _NEEDS_MORE_THAN_THE_TREE.search(text):
+            out[_STEP + m.group(2).strip().strip("\"'")] = text
+    return out
+
+
+def _steps_for(sha, touched):
+    """The steps of _other_steps whose script, or a file it runs, names a changed file: by its path, or by a
+    name no other file has. The quickest that end in _STEPS_WALL_S side by side; the others are named."""
+    tree = subprocess.run(["git", "ls-tree", "-r", "--name-only", sha], capture_output=True, text=True, timeout=30).stdout.split("\n")
+    files, bases = set(tree), {}
+    for p in tree:
+        bases[os.path.basename(p)] = bases.get(os.path.basename(p), 0) + 1
+    took, picked, wall = _step_seconds(sha), [], {}
+    for name, text in _other_steps(sha).items():
+        runs = {p for p in (w[2:] if w.startswith("./") else w for w in _NAMED_FILE.findall(text)) if p in files}
+        said = text + "".join(_git_show(sha, p) for p in runs)
+        names = {os.path.basename(p) for p in _NAMED_FILE.findall(said)}
+        if any(p in runs or p in said and "/" in p or (bases.get(os.path.basename(p)) == 1 and os.path.basename(p) in names)
+               for p in touched) or "amux" in touched and (_RUNS_CLI.search(said) or re.search(r"\samux$", text)):
+            picked.append(name)
+            wall[name] = took.get(name[len(_STEP):]) or 20
+    kept, total = [], 0
+    for t in sorted(picked, key=lambda t: (wall[t], t)):
+        if wall[t] > _STEPS_WALL_S or total + wall[t] > _STEPS_WALL_S * _SCRIPT_TESTS_AT_ONCE_ON_A_RUNNER:
+            break
+        total += wall[t]
+        kept.append(t)
+    left = [t for t in picked if t not in kept]
+    if left:
+        sys.stderr.write("amux pre-push: %d of %d other steps of checks.yml end in %d s side by side; main runs the other %d: %s\n" % (
+            len(kept), len(picked), _STEPS_WALL_S, len(left), "; ".join(t[len(_STEP):] for t in left)))
+    _audit("script_tests", "verdict=steps_chosen kept=%d left=%d secs=%.0f" % (len(kept), len(left), total))
+    return kept
 
 
 def _cli_tests_in_budget(sha, steps, tests):
@@ -775,10 +841,7 @@ def _cli_tests_in_budget(sha, steps, tests):
     time; 96 of them fit in 600. The ones left out are named, and main runs them."""
     if not tests:
         return []
-    try:
-        took = json.loads(_git_show(sha, "scripts/ci-checks-durations.json"))["seconds"]
-    except (ValueError, KeyError, TypeError):
-        took = {}
+    took = _step_seconds(sha)
     parts = re.split(r"(?m)^ *- name: ", steps)[1:]
     # A step that runs several tests has one time; each gets its share.
     secs = {t: max([took.get(p.split("\n", 1)[0].strip().strip('"'), 0) / max(1, len(set(_SCRIPT_TEST_STEP.findall(p))))
@@ -812,7 +875,8 @@ def _script_tests_for(sha, touched):
     # four changes to it reddened main. Tests that run it are chosen on a runner only
     # (_cli_tests_in_budget); its receipt covers the push.
     cli = "amux" in touched and _on_a_runner()
-    if not changed and not hooks and not sources and not cli:
+    others = _steps_for(sha, touched) if _on_a_runner() else []
+    if not changed and not hooks and not sources and not cli and not others:
         return [], 0
     steps = "\n".join(l for l in _git_show(sha, ".github/workflows/checks.yml").splitlines()
                       if not l.lstrip().startswith("#"))
@@ -839,7 +903,10 @@ def _script_tests_for(sha, touched):
             wired.append(t)
             if t in hooks or any(os.path.basename(h) in _git_show(sha, t) for h in hooks):
                 picked.append(t)
-    return picked, len(wired)
+    # A step that only runs a test picked above would run it twice.
+    text = _other_steps(sha) if others else {}
+    others = [s for s in others if not any(t in text[s] for t in picked)]
+    return picked + others, len(wired) + len(others)
 
 
 def _script_test_failures(sha, tests, secs=None):
@@ -911,7 +978,8 @@ def _run_script_test(sha, t):
         nm = os.environ.get("AMUX_SPA_GATE_NODE_MODULES") or os.path.join(os.getcwd(), "node_modules")
         if _on_a_runner() and os.path.isdir(nm):
             os.symlink(nm, os.path.join(tmp, "node_modules"))
-        if not os.path.exists(os.path.join(tmp, t)):
+        step = _other_steps(sha).get(t) if t.startswith(_STEP) else None
+        if not (step if t.startswith(_STEP) else os.path.exists(os.path.join(tmp, t))):
             return None, None
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("AMUX_", "CC_", "GIT_")) and k not in ("TMUX", "TMUX_PANE")}
@@ -923,9 +991,13 @@ def _run_script_test(sha, t):
         failed = None
         t0 = time.monotonic()
         try:
-            run = [sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
+            run = ["bash", "-eo", "pipefail", "-c", step] if step else [
+                sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
             rc, out = _run_and_end_group(run, tmp, env, _SCRIPT_TEST_TIMEOUT_S)
-            if rc != 0:
+            last = (out.strip().splitlines() or [""])[-1]
+            if rc == 77 and last.startswith("CANNOT RUN: "):   # as scripts/ci-fast-gate.sh reads it
+                _CANNOT_RUN[t] = last[len("CANNOT RUN: "):]
+            elif rc != 0:
                 _SCRIPT_TEST_OUT[(sha, t)] = out
                 lines = out.strip().splitlines()
                 # The cells that failed, then the end: the last six lines alone
@@ -941,6 +1013,8 @@ def _run_script_test(sha, t):
 
 # (sha, test) -> what a failing script test printed, for _case_error.
 _SCRIPT_TEST_OUT = {}
+# test -> the tool this machine lacks. It says nothing about the push: not a failure, and not a pass.
+_CANNOT_RUN = {}
 
 
 def _case_error(out, case):
@@ -978,6 +1052,12 @@ def _script_tests_gate(refs):
                              "CI's checks still runs them verdict=script_tests_unmeasured\n" % short)
             _audit("script_tests", "verdict=script_tests_unmeasured sha=%s" % short)
             continue
+        lacks = [t for t in tests if t in _CANNOT_RUN]
+        if lacks:
+            sys.stderr.write("amux pre-push: %d of these tests could not run here, so they say nothing about this push; "
+                             "CI's checks runs them: %s verdict=script_tests_cannot_run\n" % (
+                                 len(lacks), "; ".join("%s (%s)" % (os.path.basename(t), _CANNOT_RUN[t]) for t in lacks)))
+            _audit("script_tests", "verdict=script_tests_cannot_run sha=%s tests=%s" % (short, ",".join(lacks)))
         inherited, new_cases, slow = [], {}, []
         if failing:
             base = remote if remote != ZERO else subprocess.run(
