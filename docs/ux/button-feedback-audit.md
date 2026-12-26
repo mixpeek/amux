@@ -871,6 +871,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Turn on chat | `_peekChatSet` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Clear the composer: text, saved draft, and any s | `_peekClearInput` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Open terminal | `_peekCliOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Open terminal | `_peekCliOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + ( | `_peekFileBrowser` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Reset | `_peekFiltersReset` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … Show … earlier lines | `_peekHistExpand` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1298,6 +1299,11 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Clear | `_wselClear` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | … … | `_wselRun` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + ( | `_wselToggleOne` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Try again | `_wtOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | togglePeekFind(true), font: _wtFont }); } functi | `_wtOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Use the message box | `_wtSet` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | peek-input-mode-item | `_wtToggle` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Type in terminal | `_wtToggle` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `addChipFromPicker` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Save API key | `apikeySetupSave` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Archive | `archiveSession` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
@@ -1345,6 +1351,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | div | `doConnect` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Create  checkout | `doCreateBranch` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${_icon(play)} Start | `doStart` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Start worker | `doStart` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … Start | `doStart` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Duplicate | `duplicateSchedule` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | ${esc(_modelChangePending(s) && s.active_model ? | `editField` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1667,7 +1674,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${s.enabled ?  | `` | onclick |
 | app.js | ${s.preview_lines && s.preview_lines.length ? | `` | onclick |
 | app.js | ${s.starting ? | `` | onclick |
-| app.js | ${t.id} | `` | onclick |
 | app.js | ).join() + | `` | onclick |
 | app.js | + | `` | onclick |
 | app.js | + | `` | onclick |
@@ -1680,8 +1686,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + | `` | onclick |
 | app.js | + | `` | onclick |
 | app.js | + | `` | onclick |
-| app.js | + | `` | onclick |
-| app.js | + ( | `` | onclick |
 | app.js | + (_home[allKey] ? Show fewer : See all … | `` | onclick |
 | app.js | + (inInbox ? | `` | onclick |
 | app.js | + (it.editable ? | `` | onclick |
@@ -1722,6 +1726,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | button | `` | onclick |
 | app.js | details | `` | onclick |
 | app.js | details | `` | onclick |
+| app.js | div | `` | onclick |
 | app.js | div | `` | onclick |
 | app.js | div | `` | onclick |
 | app.js | div | `` | onclick |
@@ -2299,6 +2304,16 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + _WT_CHAPTERS[k].label + (done[k] ? ( | `_wtChapter` | onclick |
 | app.js | Finish | `_wtDismiss` | onclick |
 | app.js | Skip | `_wtDismiss` | onclick |
+| index.html | Control C, interrupt | `_wtKey` | onclick |
+| index.html | Control, applies to the next key | `_wtKey` | onclick |
+| index.html | Down arrow | `_wtKey` | onclick |
+| index.html | Escape | `_wtKey` | onclick |
+| index.html | Left arrow | `_wtKey` | onclick |
+| index.html | Right arrow | `_wtKey` | onclick |
+| index.html | Shift Tab | `_wtKey` | onclick |
+| index.html | Slash | `_wtKey` | onclick |
+| index.html | Tab | `_wtKey` | onclick |
+| index.html | Up arrow | `_wtKey` | onclick |
 | app.js | … | `_wtNext` | onclick |
 | app.js | Back | `_wtPrev` | onclick |
 | app.js | … | `_xlsxShowSheet` | onclick |
@@ -2422,6 +2437,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Use the workflow wizard | `openWorkflowWizard` | onclick |
 | app.js | + ( | `peek-action:chat-toggle` | data-peek-action |
 | app.js | + ( | `peek-action:file-browser` | data-peek-action |
+| app.js | peek-input-mode-item | `peek-action:input-mode` | data-peek-action |
 | index.html | PR | `peekGitOpenPR` | onclick |
 | app.js | … | `removeGridPane` | onclick |
 | app.js | … | `removeServer` | onclick |
