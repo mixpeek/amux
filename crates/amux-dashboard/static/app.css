@@ -12981,7 +12981,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
    .search-clear, shown while the box holds text. The native search cancel is
    hidden so WebKit never draws a second x. */
 .home-find-wrap { flex: 1; min-width: 0; }
-.home-find-wrap .home-find { width: 100%; padding-right: 40px; }
+.home-find-wrap .home-find { width: 100%; padding-right: var(--space-10); }
 .home-find::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
 .home-find-wrap .search-clear { right: 2px; width: 36px; height: 36px; background: transparent; }
 .home-find-wrap:has(.home-find:not(:placeholder-shown)) .search-clear { display: flex; }
