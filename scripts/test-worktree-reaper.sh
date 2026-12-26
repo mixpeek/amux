@@ -368,6 +368,63 @@ sleep 1; run --apply
 check "a second run at the same time does nothing" 1 "$(grep -c 'verdict=already_running' "$T/log.txt")"
 kill $P4; wait $P4 2>/dev/null || true
 
+echo "[22] a drive whose files cannot be opened (2026-12-26: stat answered, open() blocked)"
+# A named pipe with no writer blocks in open(), as that drive did. AMUX_REAPER_TEST_MOUNTS says a
+# folder is another volume.
+st() { python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(eval(sys.argv[2],{"d":d,"sum":sum,"len":len}))' "$T/state.json" "$1"; }
+mkdir -p "$T/cold"; COLD=$(cd "$T/cold" && pwd -P)   # a mount point is never behind a link
+export AMUX_REAPER_PROBE_TIMEOUT_S=2 AMUX_REAPER_TEST_MOUNTS="$COLD"
+new tier1; new tier2; new near
+for n in tier1 tier2; do mv "$W/$n" "$T/cold/$n"; ln -s "$T/cold/$n" "$W/$n"; mv "$T/cold/$n/.git" "$T/$n.git"; mkfifo "$T/cold/$n/.git"; done
+began=$(date +%s); run --apply; took=$(( $(date +%s) - began ))
+check "kept, with a plain reason" keep_unreadable_volume "$(v tier1)"
+check "and the volume named" 1 "$(v tier1 reason | grep -c "$COLD: opening a file there did not finish")"
+check "the second one too" keep_unreadable_volume "$(v tier2)"
+check "the volume is asked once a run" 1 "$(grep -c 'verdict=volume_unreadable' "$T/log.txt")"
+check "the run is not held up (${took}s)" yes "$([ "$took" -lt 60 ] && echo yes || echo "$took")"
+check "a checkout on this Mac is still judged and removed" removed "$(v near)"
+check "the report names the volume and how many it holds" "$COLD 2" "$(st '" ".join(str(x) for v in d["volumes_unreadable"] for x in (v["volume"], v["worktrees"]))')"
+check "the summary says it" 1 "$(grep -c "volumes_unreadable=$COLD:2 " "$T/log.txt")"
+check "the list says it" 1 "$(python3 "$REAPER" list --state "$T/state.json" | grep -c "$COLD cannot be read now")"
+check "never counted as removable" 0 "$(st 'sum(r["verdict"] in ("would_remove","remove_deferred") and "/tier" in p for p,r in d["entries"].items())')"
+for n in tier1 tier2; do rm -f "$T/cold/$n/.git"; cp "$T/$n.git" "$T/cold/$n/.git"; done
+run
+check "readable again: judged as usual" no "$([ "$(v tier1)" = keep_unreadable_volume ] && echo yes || echo no)"
+check "and the report is clear" 0 "$(st 'len(d["volumes_unreadable"])')"
+
+echo "[23] one checkout on this Mac that blocks"
+new hangs; new afterit; mv "$W/hangs/.git" "$T/hangs.git"; mkfifo "$W/hangs/.git"
+AMUX_REAPER_STUCK_S=3 run --apply --jobs 1
+check "kept as not measured" keep_unmeasured "$(v hangs)"
+check "and it says why" 1 "$(v hangs reason | grep -c 'did not finish in 3 s')"
+check "the others were still judged, on one thread" removed "$(v afterit)"
+check "the report counts it" 1 "$(st 'd["left_out"]["not_answering"]')"
+check "the run ended by itself" complete "$(st 'd["last_ended"]')"
+
+echo "[24] a run past its limit ends itself, with its report"
+new early
+AMUX_REAPER_STUCK_S=600 run --apply --jobs 1 --budget-s 600 --limit-s 12 & P5=$!
+for _ in $(seq 40); do kill -0 $P5 2>/dev/null || break; sleep 1; done
+check "it ended" no "$(kill -0 $P5 2>/dev/null && echo yes || echo no)"; wait $P5 2>/dev/null || true
+check "and says so" 1 "$(grep -c 'verdict=run_limit_reached' "$T/log.txt")"
+check "the report is written, and says it was cut" "limit judging" "$(st 'd["last_ended"]+" "+d["last_phase"]')"
+check "with what it left out" yes "$(st '"yes" if d["left_out"]["not_judged"]>0 and d["last_considered"]>d["last_judged"] else d["left_out"]')"
+check "checkouts it did not reach keep their last answer" yes "$(st '"yes" if len(d["entries"])>=d["last_considered"]-3 else len(d["entries"])')"
+rm -f "$W/hangs/.git"; cp "$T/hangs.git" "$W/hangs/.git"
+run --apply
+check "the next run is not told another is running" 0 "$(grep -c 'verdict=already_running' "$T/log.txt" || true)"
+
+echo "[25] who holds the lock, and a reader that went away"
+check "the lock names the run" yes "$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print("yes" if d["pid"]>1 and d["started"]>0 and d["limit_s"]>0 else d)' "$T/state.json.lock")"
+rm -f "$T/state.json.new"; before=$(st 'd["last_run"]'); sleep 1
+python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --cwds-json "$T/cwds.json" --settings-json "$T/settings.json" \
+  --lands-json "$T/lands.json" --state "$T/state.json" 2>/dev/null | true
+for _ in $(seq 60); do [ "$(st 'd["last_run"]')" != "$before" ] && break; sleep 1; done
+check "a closed pipe does not end the run before its report" yes "$([ "$(st 'd["last_run"]')" != "$before" ] && echo yes || echo no)"
+unset AMUX_REAPER_PROBE_TIMEOUT_S AMUX_REAPER_TEST_MOUNTS
+
 echo
 echo "[22] a worktree on a volume that does not answer"
 # The cold tier moves an old worktree to another volume and leaves a symlink.
