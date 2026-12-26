@@ -26851,7 +26851,12 @@ pub(crate) fn record_queued_schedule(
          VALUES (?1, 'schedule', ?2, ?3, ?4, 'queued', ?5, ?3)",
         rusqlite::params![redact_secrets(text), session, at_ms, origin, queued_at_ms],
     )?;
-    crate::api::attribution::message_source(conn, conn.last_insert_rowid(), "schedule", sid);
+    // Counted and switched like the row a direct delivery writes.
+    if crate::api::instruction_provenance::enabled()
+        && crate::api::attribution::message_source(conn, conn.last_insert_rowid(), "schedule", sid)
+    {
+        crate::api::instruction_provenance::note_recorded();
+    }
     Ok(true)
 }
 
@@ -64911,8 +64916,11 @@ mod spawn_argv_secret_tests {
         )
         .unwrap();
         let record = |q: &str, guard: &str| crate::api::session_verbs::record_queued_schedule(&conn, q, guard, "w", "run it", 1_000, 9_000).unwrap();
+        let counted = || crate::api::instruction_provenance::report()["recorded"].as_u64().unwrap();
+        let before = counted();
         assert!(!record("steer-0", "board-progress"), "only a schedule's");
         assert!(record("steer-1", "sched:SCHED-7") && record("steer-2", "sched:SCHED-7") && record("steer-3", "sched:SCHED-7:wake"));
+        assert!(counted() >= before + 3, "each is counted, as a direct delivery is");
         let rows: Vec<(String, String, i64, i64, String)> = conn
             .prepare("SELECT origin, source_kind || ':' || source_ref, queued_at, delivered_at, type FROM cmd_history ORDER BY id")
             .unwrap()

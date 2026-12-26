@@ -100,12 +100,16 @@ pub fn seen_in_scope() -> Option<String> {
 /// Record where a message came from on a row written outside the send path.
 /// Never `owner`: that kind is authority (owner_direction.rs), and only the
 /// send path proves it. A database without the columns keeps the row as it is.
-pub fn message_source(conn: &Connection, row: i64, kind: &str, reference: &str) {
-    if let Err(e) = conn.execute(
+pub fn message_source(conn: &Connection, row: i64, kind: &str, reference: &str) -> bool {
+    match conn.execute(
         "UPDATE cmd_history SET source_kind=?2, source_ref=?3 WHERE id=?1",
         rusqlite::params![row, kind, reference],
     ) {
-        tracing::debug!(row, kind, error = %e, verdict = "message_source_unrecorded", "a message row kept no source");
+        Ok(n) => n == 1,
+        Err(e) => {
+            tracing::debug!(row, kind, error = %e, verdict = "message_source_unrecorded", "a message row kept no source");
+            false
+        }
     }
 }
 

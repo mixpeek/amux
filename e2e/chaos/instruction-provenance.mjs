@@ -179,6 +179,8 @@ try {
   const rowQ = await waitFor('queued schedule row', () => delivered('prov-a', 'waiting ask'), 60000);
   check('i. a schedule that waited is in Messages, as the schedule', rowQ.source_kind === 'schedule' && rowQ.source_ref === sid
     && rowQ.type === 'schedule' && rowQ.delivery === 'queued' && rowQ.delivered_at >= rowQ.queued_at, rowQ);
+  const cq = (await amux.req('GET', '/api/contract/counters', undefined, 10000, OWNER())).body.instruction_provenance || {};
+  check('i. ...and it is counted', cq.recorded >= 1, cq);
   check('i. ...once, and the worker has it once', db("select count(*) n from cmd_history where text like '%waiting ask%'")[0].n === 1
     && reached('prov e2e: waiting ask').length === 1, reached('prov e2e: waiting ask'));
 
