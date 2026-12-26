@@ -30,8 +30,8 @@
 # about 12x the CPU of a native one (measured 2026-09-26: 400 spawns = 7.7 CPU-s
 # translated, 0.65 native; this script 0.6 s CPU and 0.7 s wall per call
 # translated, 0.14 s and 0.17 s native). Re-exec ONCE under `arch -arm64
-# -x86_64`: native wherever a native slice exists, unchanged where it does not
-# (an Intel Mac, an Intel-only bash). stdin and argv pass through untouched, so
+# -x86_64`: native wherever a native slice exists, unchanged for an Intel-only
+# bash. Never on an Intel Mac, whose arch refuses -arm64 and exits 1. stdin and argv pass through untouched, so
 # the payload the harness pipes in still reaches the `cat` below. `execfail`
 # keeps a failed exec from ending a script whose contract is to never be the
 # reason a hook fails; the guard variable stops a loop. AMUX_NATIVE_ARCH=0 opts
@@ -41,7 +41,8 @@
 AH="${AMUX_HOME:-$HOME/.amux}"
 case "$OSTYPE:$HOSTTYPE" in
   darwin*:x86_64)
-    if [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] && [ -z "${_AMUX_NATIVE_REEXEC:-}" ] && [ -x /usr/bin/arch ]; then
+    if [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] && [ -z "${_AMUX_NATIVE_REEXEC:-}" ] && [ -x /usr/bin/arch ] \
+       && [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
       export _AMUX_NATIVE_REEXEC=1
       shopt -s execfail
       exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"

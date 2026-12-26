@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The native re-exec at the top of `amux` and `scripts/safe-cargo.sh`
+# The native re-exec at the top of `amux`, `scripts/safe-cargo.sh` and
+# `scripts/hooks/hook-report.sh`
 # (2378888a4): a Bash started under Rosetta execs itself once as arm64.
 #
 # Both scripts run in every land and every build, so this checks the block's
@@ -9,6 +10,7 @@
 #   - AMUX_NATIVE_ARCH=0 keeps it translated, started once;
 #   - when the native exec fails it still runs, translated, started once;
 #   - with no native slice it re-execs once and the marker stops the loop;
+#   - on an Intel Mac, whose arch refuses -arm64, it starts once;
 #   - on any other host (CI's Linux) it starts once and changes nothing.
 # The Rosetta cases need an Apple Silicon Mac; elsewhere they are reported as
 # not run, by name.
@@ -21,8 +23,13 @@ pass=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
 
-# The block: from its `if [ "${OSTYPE` line to the first `fi` after it.
+# The block: from its `if [ "${OSTYPE` line to the first `fi` after it, or for
+# the hook its `case "$OSTYPE` to `esac`.
 block() {
+  if grep -q '^case "\$OSTYPE:\$HOSTTYPE" in' "$1"; then
+    awk '/^case "\$OSTYPE:\$HOSTTYPE" in/{on=1} on{print} on&&/^esac$/{exit}' "$1"
+    return
+  fi
   awk '/^if \[ "\$\{OSTYPE%%\[0-9\]\*\}:\$HOSTTYPE" = darwin:x86_64 \]/{on=1} on{print} on&&/^fi$/{exit}' "$1"
 }
 
@@ -66,7 +73,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/d
   mac_arm=1
 fi
 
-for src in amux scripts/safe-cargo.sh; do
+for src in amux scripts/safe-cargo.sh scripts/hooks/hook-report.sh; do
   name=$(basename "$src")
   block "$ROOT/$src" > "$T/$name.block"
   if ! grep -q 'exec /usr/bin/arch -arm64 -x86_64 "\$BASH" "\$0" "\$@"' "$T/$name.block"; then
@@ -94,6 +101,13 @@ for src in amux scripts/safe-cargo.sh; do
     sed 's#exec /usr/bin/arch -arm64 -x86_64 #exec /usr/bin/arch -x86_64 #' "$T/$name.block" > "$T/$name.x86block"
     probe "$name.x86probe" "$T/$name.x86block"
     check_run "$name: with no native slice it re-execs once and stops" "$log" 2 x86_64 /usr/bin/arch -x86_64 /bin/bash "$T/$name.x86probe"
+    # An Intel Mac: no hw.optional.arm64, and an arch that refuses -arm64 with 1.
+    printf '#!/bin/sh\necho "arch: Unknown architecture: arm64" >&2\nexit 1\n' > "$T/intel-arch"
+    printf '#!/bin/sh\nexit 1\n' > "$T/intel-sysctl"
+    chmod +x "$T/intel-arch" "$T/intel-sysctl"
+    sed "s#/usr/bin/arch#$T/intel-arch#g; s#/usr/sbin/sysctl#$T/intel-sysctl#g" "$T/$name.block" > "$T/$name.intelblock"
+    probe "$name.intelprobe" "$T/$name.intelblock"
+    check_run "$name: an Intel Mac runs it as it is" "$log" 1 x86_64 /usr/bin/arch -x86_64 /bin/bash "$T/$name.intelprobe"
   else
     echo "not run: $name Rosetta cases (needs an Apple Silicon Mac; this is $(uname -s) $(uname -m))"
   fi

@@ -32,8 +32,10 @@
 # queue lasts. Bash's own $OSTYPE/$HOSTTYPE decide, so a native run starts
 # nothing. exec keeps the pid, so the marker stops a loop where no native slice
 # exists and is stale for a child that inherits it. AMUX_NATIVE_ARCH=0 opts out.
+# Only on Apple silicon: an Intel Mac's arch refuses -arm64 and exits 1.
 if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] \
-   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ]; then
+   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ] \
+   && [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
   export _AMUX_NATIVE_PID=$$
   shopt -s execfail
   exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"
