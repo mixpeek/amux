@@ -57990,13 +57990,46 @@ function _navSideSync() {
 // The side nav stays beside an open worker or card (app.css, .overlay). A tab picked there goes to that
 // tab: it closes the worker or card first, which otherwise stayed on top of the tab it opened.
 document.addEventListener('click', e => {
-  if (!document.body.classList.contains('nav-side')) return;
   const tab = e.target.closest?.('.tab-bar-outer .tab-bar > button[id^="tab-"]');
   if (!tab) return;
-  const open = id => { const o = document.getElementById(id); return !!o && o.classList.contains('active') && !o.hidden; };
-  if (open('board-detail-overlay')) closeBoardDetail();
-  if (open('peek-overlay')) closePeek();
+  const to = tab.id.slice(4), from = activeView;
+  if (document.body.classList.contains('nav-side')) {
+    const open = id => { const o = document.getElementById(id); return !!o && o.classList.contains('active') && !o.hidden; };
+    if (open('board-detail-overlay')) closeBoardDetail();
+    if (open('peek-overlay')) closePeek();
+  }
+  // Another tab opens where you left it; the tab you are on goes to its top.
+  if (to !== from) setTimeout(() => _navTabReturn(to), 0);
 }, true);
+// EACH TAB KEEPS ITS OWN PLACE (owner, 2026-12-26: "make sure each tab maintains its own state
+// and history so i can just keep going back"). The last place recorded under a tab (a worker and
+// its sub-tab, a card, a folder) is kept by the tab it was opened from, for this window
+// (sessionStorage, so a reload keeps it), and choosing that tab again opens it. Back still walks
+// the one history, so every place visited, across tabs, is a step back.
+const _NAV_TAB_PLACE_KEY = 'amux_nav_tab_place';
+let _navTabPlace = (() => { try { return JSON.parse(sessionStorage.getItem(_NAV_TAB_PLACE_KEY) || '{}') || {}; } catch (e) { console.warn('[nav] tab places unreadable', e); return {}; } })();
+function _navTabRemember(cur) {
+  // Settings and a file are opened over any tab; they are not a tab's place.
+  if (!cur || cur.k === 'settings' || cur.k === 'file' || !activeView) return;
+  const before = JSON.stringify(_navTabPlace[activeView] || null), now = JSON.stringify(cur);
+  if (before === now) return;
+  _navTabPlace[activeView] = cur;
+  try { sessionStorage.setItem(_NAV_TAB_PLACE_KEY, JSON.stringify(_navTabPlace)); } catch (e) { console.warn('[nav] tab place not kept', e); }
+}
+function _navTabReturn(view) {
+  const p = _navTabPlace[view];
+  if (!p || activeView !== view || !_navEnabled()) return;
+  // The tab's own top is where the click already went.
+  if (p.k === 'view' && p.id === view && !p.sub) return;
+  if (p.k === 'peek' && !(sessions || []).some(s => s.name === p.id)) {
+    delete _navTabPlace[view];
+    try { window._clientDebug?.('nav', { verdict: 'nav_tab_place_gone', view, measured: true, n_considered: 1 }); } catch (e) { console.warn('[nav] verdict=nav_tab_place_gone not sent', e); }
+    return;
+  }
+  _nav.inputAt = Date.now();
+  _navRestore(p);
+  try { window._clientDebug?.('nav', { verdict: 'nav_tab_place_restored', view, place: p.k, measured: true, n_considered: 1 }); } catch (e) { console.warn('[nav] verdict=nav_tab_place_restored not sent', e); }
+}
 function _navRailToggle() {
   try { localStorage.setItem('amux_nav', document.body.classList.contains('nav-rail') ? 'full' : 'rail'); } catch (e) { console.warn('[nav] choice not kept', e); }
   _navSideSync();
@@ -79665,7 +79698,8 @@ function _navCurrent() {
   // A card opened over a worker is its own place, as the trail draws it. Recorded
   // as the worker, ‹ on the card closed the worker too and landed on the list.
   if (boardDetailId && (!peekSession || document.getElementById('board-detail-overlay')?.classList.contains('active'))) return { k: 'card', id: boardDetailId, over: peekSession || '' };
-  if (peekSession) { const p = { k: 'peek', id: peekSession, tab: _peekTab || 'terminal' }; p.sub = _navSubGet(_navSubKey(p)); return p; }
+  // `under` is the tab the worker was opened from, so Back to it shows that tab beside it again.
+  if (peekSession) { const p = { k: 'peek', id: peekSession, tab: _peekTab || 'terminal', under: activeView || '' }; p.sub = _navSubGet(_navSubKey(p)); return p; }
   const v = { k: 'view', id: activeView || 'sessions' };
   v.sub = _navSubGet(v.id);
   return v;
@@ -79901,6 +79935,7 @@ function _navNote() {
   if (_nav.restoring || !_navEnabled()) return;
   if (_navModalLeaving()) { _navSoon(); return; }   // an entry added now would be the one its Back takes off
   const cur = _navCurrent();
+  _navTabRemember(cur);
   _navHashSync(cur);
   const here = _nav.list[_nav.pos];
   // A deeper layer of the same place that nobody asked for (Files settling on
@@ -79964,6 +79999,7 @@ function _navRestore(p) {
     } else if (p.k === 'peek') {
       const tab = p.tab || 'terminal', s = _navSubs['peek:' + tab];
       if (peekSession !== p.id) {
+        if (p.under && activeView !== p.under && document.getElementById('tab-' + p.under)) switchView(p.under);
         if (s && p.sub && tab === 'files') { _peekFiles.session = p.id; _peekFiles.path = p.sub; }
         openPeek(p.id);
         setTimeout(() => { try { if (_peekTab !== tab) setPeekTab(tab); } catch (e) { _navBeacon('nav_restore_failed', { place: 'peek_tab', error: String(e && e.message || e).slice(0, 200) }); } }, 0);

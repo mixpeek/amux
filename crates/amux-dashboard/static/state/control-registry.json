@@ -5736,6 +5736,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navTabReturn": {
+      "kind": "command._navTabReturn",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navTrailRender": {
       "kind": "command._navTrailRender",
       "feedback_required": true,
