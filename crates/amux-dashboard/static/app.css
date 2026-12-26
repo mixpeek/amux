@@ -13463,6 +13463,8 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-days-table summary { display:flex; align-items:center; min-height:44px; font-size:var(--fs-md); color:var(--dim); cursor:pointer; }
 .pipe-table { width:100%; border-collapse:collapse; font-size:var(--fs-md); font-variant-numeric:tabular-nums; }
 .pipe-table th { color:var(--dim); font-weight:600; } .pipe-table :is(th, td) { padding:var(--space-1) var(--space-2) var(--space-1) 0; border-bottom:1px solid var(--border); text-align:right; } .pipe-table :is(th, td):first-child { text-align:left; }
+.pipe-use { padding-bottom:var(--space-2); } .pipe-use svg { display:block; width:100%; height:90px; border-bottom:1px solid var(--border); }
+.pipe-use polyline { fill:none; stroke:var(--accent); stroke-width:2; vector-effect:non-scaling-stroke; } .pipe-use .goal { fill:var(--dim); } .pipe-use .hit { fill:transparent; } .pipe-use .hit:hover { fill:color-mix(in srgb, var(--dim) 20%, transparent); }
 /* The sheet: one land, or the filters. Its steps run down the screen. */
 .pipe-land-body { display:flex; flex-direction:column; gap:var(--space-3); }
 .pipe-acts { display:flex; flex-wrap:wrap; gap:0 var(--space-4); }
