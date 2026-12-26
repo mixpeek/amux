@@ -135,12 +135,40 @@ WHY = {
 REMOVE_TIMEOUT = int(os.environ.get("AMUX_REAPER_REMOVE_TIMEOUT_S", "900"))
 
 
+# The run's limit. Once it is set nothing more is started or acted on: a thread that comes to
+# start a command, or back from one that was ended, stays here until the process ends.
+STOP = threading.Event()
+LIVE, LIVE_LOCK = set(), threading.Lock()
+
+
+def park():
+    while True:
+        time.sleep(60)
+
+
+def launch(cmd, **kw):
+    """A child the limit can end. Never one after it."""
+    with LIVE_LOCK:
+        if not STOP.is_set():
+            p = subprocess.Popen(cmd, **kw)
+            LIVE.add(p)
+            return p
+    park()
+
+
+def ended(p):
+    """`p` is done with. At the limit that is no answer to act on."""
+    with LIVE_LOCK:
+        LIVE.discard(p)
+    if STOP.is_set():
+        park()
+
+
 def bounded(cmd, timeout, **kw):
     """(rc, stdout), rc 124 on timeout and 127 when it could not run. subprocess.run
     waits for a killed child without a limit, and one stuck in a drive read may not die."""
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
-                             errors="surrogateescape", **kw)
+        p = launch(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True, errors="surrogateescape", **kw)
     except OSError:
         return 127, ""
     try:
@@ -153,6 +181,8 @@ def bounded(cmd, timeout, **kw):
         except subprocess.TimeoutExpired:
             pass
         return 124, ""
+    finally:
+        ended(p)
 
 
 def git(cwd, *args, timeout=GIT_TIMEOUT):
@@ -367,7 +397,7 @@ def api_get(path, timeout=30):
     """(status, body). status 0 when the server did not answer."""
     try:
         # The server job names itself: launchd's PATH may hold no amux command.
-        url = os.environ.get("AMUX_REAPER_URL") or subprocess.run(["amux", "url"], capture_output=True, text=True, timeout=10).stdout.strip()
+        url = os.environ.get("AMUX_REAPER_URL") or bounded(["amux", "url"], 10)[1].strip()
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
@@ -490,15 +520,15 @@ def process_args():
     """Every other process's command line, or None. Our own git children name the
     worktrees we read, so this process's descendants are left out."""
     try:
-        p = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace", timeout=45)
-    except (OSError, subprocess.TimeoutExpired):
+        rc, out = bounded(["ps", "-axww", "-o", "pid=,ppid=,command="], 45)
+    except ValueError:
         return None
     rows = []
-    for line in p.stdout.splitlines():
+    for line in out.splitlines():
         f = line.split(None, 2)
         if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
             rows.append((int(f[0]), int(f[1]), f[2]))
-    if p.returncode != 0 or not rows:
+    if rc != 0 or not rows:
         return None
     mine = {os.getpid()}
     while True:
@@ -628,8 +658,8 @@ def patch_ids(path, *log_args):
     log = ["git", "-C", str(path), "log", "-p", "--no-merges", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
            "--full-diff", "--format=commit %H", *log_args]
     try:
-        a = subprocess.Popen(log, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env)
-        b = subprocess.Popen(["git", "patch-id", "--stable"], stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        a = launch(log, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env)
+        b = launch(["git", "patch-id", "--stable"], stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         a.stdout.close()
     except OSError:
         return None
@@ -638,11 +668,16 @@ def patch_ids(path, *log_args):
         if a.wait(timeout=5) != 0 or b.returncode != 0:
             return None
     except subprocess.TimeoutExpired:
-        a.kill()
-        b.kill()
-        a.wait()
-        b.wait()
+        for p in (a, b):
+            p.kill()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
         return None
+    finally:
+        ended(a)
+        ended(b)
     return {sha: pid for pid, sha in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
 
 
@@ -1000,8 +1035,9 @@ def delete_held(top, held):
     if not real(held).startswith(root + "/"):
         return False
     try:
-        subprocess.run(["rm", "-rf", "--", held], timeout=REMOVE_TIMEOUT, check=False, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
+        if bounded(["rm", "-rf", "--", held], REMOVE_TIMEOUT)[0] in (124, 127):
+            return False
+    except OSError:
         return False
     if os.path.lexists(held):
         return False
@@ -1103,7 +1139,7 @@ def file_card(r, args):
             + f"Land it: cd {r['path']} && git fetch origin main && git rebase origin/main && amux land\n"
             f"Or discard it on purpose: git -C {r['repo']} worktree remove --force {r['path']}\n")
     try:
-        url = subprocess.run(["amux", "url"], capture_output=True, text=True, timeout=10).stdout.strip()
+        url = bounded(["amux", "url"], 10)[1].strip()
         body = json.dumps({"title": title, "desc": desc, "status": "todo",
                            "session": args.card_session}).encode()
         req = urllib.request.Request(url + "/api/board", data=body, method="POST", headers={
@@ -1379,20 +1415,32 @@ class Unheard:
 
 
 def end_at_limit(args, lock, now, report):
-    """A run past its limit writes what it has, lets go of the lock and ends, whatever it is
-    waiting for. A removal cut here is finished or undone by the next run (its journal)."""
+    """A run past its limit stops what it is doing, writes what it has and ends, whatever it is
+    waiting for. A removal cut here is finished or undone by the next run (its journal).
+
+    The lock is never let go by hand: it goes with the process. A read the kernel will not give
+    up can hold the process after this, and then the next run waits, because two runs would
+    remove side by side. That costs a wait the server warns about each time; the other way
+    could cost somebody's work."""
     def watch():
         time.sleep(max(0.1, now + args.limit_s - time.time()))
-        print(f"worktree-reaper: verdict=run_limit_reached limit_s={args.limit_s:g}")
-        t = threading.Thread(target=report, args=("limit",), daemon=True)
-        t.start()
-        t.join(20)
-        sys.stdout.flush()
-        fcntl.flock(lock, fcntl.LOCK_UN)   # exiting can itself wait for a blocked read
-        if os.getpgrp() == os.getpid():
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            os.killpg(os.getpid(), signal.SIGTERM)   # the git, du or rm it was waiting for
-        os._exit(3)
+        try:
+            with LIVE_LOCK:
+                STOP.set()
+                live = list(LIVE)
+            for p in live:
+                p.terminate()   # the rm of a removal first of all, before the report says what is left
+            print(f"worktree-reaper: verdict=run_limit_reached limit_s={args.limit_s:g} children_ended={len(live)}")
+            t = threading.Thread(target=report, args=("limit",), daemon=True)
+            t.start()
+            t.join(20)
+            sys.stdout.flush()
+            # The server starts a run as the leader of its own group: what a child started goes
+            # too, and this process with it, by the same signal.
+            if os.getpgrp() == os.getpid():
+                os.killpg(os.getpid(), signal.SIGTERM)
+        finally:
+            os._exit(3)
     threading.Thread(target=watch, daemon=True).start()
 
 
@@ -1533,6 +1581,8 @@ def run(args, typed, lock, now):
     by_path = {e["path"]: e for e in entries}
 
     def record(e, res):
+        if STOP.is_set():
+            park()   # a read the limit ended is no verdict
         judged_at[res["path"]] = res["judged_at"] = int(now)
         results.append(res)
     at["over"] = len(run_judges(entries, ctx, deadline, args.jobs, record))
@@ -1546,6 +1596,8 @@ def run(args, typed, lock, now):
     only = real(args.only_under) if args.only_under else ""
     removed = failed = cards = 0
     for r in sorted(results, key=lambda r: r["path"]):
+        if STOP.is_set():
+            park()
         v, path = r["verdict"], r["path"]
         if v == "prune_missing_dir" and apply and not path.startswith("/Volumes/"):
             # One record at a time and its commits first: `git worktree prune` drops
@@ -1602,7 +1654,6 @@ def run(args, typed, lock, now):
             if m:
                 sizes[p] = m
     report("complete" if not at["over"] else "budget")
-    fcntl.flock(lock, fcntl.LOCK_UN)
     return 1 if failed else 0
 
 
