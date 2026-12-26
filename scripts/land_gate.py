@@ -3814,16 +3814,107 @@ def write_receipt(rec):
 
 
 def covered_commits():
-    out = {}
-    for p in glob.glob(os.path.join(receipts_dir(), "*.json")):
+    """{patch-id: the passing receipt that holds it}. An index beside the receipts keeps what each file said
+    at its size and time, so only new and changed ones are opened: on 2026-12-26 opening all 1,070 took 19 s
+    of a push that held main."""
+    index = os.path.join(HOME, "receipts-index.json")
+    was, now = _ci_read(index), {}
+    was = was if isinstance(was, dict) else {}
+    for e in os.scandir(receipts_dir()):
+        if not e.name.endswith(".json"):
+            continue
         try:
-            rec = json.load(open(p))
+            st = e.stat()
+            key = [st.st_mtime_ns, st.st_size]
+            old = was.get(e.name)
+            if old and old[0] == key:
+                now[e.name] = old
+                continue
+            with open(e.path) as f:
+                rec = json.load(f)
         except (OSError, ValueError):
             continue
-        if rec.get("pass"):
-            for pid in rec.get("commit_patch_ids", []):
-                out[pid] = p
-    return out
+        now[e.name] = [key, rec.get("commit_patch_ids", []) if rec.get("pass") else []]
+    if now != was:
+        try:
+            with open(index + ".tmp.%d" % os.getpid(), "w") as f:
+                json.dump(now, f)
+            os.replace(f.name, index)
+        except OSError:
+            pass   # the next reader opens the files again
+    return {pid: os.path.join(receipts_dir(), n) for n, (_, pids) in now.items() for pid in pids}
+
+
+def note_covered(path, pids):
+    """Add patch-ids to a receipt: the hook's later checks look commits up by patch-id too."""
+    rec = _ci_read(path)
+    if rec:
+        rec["commit_patch_ids"] = sorted(set(rec["commit_patch_ids"]) | set(pids))
+        with open(path + ".tmp.%d" % os.getpid(), "w") as f:
+            json.dump(rec, f, indent=1)
+        os.replace(f.name, path)
+
+
+def exact_lines(repo, commit, without=()):
+    """A digest of the lines a commit adds and removes, to the byte, with their files, modes and order.
+    Only where they sit and what surrounds them is left out. "" when git could not say."""
+    r = subprocess.run(["git", "-C", repo, "show", "--format=", "-U0", "--binary", "--full-index", "--no-renames", "--no-color",
+                        "--no-ext-diff", "--no-textconv", commit, "--", ".", *[":(exclude)" + g for g in without]], capture_output=True)
+    if r.returncode or not r.stdout.strip():
+        return ""
+    keep = [b"@@" if l.startswith(b"@@ ") else l for l in r.stdout.split(b"\n") if not l.startswith(b"index ")]
+    return hashlib.sha256(b"\n".join(keep)).hexdigest()
+
+
+def replays():
+    """{replayed commit: the commit it came from}, as `amux land` wrote them down (_land_replay_commit)."""
+    path = os.path.join(HOME, "replays")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+    if len(lines) > 40000:   # months of them; a replay is asked about within the hour
+        with open(path + ".tmp.%d" % os.getpid(), "w") as f:
+            f.write("\n".join(lines[-10000:]) + "\n")
+        os.replace(f.name, path)
+    return {p[0]: p[1] for p in (l.split() for l in lines) if len(p) == 3}
+
+
+def gated_source(repo, commit, made_from, cov, conf):
+    """(source, its covered patch-id, whether the replay changes the same lines) for a commit `amux land`
+    replayed from one a receipt covers, or None. The gate ran the same edit on an older main: the same trust
+    a rebase gets today when the lines around each edit happen not to have moved."""
+    src, seen = made_from.get(commit), set()
+    while src and src not in seen:
+        seen.add(src)
+        ids = commit_patch_ids(repo, src + "^", src) if git(repo, "cat-file", "-t", src, check=False).strip() == "commit" else {}
+        pid = next(iter(ids.values()), "")
+        if pid not in cov and conf["globs"] and ids:
+            pid = written_patch_ids(repo, [src], conf)[src]
+        if pid and pid in cov:
+            mine = exact_lines(repo, commit, conf["globs"])
+            return src, pid, bool(mine) and mine == exact_lines(repo, src, conf["globs"])
+        src = made_from.get(src)
+    return None
+
+
+def covered_by_replay(repo, uncovered, cov, conf):
+    """({commit: (source, patch-id)} a receipt covers through a replay, {commit: source} whose lines changed in one).
+    A commit that touches generated files is in the first by its written lines alone; those files are rendered
+    and compared by the caller."""
+    ok, changed, made_from = {}, {}, replays() if uncovered else {}
+    for c in uncovered:
+        got = gated_source(repo, c, made_from, cov, conf)
+        if got and got[2]:
+            ok[c] = got[:2]
+        elif got:
+            changed[c] = got[0]
+    return ok, changed
+
+
+def touches_generated(repo, commit, conf):
+    return any(is_generated(f, conf) for f in git(repo, "show", "--format=", "--name-only", "--no-renames", commit).splitlines())
 
 
 # ---------- the two entry points ----------
@@ -4226,6 +4317,7 @@ def render(legs):
 def may_be_rendered(repo, conf, uncovered, cpids, cov):
     """(each commit's patch-id without generated files, the commits a receipt covers that way)."""
     ids = written_patch_ids(repo, uncovered, conf)
+    ids.update({c: pid for c, (_, pid) in covered_by_replay(repo, uncovered, cov, conf)[0].items()})
     return ids, [c for c in uncovered if not ids[c] and not cpids[c].startswith("empty:") or ids[c] in cov]
 
 
@@ -4237,13 +4329,16 @@ def receipt_wanted():
                 and os.environ.get("AMUX_SKIP_LAND_GATE_REASON", "").strip())
 
 
-def say_no_receipt(repo, uncovered, n, what="this push"):
+def say_no_receipt(repo, uncovered, n, what="this push", changed=()):
     sys.stderr.write("\nBLOCKED: %d of %d commit(s) in %s have no passing land-gate receipt:\n" % (len(uncovered), n, what))
     for c in uncovered[:10]:
         sys.stderr.write("  %s %s\n" % (c[:12], git(repo, "show", "-s", "--format=%s", c).strip()[:70]))
+        if c in changed:
+            sys.stderr.write("    it was gated as %s, and replaying that on today's main changes other lines\n" % changed[c][:12])
     sys.stderr.write("\nRun the checks main runs, on origin/main plus your change, before it lands:\n"
                      "  scripts/land_gate.py\n"
-                     "then push again. A rebase that applies cleanly keeps the receipt.\n"
+                     "then push again. A rebase keeps the receipt while the lines around each edit stay as they were; "
+                     "amux land keeps it for every clean replay that changes the same lines.\n"
                      "Skip once, logged: AMUX_SKIP_LAND_GATE=1 AMUX_SKIP_LAND_GATE_REASON=\"<why>\" git push ...\n")
 
 
@@ -4259,15 +4354,18 @@ def receipts(a):
     base = git(repo, "merge-base", a.remote or "origin/main", head).strip()
     cpids, cov = commit_patch_ids(repo, base, head), covered_commits()
     uncovered = [c for c, pid in cpids.items() if pid not in cov]
+    changed = {}
     if uncovered:
         conf = regen_conf(repo, a.remote or "origin/main")
-        if conf["globs"]:
-            ok = may_be_rendered(repo, conf, uncovered, cpids, cov)[1]
-            uncovered = [c for c in uncovered if c not in ok]
+        ok, changed = covered_by_replay(repo, uncovered, cov, conf)
+        ok = [*ok, *(may_be_rendered(repo, conf, uncovered, cpids, cov)[1] if conf["globs"] else [])]
+        uncovered = [c for c in uncovered if c not in ok]
     if not uncovered:
         return 0
-    say_no_receipt(repo, uncovered, len(cpids), "this land")
-    print("\n".join(uncovered))
+    say_no_receipt(repo, uncovered, len(cpids), "this land", changed)
+    made_from = replays()
+    for c in uncovered:
+        print(*(("%s replay_changed_lines" % changed[c],) if c in changed else ("%s not_gated" % made_from.get(c, c),)))
     return 3
 
 
@@ -4291,12 +4389,7 @@ def covered_by_render(repo, base, local, uncovered, cpids, cov):
         return uncovered, cpids
     # The hook's later checks look commits up by patch-id too; the receipt that covers them says so.
     for p in {cov[ids[c]] for c in ok if ids[c] in cov} or {next(cov[x] for x in cpids.values() if x in cov)}:
-        rec = _ci_read(p)
-        if rec:
-            rec["commit_patch_ids"] = sorted(set(rec["commit_patch_ids"]) | {cpids[c] for c in ok})
-            with open(p + ".tmp.%d" % os.getpid(), "w") as f:
-                json.dump(rec, f, indent=1)
-            os.replace(f.name, p)
+        note_covered(p, {cpids[c] for c in ok})
     log("verdict=pre_push_receipt_ok_rendered commits=%d lane=%s" % (len(ok), lane()))
     return [c for c in uncovered if c not in ok], dict(cpids, **{c: ids[c] for c in ok})
 
@@ -4339,6 +4432,17 @@ def pre_push(a):
     cpids = commit_patch_ids(repo, base, local)
     cov = covered_commits()
     uncovered = [c for c, pid in cpids.items() if pid not in cov]
+    changed = {}
+    if uncovered:
+        conf = regen_conf(repo, base)
+        ok, changed = covered_by_replay(repo, uncovered, cov, conf)
+        ok = {c: v for c, v in ok.items() if not touches_generated(repo, c, conf)}
+        for c, (src, pid) in ok.items():
+            note_covered(cov[pid], {cpids[c]})
+            log("verdict=pre_push_receipt_ok_replayed commit=%s source=%s receipt=%s lane=%s" % (
+                c[:12], src[:12], os.path.basename(cov[pid])[:16], lane()))
+        cpids.update({c: pid for c, (_, pid) in ok.items()})
+        uncovered = [c for c in uncovered if c not in ok]
     if uncovered:
         uncovered, cpids = covered_by_render(repo, base, local, uncovered, cpids, cov)
     if not uncovered:
@@ -4355,7 +4459,7 @@ def pre_push(a):
         sys.stderr.write("amux pre-push: land gate skipped for %d commit(s): %s verdict=pre_push_receipt_skipped\n"
                          % (len(uncovered), reason))
         return rc
-    say_no_receipt(repo, uncovered, len(cpids))
+    say_no_receipt(repo, uncovered, len(cpids), changed=changed)
     log("verdict=pre_push_receipt_missing commits=%d uncovered=%d lane=%s" % (len(cpids), len(uncovered), lane()))
     return 1
 

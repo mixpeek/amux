@@ -13510,7 +13510,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.87"
+LAND_BEHAVIOR_VERSION="2026-12-26.88"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -16085,10 +16085,17 @@ _land_mq_moved_ok() { # <base> <new main> <candidate>
 # and macOS a whole command line over its ARG_MAX. `printf '%s\n'` after `$( )`
 # writes the bytes `-m "$( )"` wrote: the message without its trailing newlines,
 # plus one.
+#
+# It also writes down which commit it came from, for the receipt check (land_gate.py
+# gated_source). A clean replay beside a line main changed gets a new patch-id: on 2026-12-26
+# a batch of 6 was refused after 9 minutes for a commit that had passed its gate.
 _land_replay_commit() { # <tree> <parent> <source commit>: the new commit's sha
-  local _m; _m="$(git log -1 --format=%B "$3")" || return 1
-  printf '%s\n' "$_m" | GIT_AUTHOR_NAME="$(git log -1 --format=%an "$3")" GIT_AUTHOR_EMAIL="$(git log -1 --format=%ae "$3")" \
-    GIT_AUTHOR_DATE="$(git log -1 --format=%aD "$3")" git commit-tree "$1" -p "$2" -F -
+  local _m _n _f="${AMUX_LAND_GATE_HOME:-$HOME/.amux/land-gate}/replays"; _m="$(git log -1 --format=%B "$3")" || return 1
+  _n="$(printf '%s\n' "$_m" | GIT_AUTHOR_NAME="$(git log -1 --format=%an "$3")" GIT_AUTHOR_EMAIL="$(git log -1 --format=%ae "$3")" \
+    GIT_AUTHOR_DATE="$(git log -1 --format=%aD "$3")" git commit-tree "$1" -p "$2" -F -)" || return 1
+  { mkdir -p "${_f%/*}" && printf '%s %s %s\n' "$_n" "$(git rev-parse "$3")" "$(date +%s)" >> "$_f"; } 2>/dev/null \
+    || echo "amux land: WARN could not record that ${_n:0:10} replays ${3:0:10} (verdict=land_replay_unrecorded)" >&2
+  printf '%s\n' "$_n"
 }
 _land_mq_replay() { # <base> <new main> <candidate>
   local tip="$2" c tree new
@@ -16344,9 +16351,9 @@ _land_waiter_exit_note() { # <rc> <last command> <ticket sha> <remote/branch> <l
   [ -n "${5:-}" ] && printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${6:-?}" "$_line" "${7:-}" >> "$5"
   echo "amux land: $_line" >&2
 }
-# _land_no_receipt <remote/branch> <commit>: rc 1 when the push hook would refuse this
-# commit's range for want of a land-gate receipt; its commits on stdout, the hook's own
-# words on stderr. rc 0: covered, not asked for here, or it could not be read (the hook
+# _land_no_receipt <remote/branch> <commit> [base]: rc 1 when the push hook would refuse
+# base..commit (base: the remote branch) for want of a land-gate receipt; "<commit as its lane
+# wrote it> <why>" a line on stdout, the hook's own words on stderr. rc 0: covered, not asked for here, or it could not be read (the hook
 # still decides). The rule is land_gate.py's on the remote, the copy the hook runs.
 #
 # 2026-12-26: a lane added two commits while its land was queued. The queue moved its
@@ -16361,7 +16368,7 @@ _land_no_receipt() {
     git cat-file blob "$blob" > "$py.$$" 2>/dev/null && mv -f "$py.$$" "$py" || { rm -f "$py.$$"; return 0; }
   fi
   grep -q -- '"--receipts"' "$py" || return 0
-  out="$(PYTHONDONTWRITEBYTECODE=1 python3 "$py" --receipts "$c" --remote "$r")" || rc=$?
+  out="$(PYTHONDONTWRITEBYTECODE=1 python3 "$py" --receipts "$c" --remote "${3:-$r}")" || rc=$?
   # Only its own answer, naming a commit, refuses a land. A copy that broke says nothing about receipts.
   if [ "$rc" = 3 ] && [ -n "$out" ]; then printf '%s\n' "$out"; return 1; fi
   [ "$rc" = 0 ] || echo "amux land: WARN could not read the receipts of ${c:0:10} (rc $rc); the push hook decides (verdict=land_receipts_unmeasured)" >&2
@@ -19420,18 +19427,6 @@ p.communicate(msg.encode())
       # (gs12-restore, 2026-10-01); replaying it again adds an empty duplicate.
       case "$seen" in *" $wsha "*) _sk "$tk" "same commit as a ticket already in the batch"; continue ;; esac
       seen="$seen$wsha "
-      # What the hook would refuse it for, asked before anything is built on it. It keeps its
-      # place: at its own turn it is asked again with its own settings, and told.
-      case "${_LAND_RECEIPT_OK:=" "}" in
-        *" $wsha "*) ;;
-        *) local _nr
-           if _nr="$(_land_no_receipt "$remote/$branch" "$wsha" 2>/dev/null)"; then _LAND_RECEIPT_OK="$_LAND_RECEIPT_OK$wsha "
-           else
-             batch_skip="$batch_skip$tk "; _nr="$(printf '%s' "$_nr" | head -1 | cut -c1-12)"
-             _sk "$tk" "its $_nr has no land-gate receipt, so the push hook would refuse the batch verdict=land_member_no_receipt where=batch lane=$who commit=$_nr"
-             continue
-           fi ;;
-      esac
       base="$(git merge-base "$stack_tip" "$wsha" 2>/dev/null)" || { _sk "$tk" "no merge base with the stack"; continue; }
       [ "$base" != "$wsha" ] || { _sk "$tk" "${wsha:0:10} is already in the stack"; continue; }
       if [ -n "$(git rev-list --merges "$base..$wsha")" ]; then
@@ -19451,6 +19446,15 @@ p.communicate(msg.encode())
         echo "excluded: its commits conflict with the batch ahead of it" > "$rdir/$tk"; continue
       fi
       [ "$stack_tip" != "$t0" ] || { _sk "$tk" "replaying ${wsha:0:10} adds nothing to the stack (its changes are already in it)"; continue; }
+      # What the hook would refuse it for, asked of the commits as replayed and before anything
+      # is built on them. It keeps its place: at its own turn it is asked again with its own
+      # settings, and told.
+      local _nr
+      if ! _nr="$(_land_no_receipt "$remote/$branch" "$stack_tip" "$t0" 2>/dev/null)"; then
+        stack_tip="$t0"; batch_skip="$batch_skip$tk "; _nr="$(printf '%s\n' "$_nr" | head -1)"
+        _sk "$tk" "its ${_nr:0:12} has no land-gate receipt (${_nr#* }), so the push hook would refuse the batch verdict=land_member_no_receipt where=batch lane=$who commit=${_nr:0:12}"
+        continue
+      fi
       # The land guards on this waiter's replayed commits (a freeze may have
       # landed after it queued). Left out, never failed by the holder: its own
       # turn runs the same guards and tells it why.
@@ -19950,18 +19954,6 @@ $f"
       _replay_head="$_tk_ok"
       _land_log "landing $(git rev-parse --short "$_tk_ok"), the last commit the land precheck passed; HEAD's newer commits wait for the next land"
     fi
-    # Its own commits first: one the hook will refuse costs every lane in the batch a regenerate,
-    # a precheck and a push (about 8 min) to find out.
-    local _nr _nr_sha="${land_sha:-${_replay_head:-$(git rev-parse HEAD)}}"
-    case "${_LAND_RECEIPT_OK:=" "}" in
-      *" $_nr_sha "*) ;;
-      *) if _nr="$(_land_no_receipt "$remote/$branch" "$_nr_sha")"; then _LAND_RECEIPT_OK="$_LAND_RECEIPT_OK$_nr_sha "
-         else
-           _nr="$(printf '%s' "$_nr" | head -1 | cut -c1-12)"; : > "$lock/no-receipt"
-           _land_log "refused at its turn, before anything was built: $_nr has no land-gate receipt; nothing pushed, and its place goes to the next land verdict=land_member_no_receipt where=holder lane=$me commit=$_nr"
-           return 1
-         fi ;;
-    esac
     if [ -n "$land_sha$_replay_head" ]; then
       local land_sha_eff="${land_sha:-$_replay_head}"
       # Replay the commit's own range onto the remote tip, no checkout.
@@ -20000,6 +19992,14 @@ $f"
         return 2
       fi
       stack_tip="$(git rev-parse HEAD)"; stack_in=""
+    fi
+    # Its own commits, as replayed: one the hook will refuse costs every lane in the batch a
+    # regenerate, a precheck and a push (about 8 min) to find out.
+    local _nr
+    if ! _nr="$(_land_no_receipt "$remote/$branch" "$stack_tip")"; then
+      _nr="$(printf '%s\n' "$_nr" | head -1)"; : > "$lock/no-receipt"
+      _land_log "refused at its turn, before a batch was built: ${_nr:0:12} has no land-gate receipt (${_nr#* }); nothing pushed, and its place goes to the next land verdict=land_member_no_receipt where=holder lane=$me commit=${_nr:0:12}"
+      return 1
     fi
     # A --priority holder pushes alone: it jumped the queue to land fast, and
     # a batch carries other lanes' risk. Measured 2026-10-01: gs12-gates'

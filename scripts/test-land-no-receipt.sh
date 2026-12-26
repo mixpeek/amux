@@ -122,6 +122,36 @@ t "the holder's own: one push, never a second try alone" [ "$(pushed a6)" = 1 ]
 t "  and its waiter lands on its own turn" have b6
 t "  the holder's rc is the hook's" [ "$(rc a6)" = 1 ]
 
+echo "== main changes the line beside an edit while the land waits"
+main_file() { # <name> <line to change> <text>: main's nine-line file, one line changed, as a landed commit
+  git -C "$T/seed" fetch -q origin main; git -C "$T/seed" reset -q --hard FETCH_HEAD
+  [ -e "$T/seed/$1" ] || printf 'l%s\n' 1 2 3 4 5 6 7 8 9 > "$T/seed/$1"
+  [ -z "${2:-}" ] || python3 -c 'import sys; p,n,t=sys.argv[1:]; l=open(p).read().split("\n"); l[int(n)-1]=t; open(p,"w").write("\n".join(l))' "$T/seed/$1" "$2" "$3"
+  git -C "$T/seed" add "$1"; git -C "$T/seed" commit -qm "main: $1 ${2:-}"; git --git-dir="$T/origin.git" fetch -q "$T/seed" HEAD:main
+}
+edit() { # <lane> <file> <line> <text>: the lane's one commit edits a line of main's file, and is gated
+  git -C "$T/$1" reset -q --hard origin/main
+  python3 -c 'import sys; p,n,t=sys.argv[1:]; l=open(p).read().split("\n"); l[int(n)-1]=t; open(p,"w").write("\n".join(l))' "$T/$1/$2" "$3" "$4"
+  git -C "$T/$1" commit -qam "$4"; receipt "$1" "$(git -C "$T/$1" rev-parse HEAD)"
+}
+shows() { git --git-dir="$T/origin.git" show "main:$1" | grep -qx "$2"; }
+main_file near; hold h8
+for r in a8 b8; do lane "$r"; done
+edit a8 near 6 "a8 edits six"; edit b8 near 9 "b8 edits nine"; enqueue a8; enqueue b8
+main_file near 4 "main edits four"; free h8; ended h8; ended a8; ended b8
+t "the holder lands: same lines, new surroundings" shows near "a8 edits six"
+t "  and so does its waiter" shows near "b8 edits nine"
+t "  on main's new line" shows near "main edits four"
+t "  the log says which gated commit it was" grep -q "verdict=pre_push_receipt_ok_replayed commit=[0-9a-f]* source=$(git -C "$T/a8" rev-parse HEAD | cut -c1-12)" "$HOME/.amux/logs/land-gate.log"
+lane r8; edit r8 near 2 "r8 edits two"; main_file near 4 "main edits four again"
+git -C "$T/r8" fetch -q origin; git -C "$T/r8" rebase -q origin/main; land r8; ended r8
+t "a lane's own rebase beside a moved line is not vouched for" [ "$(rc r8)$(pushed r8)" = 10 ]
+lane d8; commit d8 other
+printf '%s %s %s\n' "$(git -C "$T/d8" rev-parse HEAD)" "$(git -C "$T/d8" rev-parse HEAD~1)" "$(date +%s)" >> "$HOME/.amux/land-gate/replays"
+land d8; ended d8
+t "nor a recorded replay that changes other lines" [ "$(rc d8)$(pushed d8)" = 10 ]
+t "  and it is told so" grep -q "replaying that on today's main changes other lines" "$T/d8.out"
+
 echo "== the check itself is broken"
 sed 's/^def receipts(a):$/def receipts(a):\n    raise ImportError("broken")/' "$RULE" > "$T/seed/scripts/land_gate.py"
 git -C "$T/seed" commit -qam "a broken rule"
