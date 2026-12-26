@@ -462,6 +462,27 @@ def _read_ticket(path, name, ref):
     return rows[0], changes, None
 
 
+def _replayed_from(sha):
+    """The commits `amux land` recorded that `sha` replays with the same lines, by origin/main's land_gate.py.
+    Beside a line main changed the replay has another patch-id: on 2026-12-26 a batch of 7 was built twice
+    because a ticket "asks to land no commit with this exact change", and it asked for that very change."""
+    tmp = tempfile.mkdtemp(prefix="amux-land-gate-")
+    try:
+        for name in ("land_gate.py", "land_review.py"):
+            r = subprocess.run(["git", "show", "origin/main:scripts/" + name], capture_output=True, timeout=30)
+            if r.returncode or name == "land_gate.py" and b'"--replay-of"' not in r.stdout:
+                return []
+            with open(os.path.join(tmp, name), "wb") as f:
+                f.write(r.stdout)
+        r = subprocess.run([sys.executable, os.path.join(tmp, "land_gate.py"), "--replay-of", sha],
+                           capture_output=True, text=True, timeout=60)
+        return r.stdout.split() if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _consent_ticket(name, session, sha, push, read):
     """(True, "ticket:<name>") when that queued land covers `sha`, else (False,
     why). `push` is (remote, url, [(ref, remote sha)]); `read` keeps tickets."""
@@ -480,7 +501,8 @@ def _consent_ticket(name, session, sha, push, read):
     mine = _changes(["--no-walk", sha])
     if not mine:
         return False, "what %s changes could not be read" % sha[:12]
-    if session not in changes.get(next(iter(mine)), set()):
+    asked = lambda ids: any(session in changes.get(i, set()) for i in ids or ())
+    if not asked(mine) and not any(asked(_changes(["--no-walk", s])) for s in _replayed_from(sha)):
         return False, "ticket %s asks to land no commit of %s with this exact change" % (name, session)
     return True, "ticket:%s" % name
 

@@ -129,6 +129,26 @@ ask "$IR" "$IR:iso:ticket:$NOW-$LIVE"
 [ "$RC" = 0 ] && ok "an isolated lane's own ticket covers it" || bad "an isolated lane's ticket was refused" "$OUT"
 refused "an isolated lane on the pusher's word" "$IR" "$IR:iso" "ISOLATED"
 
+# Main changed the line beside it, so the replay has another patch-id. `amux land` writes down what it
+# replayed; that record vouches for the same lines and nothing else.
+bee() { g commit -qm "$1
+
+Amux-Session: ${2:-bee}"; }
+g checkout -q -B near origin/main; mkdir -p "$T/w/scripts"
+cp "$(dirname "$HOOK")/../land_gate.py" "$(dirname "$HOOK")/../land_review.py" "$T/w/scripts/"
+printf 'a\nb\nc\nd\ne\n' > "$T/w/near"; g add near scripts; bee near holder; g push -q --no-verify origin HEAD:main; g fetch -q
+sed 's/e/e by bee/' "$T/w/near" > "$T/n" && cp "$T/n" "$T/w/near"; g add near; bee "bee edits e"; NB="$(g rev-parse HEAD)"
+g checkout -q -B moved origin/main; sed 's/c/c on main/' "$T/w/near" > "$T/n" && cp "$T/n" "$T/w/near"; g add near; bee "main edits c" holder
+g push -q --no-verify origin HEAD:main; g fetch -q; g cherry-pick "$NB" > /dev/null; NR="$(g rev-parse HEAD)"
+live; NK="$NOW-$LIVE"; ticket "$Q/$NK" bee "$NB"
+refused "a replay beside a changed line that no land recorded" "$NR" "$NR:bee:ticket:$NK" "with this exact change"
+mkdir -p "$HOME/.amux/land-gate"; echo "$NR $NB 1" > "$HOME/.amux/land-gate/replays"
+ask "$NR" "$NR:bee:ticket:$NK"
+[ "$RC" = 0 ] && ok "the land's own record of the replay covers it" || bad "a recorded replay was refused" "$OUT"
+g checkout -q -B other origin/main; sed 's/e/e by nobody/' "$T/w/near" > "$T/n" && cp "$T/n" "$T/w/near"; g add near; bee "other lines"; NO="$(g rev-parse HEAD)"
+echo "$NO $NB 1" >> "$HOME/.amux/land-gate/replays"
+refused "a recorded replay that changes other lines" "$NO" "$NO:bee:ticket:$NK" "with this exact change"
+
 # Whose commits these are is asked before the checks that cost minutes.
 g checkout -q holder; mkdir -p "$T/w/scripts"
 printf '#!/bin/bash\ntouch "%s/ran-a-gate"\n' "$T" > "$T/w/scripts/test-harness-wired.sh"
@@ -191,11 +211,10 @@ case "$line" in *"with bee, iso"*) ok "three lanes, one isolated, land in one pu
 $(tail -12 "$LOG")" ;; esac
 have() { git --git-dir="$T/origin.git" cat-file -e "main:$1.txt" 2>/dev/null; }
 have holder && have bee && have iso && ok "all three changes are on main" || bad "main lacks one of them"
-grep -q "does not take the ticket of cat; building the batch again without it" "$LOG" \
+grep -q "skipped cat ticket .*its ticket does not cover its commits .*verdict=land_batch_skip_consent lane=cat" "$LOG" \
   && ok "the lane whose ticket covers nothing is left out, and named" || bad "cat was not left out by name" "$(grep -a cat "$LOG" | tail -5)"
-[ "$(grep -c 'verdict=land_batch ' "$LOG")" = 2 ] && grep -q 'verdict=land_batch size=4 outcome=refused secs=[0-9]* why="consent: the ticket of cat' "$LOG" \
-  && grep -q 'verdict=land_batch size=3 outcome=landed secs=[0-9]*' "$LOG" \
-  && ok "one verdict line a batch: size, outcome, why, seconds" || bad "batch verdicts" "$(grep 'verdict=land_batch' "$LOG")"
+[ "$(grep -c 'verdict=land_batch ' "$LOG")" = 1 ] && grep -q 'verdict=land_batch size=3 outcome=landed secs=[0-9]*' "$LOG" \
+  && ok "  while the batch is built, so it is built once: one verdict line, with size, outcome and seconds" || bad "batch verdicts" "$(grep 'verdict=land_batch' "$LOG")"
 grep 'verdict=land_batch' "$LOG" | sed 's/^/     /'
 if git --git-dir="$T/origin.git" log --format=%B main | grep -q stranger && ! grep -q "cat landed" "$LOG"; then bad "the stranger's work rode in"; else ok "the uncovered commit was not in the batch"; fi
 

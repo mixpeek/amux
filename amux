@@ -16764,13 +16764,24 @@ _land_batch_close() { # <landed|refused|raced|stopped> <why>
     "$(( $(date +%s) - _LAND_BT_T0 ))" "$(printf '%s' "$2" | tr '"\n' "' " | cut -c1-240)" "$_LAND_BT_KEY" >> "$_LAND_BT_LOG" 2>/dev/null || true
   _LAND_BT_T0=""
 }
+# What the hold's seconds went to, over all its tries; nothing when no try composed.
+_land_phases() {
+  [ -n "${_LT_TRIES:-}" ] || return 0
+  printf ' stack_s=%s regen_s=%s precheck_s=%s pushing_s=%s tries=%s races=%s reused=%s' "${_LT_STACK:-0}" "${_LT_REGEN:-0}" \
+    "${_LT_PRECHECK:-0}" "${_LT_PUSHING:-0}" "$_LT_TRIES" "${_LT_RACES:-0}" "${_LT_REUSED:-0}"
+}
+# End a process and everything under it.
+_land_end_tree() {
+  local k; for k in $(pgrep -P "$1" 2>/dev/null || true); do _land_end_tree "$k"; done
+  kill "$1" 2>/dev/null || true
+}
 _land_timeline() {
   local now t0 tk lk ls ps g o="$1" sha="${2:-}"
   now="$(date +%s)"; t0="${AMUX_LAND_T0:-}"; tk="${_LT_TICKET:-}"; lk="${_LT_LOCK:-}"; ls="${_LT_LEASE:-}"; ps="${_LT_PUSH:-}"; g="${AMUX_LAND_GATE_S:-}"
   _lt_d() { [ -n "$1" ] && [ -n "$2" ] && [ "$2" -ge "$1" ] 2>/dev/null && echo $(( $2 - $1 )) || echo -; }
   local q_end="$lk"; [ "$o" = batched ] && q_end="$now"
   local enq=-; if [ -n "$t0" ] && [ -n "$tk" ]; then enq=$(( tk - t0 - ${g:-0} )); [ "$enq" -ge 0 ] || enq=0; fi
-  _land_ahead_say "verdict=land_timeline outcome=$o rc=${3:-0} sha=$(git rev-parse --short "$sha" 2>/dev/null || echo "${sha:0:10}") gate_s=${g:--} enqueue_s=$enq queued_s=$(_lt_d "$tk" "$q_end") lease_wait_s=$( [ "$o" = batched ] && echo - || _lt_d "$lk" "$ls") compose_s=$(_lt_d "$ls" "$ps") push_s=$( [ "$o" = landed ] && _lt_d "$ps" "$now" || echo -) total_s=$(_lt_d "$t0" "$now")"
+  _land_ahead_say "verdict=land_timeline outcome=$o rc=${3:-0} sha=$(git rev-parse --short "$sha" 2>/dev/null || echo "${sha:0:10}") gate_s=${g:--} enqueue_s=$enq queued_s=$(_lt_d "$tk" "$q_end") lease_wait_s=$( [ "$o" = batched ] && echo - || _lt_d "$lk" "$ls") compose_s=$(_lt_d "$ls" "$ps") push_s=$( [ "$o" = landed ] && _lt_d "$ps" "$now" || echo -) total_s=$(_lt_d "$t0" "$now")$(_land_phases)"
   _LT_DONE=1
 }
 
@@ -16825,7 +16836,7 @@ PY
 _land_exit_note() { # <rc> <last command>
   [ "$1" = 0 ] && return 0
   [ -n "${_LT_LOCK:-}" ] && [ -z "${_LT_DONE:-}" ] && _land_timeline failed "${land_sha:-HEAD}" "$1"
-  _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"
+  _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)$(_land_phases)"
   echo "amux land: ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200) (verdict=land_exit_status)" >&2
 }
 # _land_ticket_on_remote <sha> <remote/branch>: is a ticket's change on the
@@ -19969,6 +19980,17 @@ p.communicate(msg.encode())
         _sk "$tk" "its ${_nr:0:12} has no land-gate receipt (${_nr#* }), so the push hook would refuse the batch verdict=land_member_no_receipt where=batch lane=$who commit=${_nr:0:12}"
         continue
       fi
+      # Its ticket covers its commits, by the push hook's own rule: asked here of this lane alone,
+      # not of the finished batch (2026-12-26: a batch of 7 went back after 269 s for one ticket).
+      if [ "${_LAND_STACK_DRY:-0}" != 1 ] && ! _nr="$(_land_consent_ask "$t0" "$stack_tip" "$tk$made" "$tk $who")"; then
+        _nr="$(printf '%s\n' "$_nr" | sed -n 's/^ *[0-9a-f]\{10,40\}:[^ ]* -> //p' | head -1)"
+        if [ -n "$_nr" ]; then
+          stack_tip="$t0"; batch_skip="$batch_skip$tk "
+          _sk "$tk" "its ticket does not cover its commits in this batch ($_nr) verdict=land_batch_skip_consent lane=$who"
+          echo "excluded: its ticket does not cover its commits in this batch ($_nr); landing on your own turn" > "$rdir/$tk"
+          continue
+        fi
+      fi
       # The land guards on this waiter's replayed commits (a freeze may have
       # landed after it queued). Left out, never failed by the holder: its own
       # turn runs the same guards and tells it why.
@@ -19997,6 +20019,7 @@ p.communicate(msg.encode())
       _land_inbatch_other "$q" "${_mf##*/.inbatch-}" || rm -f -- "$_mf"
     done
     if [ -n "$stack_in" ]; then
+      _LT_STACK=$(( ${_LT_STACK:-0} + $(date +%s) - _st0 ))
       _land_log "stack built in $(( $(date +%s) - _st0 ))s ($(printf '%s' "$stack_in" | grep -c .) waiter(s))"
       local _ib _ibw
       while read -r _ib _ibw; do
@@ -20297,6 +20320,15 @@ $f"
   # were queued lands. Each carried commit is named with the ticket that asks
   # for it; the hook reads that ticket itself (_consent_ticket in
   # scripts/git-hooks/pre-push) and refuses what it does not cover.
+  # _land_consent_ask <from> <to> <map line> <"ticket lane">: the hook's answer for one waiter's
+  # commits. 0: covered, or this repository's hook does not answer.
+  _land_consent_ask() {
+    local hook stack_map="$3" stack_in="$4"
+    hook="$(git rev-parse --path-format=absolute --git-path hooks/pre-push 2>/dev/null)" || return 0
+    { [ -x "$hook" ] && grep -qF '["--consent"]' "$hook"; } || return 0
+    printf 'refs/heads/%s %s refs/heads/%s %s\n' "$branch" "$2" "$branch" "$1" \
+      | AMUX_FOREIGN_CONSENT="$(_land_ticket_consent)" "$hook" --consent "$remote" "$url" 2>&1
+  }
   _land_ticket_consent() {
     [ -n "$stack_in" ] || return 0
     local line tk who c n
@@ -20355,6 +20387,43 @@ $f"
       solo=1
     fi
     return 1
+  }
+  # _land_race_reuse: main moved while this stack was pushed. Put the stack on the new main and push
+  # it again when what moved cannot have changed what was checked: no file in common
+  # (_land_mq_moved_ok, the merge queue's rule), and not a generator's input on both sides. On
+  # 2026-12-26 a batch lost main three times in a row; each round is 8 to 15 min on a busy Mac, of
+  # which the push is one. The push hook checks everything again either way. 1: do the full round.
+  _land_race_reuse() {
+    local new c n tree tk rest tip map t0 inputs
+    [ "$_mq" = off ] || return 1
+    [ "${_LT_REUSED:-0}" -lt "${AMUX_LAND_RACE_REUSE_MAX:-6}" ] || return 1
+    t0=$(date +%s)
+    git fetch -q "$remote" "$branch" 2>/dev/null || return 1
+    new="$(git rev-parse "$remote/$branch")"
+    { [ "$new" != "$_built_on" ] && git merge-base --is-ancestor "$_built_on" "$new"; } || return 1
+    if ! _land_mq_moved_ok "$_built_on" "$new" "$stack_tip"; then
+      _land_log "$branch moved on a file this land also changes; the full round again (verdict=land_retry_full why=shared_file)"; return 1
+    fi
+    inputs="$(_land_cfg --at "$stack_tip" --get-all amux.landRegenerateInput 2>/dev/null || true)"
+    # shellcheck disable=SC2086  # one pathspec per line on purpose
+    if [ -n "$inputs" ] && [ -n "$(git diff --name-only "$_built_on" "$new" -- $inputs | head -1)" ] \
+      && [ -n "$(git diff --name-only "$_built_on" "$stack_tip" -- $inputs | head -1)" ]; then
+      _land_log "$branch moved on an input of the generated files, and so does this land; the full round again (verdict=land_retry_full why=regenerate_input)"; return 1
+    fi
+    while read -r tk rest; do
+      [ -n "$tk" ] || continue
+      { [ -f "$q/$tk" ] && kill -0 "${tk##*-}" 2>/dev/null; } || { _land_log "$rest left while this batch was pushed; the full round again (verdict=land_retry_full why=waiter_gone)"; return 1; }
+    done <<< "$stack_in"
+    tip="$new"; map="$stack_map"
+    for c in $(git rev-list --reverse "$_built_on..$stack_tip"); do
+      tree="$(_land_pick_tree "$tip" "$c")" && [ -n "$tree" ] && n="$(_land_replay_commit "$tree" "$tip" "$c")" \
+        || { _land_log "${c:0:10} does not replay onto the new $branch; the full round again (verdict=land_retry_full why=conflict)"; return 1; }
+      map="${map//$c/$n}"; tip="$n"
+    done
+    _land_guards "$me" "$log" "$new" "$tip" >/dev/null 2>&1 || { _land_log "a land guard stops this stack on the new $branch; the full round again (verdict=land_retry_full why=guard)"; return 1; }
+    _land_no_receipt "$remote/$branch" "$tip" >/dev/null 2>&1 || { _land_log "a commit of this stack has no receipt on the new $branch; the full round again (verdict=land_retry_full why=receipt)"; return 1; }
+    _built_on="$new"; stack_tip="$tip"; stack_map="$map"; _LT_REUSED=$(( ${_LT_REUSED:-0} + 1 ))
+    _land_log "$branch moved to $(git rev-parse --short "$new") with no file in common; this stack is on it as $(git rev-parse --short "$tip") after $(( $(date +%s) - t0 ))s and is pushed again, with no new render or precheck (verdict=land_retry_reused)"
   }
   # _land_tell <message>: write the outcome to every batched waiter; a landed
   # waiter's ticket is removed so the next holder does not batch it again.
@@ -20443,6 +20512,7 @@ $f"
     if [ "$i" -gt 1 ]; then _land_rl_handover "$remote" "$branch" "$lock" || return 7; fi
     rm -f "${TMPDIR:-/tmp}/amux-land-regen.$$"
     git fetch -q "$remote" "$branch" || { _land_log "fetch failed (attempt $i)"; sleep 5; continue; }
+    local _built_on; _built_on="$(git rev-parse "$remote/$branch")"; _LT_TRIES="$i"
     # A dirty tree cannot be rebased, and a lane often keeps working while its
     # land waits hours (gs12-templates, 2026-10-01). Land HEAD by replay then,
     # never touching the tree; a clean tree still rebases so HEAD is the
@@ -20551,6 +20621,16 @@ $f"
     # their own commit can still leave the composed tree stale (gs12-planes'
     # 17:34Z batch on 2026-10-02 refused on generated/MANIFEST.json and two
     # lifecycle files). =conflict renders only after a regenerable replay.
+    # THE COMPOSED PRECHECK RUNS BESIDE THE RENDER (2026-12-26: 84 to 90 s of rendering, then 153 to
+    # 198 s of precheck, and the render "changed nothing" every time). Its answer counts only for the
+    # tree it read: when the render does change something, it runs again below on that.
+    local _pc_bg="" _pc_bg_tip="$stack_tip" _pc_bg_out="" _pc_bg_t0 _rg_t0; _pc_bg_t0=$(date +%s); _rg_t0=$_pc_bg_t0
+    if [ -n "$lanes" ] && [ "${AMUX_LAND_PRECHECK_BATCH:-1}" = 1 ] && [ "${AMUX_LAND_FAST_GATE:-}" != 1 ] \
+      && [ "$(_land_cfg --bool --get amux.landFastGate 2>/dev/null)" != true ]; then
+      _pc_bg_out="$(mktemp "${TMPDIR:-/tmp}/amux-land-pc.XXXXXX")"
+      ( _r=0; _land_precheck_exec "$_built_on" "$_pc_bg_tip" > "$_pc_bg_out" || _r=$?; echo "$_r" > "$_pc_bg_out.rc" ) &
+      _pc_bg=$!
+    fi
     local _rg_when; _rg_when="$(_land_cfg --at "$stack_tip" --get amux.landRegenerateWhen 2>/dev/null || echo always)"
     if [ -f "${TMPDIR:-/tmp}/amux-land-regen.$$" ] || { [ "$_rg_when" = always ] && [ -n "$(_land_cfg --at "$stack_tip" --get-all amux.landRegenerate 2>/dev/null || true)" ]; }; then
       rm -f "${TMPDIR:-/tmp}/amux-land-regen.$$"
@@ -20583,6 +20663,7 @@ $f"
           _land_log "ERROR verdict=land_regenerate_failing consecutive=$_rg_n source=$_rg_src: the declared regenerate command has failed $_rg_n lands in a row on $branch, so every one pushed an unrendered tree. A command from .amux/land.conf is read from the pushed tree: fix it in a commit and that land renders with the fix"
         fi
         if [ "$_rg_refuse" -gt 0 ] && [ "$_rg_n" -ge "$_rg_refuse" ]; then
+          [ -z "$_pc_bg" ] || { _land_end_tree "$_pc_bg"; rm -f -- "$_pc_bg_out" "$_pc_bg_out.rc"; }
           _land_tell "excluded: the holder's regenerate step is failing ($_rg_n lands in a row); landing on your own turn"
           _land_log "refused: regenerate failed $_rg_n lands in a row (AMUX_LAND_REGEN_FAIL_REFUSE_AFTER=$_rg_refuse, source $_rg_src); nothing pushed. Fix the command in .amux/land.conf in this land's commits, or set AMUX_LAND_REGEN_FAIL_REFUSE_AFTER=0 to push unrendered"
           return 5
@@ -20590,6 +20671,7 @@ $f"
         _land_log "WARN regenerate failed on the composed stack (failure $_rg_n in a row); pushing it $_rg_as, the gate judges the render (see the regenerate log above)"
       fi
     fi
+    _LT_REGEN=$(( ${_LT_REGEN:-0} + $(date +%s) - _rg_t0 ))
     # A batch can fail only once COMPOSED (the ops registry goes stale from two
     # lanes' changes that each pass alone; six batches refused that way on
     # 2026-10-01/02 after a full gate each). Run the repository's precheck on
@@ -20631,8 +20713,16 @@ $f"
     fi
     if [ "$_pc_run" = 1 ]; then
       local _pc_out _pc_rc=0 _pc_t0 _pc_named _pc_tk _pc_rest _pc_excl=""
-      _pc_t0=$(date +%s)
-      _pc_out="$(_land_precheck_exec "$(git rev-parse "$remote/$branch")" "$stack_tip")" || _pc_rc=$?
+      local _pc_w0; _pc_w0=$(date +%s); _pc_t0=$_pc_w0
+      if [ -n "$_pc_bg" ] && [ "$_pc_bg_tip" = "$stack_tip" ]; then
+        _pc_t0=$_pc_bg_t0; wait "$_pc_bg" || true
+        _pc_out="$(cat "$_pc_bg_out")"; _pc_rc="$(cat "$_pc_bg_out.rc" 2>/dev/null || echo 2)"
+      else
+        [ -z "$_pc_bg" ] || { _land_end_tree "$_pc_bg"; wait "$_pc_bg" 2>/dev/null || true; }
+        _pc_out="$(_land_precheck_exec "$(git rev-parse "$remote/$branch")" "$stack_tip")" || _pc_rc=$?
+      fi
+      [ -z "$_pc_bg" ] || rm -f -- "$_pc_bg_out" "$_pc_bg_out.rc"
+      _LT_PRECHECK=$(( ${_LT_PRECHECK:-0} + $(date +%s) - _pc_w0 ))
       _land_heal_core_worktree "the composed precheck"
       # A check killed at its budget is UNMEASURED, and pushing an unmeasured
       # batch spends a whole gate run: both batches refused at the gate on
@@ -21021,6 +21111,7 @@ $f"
       return 7
     fi
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
+    _LT_PUSHING=$(( ${_LT_PUSHING:-0} + $(date +%s) - _t0p ))
     _land_heal_core_worktree "the push and its hook (rc $rc)"
     if [ $rc -ne 0 ] && printf '%s\n' "$out" | _grep_all -q 'closed by remote host'; then
       _land_log "WARN verdict=push_connection_lost: $remote closed the connection during the push, $(( $(date +%s) - _t0p ))s in (a hook that long outlived it)"
@@ -21030,6 +21121,22 @@ $f"
       _net_wait=$(( ${AMUX_LAND_NET_BACKOFF_S:-60} * _net )); [ "$_net_wait" -gt 180 ] && _net_wait=180
       _land_log "WARN push did not reach $remote (network: $(printf '%s\n' "$out" | grep -m1 -oE "(Could not resolve host[^']*|Failed to connect[^']*|Couldn't connect[^']*|Connection timed out|Operation timed out|Connection reset[^']*|Recv failure[^']*|SSL_ERROR_SYSCALL|returned error: 5[0-9][0-9]|unable to connect[^']*|Could not resolve hostname[^']*|RPC failed[^']*|unexpected disconnect[^']*)")); retry $_net of $_net_max in ${_net_wait}s, holding the lock"
       sleep "$_net_wait"; _t0p=$(date +%s); continue
+    fi
+    if [ $rc -ne 0 ] && printf '%s' "$out" | _grep_all -qE 'non-fast-forward|fetch first|\[rejected\]|cannot lock ref|incorrect old value'; then
+      _LT_RACES=$(( ${_LT_RACES:-0} + 1 ))
+      _land_log "lost a race to a push outside land (attempt $i), race $_LT_RACES of this one"
+      # Under a held lease, name the push that moved the branch: it came from
+      # outside land, and the repository's pre-push can refuse it with
+      # `amux land --lease-check` (2026-11-23: a green candidate lost this way).
+      if [ -n "${_LAND_RL_DIR:-}" ] && [ -s "$_LAND_RL_DIR/rl-sha" ] && [ ! -e "$_LAND_RL_DIR/rl-lost" ]; then
+        local _mv
+        if git fetch -q "$remote" "$branch" 2>/dev/null && _mv="$(git log -1 --format='%h by %an, %cI: %s' "$remote/$branch" 2>/dev/null)"; then
+          _land_log "WARN verdict=land_branch_moved_under_lease: $branch moved to $_mv while this land held $(_land_rl_ref "$branch"); that push did not wait for the lease (amux land --lease-check in the pre-push hook refuses it)"
+        fi
+      fi
+      if _land_race_reuse; then
+        _tk_consent="${AMUX_FOREIGN_CONSENT:-}$(_land_ticket_consent)"; _t0p=$(date +%s); _LT_PUSH="$_t0p"; continue
+      fi
     fi
     break
     done
@@ -21077,17 +21184,13 @@ $f"
       [ "${_lb:-0}" -gt 0 ] && _land_log "verdict=checkout_left_behind behind=$_lb: this checkout's $branch still points at the pre-land HEAD. amux sync-checkout advances it when that loses nothing"
       return 0
     fi
-    if printf '%s' "$out" | _grep_all -qE 'non-fast-forward|fetch first|\[rejected\]|cannot lock ref'; then
-      _land_log "lost a race to a push outside land (attempt $i); refetching"
+    if printf '%s' "$out" | _grep_all -qE 'non-fast-forward|fetch first|\[rejected\]|cannot lock ref|incorrect old value'; then
       _land_batch_close raced "a push outside land moved $branch"
-      # Under a held lease, name the push that moved the branch: it came from
-      # outside land, and the repository's pre-push can refuse it with
-      # `amux land --lease-check` (2026-11-23: a green candidate lost this way).
-      if [ -n "${_LAND_RL_DIR:-}" ] && [ -s "$_LAND_RL_DIR/rl-sha" ] && [ ! -e "$_LAND_RL_DIR/rl-lost" ]; then
-        local _mv
-        if git fetch -q "$remote" "$branch" 2>/dev/null && _mv="$(git log -1 --format='%h by %an, %cI: %s' "$remote/$branch" 2>/dev/null)"; then
-          _land_log "WARN verdict=land_branch_moved_under_lease: $branch moved to $_mv while this land held $(_land_rl_ref "$branch"); that push did not wait for the lease (amux land --lease-check in the pre-push hook refuses it)"
-        fi
+      # After two of them a batch is too slow for this main: the holder's own change is a short push.
+      if [ -n "$lanes" ] && [ "${_LT_RACES:-0}" -ge 2 ]; then
+        _land_tell "excluded: $branch moved twice under this batch, so its holder lands its own change first; landing on your own turn"
+        _land_log "$branch moved $_LT_RACES times under this batch; landing this lane's own change first, and the $(printf '%s' "$stack_in" | grep -c .) waiter(s) keep their places (verdict=land_retry_alone)"
+        solo=1
       fi
       continue
     fi

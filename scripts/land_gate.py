@@ -4225,6 +4225,18 @@ def covered_by_replay(repo, uncovered, cov, conf):
     return ok, changed
 
 
+def replay_of(a):
+    """`--replay-of SHA`: each commit `amux land` says SHA replays, nearest first, while the lines each adds and
+    removes are the same. The push hook asks it whose change a replayed commit is."""
+    repo, made_from = git(".", "rev-parse", "--show-toplevel").strip(), replays()
+    mine, src, seen = exact_lines(repo, a.replay_of), made_from.get(a.replay_of), set()
+    while mine and src and src not in seen and exact_lines(repo, src) == mine:
+        print(src)
+        seen.add(src)
+        src = made_from.get(src)
+    return 0
+
+
 def touches_generated(repo, commit, conf):
     return any(is_generated(f, conf) for f in git(repo, "show", "--format=", "--name-only", "--no-renames", commit).splitlines())
 
@@ -4877,6 +4889,7 @@ def main():
     ap.add_argument("--resolve", nargs=2, metavar=("ID", "REASON"))
     ap.add_argument("--pre-push", action="store_true")
     ap.add_argument("--receipts", metavar="REV", help="only: does every commit of --remote..REV have a passing receipt")
+    ap.add_argument("--replay-of", metavar="SHA", help="only: the commits this one replays, as amux land recorded them")
     ap.add_argument("--local")
     ap.add_argument("--remote")
     ap.add_argument("--json", action="store_true")
@@ -4888,6 +4901,8 @@ def main():
         return rc
     if a.receipts:
         return receipts(a)
+    if a.replay_of:
+        return replay_of(a)
     if a.resolve:
         import land_review
         repo = git(".", "rev-parse", "--show-toplevel").strip()

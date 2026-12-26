@@ -385,7 +385,8 @@ commit a f e1; commit b g e2; echo 0 > "$H/gate-s"
 git -C "$H/c" fetch -q origin; git -C "$H/c" reset -q --hard origin/main
 echo race > "$H/c/h"; git -C "$H/c" add h; git -C "$H/c" commit -qm "h=race"
 : > "$H/hold"
-land a e1 & pa=$!
+# Reuse off: a stack pushed again at once keeps the lease; the handover is for a full round.
+land a e1 AMUX_LAND_RACE_REUSE_MAX=0 & pa=$!
 for _ in $(seq 1 240); do [ -n "$(lease_now)" ] && break; sleep 0.25; done
 land b e2 & pb=$!
 # e2's own wait, not any waiter ref: the holder announces itself while it
