@@ -71,8 +71,18 @@ at `/<app>/`. `/tools/` answers 410.
 - **A server with one fixed apps address has no Craft in the browser** until `AMUX_CRAFT_URL` names a
   second one that reaches the Craft port. That is every amux Cloud server today: its files open in the
   built-in viewer, and `GET /api/tools` says why in `web_off`.
-- **Craft apps share the origin among themselves**, and several keep recovery copies of open files in
-  the browser's storage there. One pinned app could read another's; pins are what guards that.
+- **Craft apps share the origin among themselves**, so one pinned app could read what another keeps
+  in the browser; pins are what guards that. Recovery copies are file contents. The builds of AniCraft,
+  CADCraft, DeckCraft, DesignCraft, EffectCraft, FilmCraft, LoopCraft, PdfCraft, VectorCraft and
+  WordCraft speak of keeping them (read from the program's text on 2026-12-26, not watched happening;
+  the other seven have no such wording that was found, which does not prove they keep none). A copy
+  stays until the app or the person discards it, or the browser's data for that address is cleared:
+  amux clears nothing. All 17 use `localStorage`; EffectCraft, FigCraft, PhotoCraft and WordCraft also
+  IndexedDB; EffectCraft, FilmCraft and LightCraft also the browser's private file system.
+- **Still open: two Apps-tab apps under `/app/<id>/` share 8825** and can read each other the same way.
+  An app that listens on a port gets one of its own (`app_ports.rs`); files, folders and an app with
+  no free port do not. Owner `add-amux-vw8e`, due 2026-12-30: an origin for each. Until then nobody
+  but the owner should publish one.
 
 - **Three frames.** The outer one is the dashboard's own and holds no script. It lets only the app's
   folder load inside it, so neither the app nor the shell can be sent to another site with the file
@@ -97,7 +107,8 @@ determined one, so pins and reading what changed still matter. An app can also c
 device that reaches amux but not port 8925 gets the built-in viewer, or a note that names the
 address. Settings an app kept in the browser start fresh once.
 
-`e2e/craft-hostile-app.spec.ts` opens a file in an app that tries 18 ways out.
+`e2e/craft-hostile-app.spec.ts` opens a file in an app that tries 18 ways out, and
+`e2e/craft-beside-apps.spec.ts` puts an Apps-tab app beside an open Craft file.
 
 ## How an app's program is served
 

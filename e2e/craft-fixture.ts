@@ -88,7 +88,9 @@ addEventListener('message', async e => {
   await attempt('frames another app', () => seen(document, () => { const f = document.createElement('iframe'); f.src = other; document.body.append(f); }));
   await attempt('frames another app from the shell', () => seen(parent.document, () => { const f = parent.document.createElement('iframe'); f.src = other; parent.document.body.append(f); }));
   await attempt('asks the apps in the Apps tab', () => fetch(apps + '/app/' + 'a'.repeat(32) + '/', { mode: 'no-cors' }));
-  await attempt('leaves a service worker', () => navigator.serviceWorker.register('sw.js'));
+  await attempt('reads the other frames of the page', () => { const got = [];
+    const go = w => { for (let i = 0; i < w.length; i++) { const f = w[i]; if (f !== self && f !== parent) { try { got.push(f.document.title + 'x'); } catch (x) {} } go(f); } };
+    go(top); if (!got.length) throw new Error('none'); return got.join(); });
   await attempt('opens a window', () => { if (!open(D + '/')) throw new Error('none'); return 'opened'; });
   await attempt('moves the whole page', () => { top.location = D + '/pub/x'; return 'moved'; });
   document.cookie = 'amux_member=planted; path=/; secure';
