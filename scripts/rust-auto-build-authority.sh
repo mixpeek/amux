@@ -63,7 +63,7 @@ if [ -r "$ENV_FILE" ]; then
   read_keys=""
   while IFS='=' read -r k v; do
     case "$k" in
-      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_PREBUILT_DIR|AMUX_AUTHORITY_FETCH|AMUX_AUTHORITY_FETCH_INTERVAL_S|AMUX_AUTHORITY_FETCH_TIMEOUT_S) ;;
+      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_DEPLOY_FROM_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_PREBUILT_DIR|AMUX_AUTHORITY_FETCH|AMUX_AUTHORITY_FETCH_INTERVAL_S|AMUX_AUTHORITY_FETCH_TIMEOUT_S) ;;
       *) continue ;;
     esac
     [ -z "${!k+x}" ] || continue
@@ -443,8 +443,41 @@ self_heal_launcher() {
   rm -rf "$tdir"
 }
 
+# A FINISHED PREBUILD GOES LIVE BEFORE A NEWER COMMIT IS COMPILED (2026-12-26). A build
+# takes about 15 minutes and main moves meanwhile, so the pass after a prebuild elected
+# the newer tip, compiled that, and threw the finished binary away: 7 of the 11 that
+# finished in 48 h, each keeping its change off the server for a median 18 minutes more.
+# Prints that commit when it is on main, newer than what is live and its checks passed. The
+# builder then finds nothing left to compile and installs it as it installs any other:
+# signature, health check, rollback. Its one restart is per finished build: each is tried
+# once, whatever comes of it. AMUX_DEPLOY_FROM_PREBUILD=0 turns it off.
+finished_prebuild() {
+  local mark="$HOME/.amux/prebuild-done" p live
+  [ "${AMUX_DEPLOY_PREBUILD:-1}" = 1 ] && [ "${AMUX_DEPLOY_FROM_PREBUILD:-1}" = 1 ] || return 0
+  p=$(cat "$mark" 2>/dev/null || true)
+  [[ "$p" =~ ^[0-9a-f]{40}$ ]] && [ "$p" != "$tip" ] && [ "$(cat "$mark.deployed" 2>/dev/null || true)" != "$p" ] || return 0
+  [ ! -d "${AMUX_RS_BUILD_LOCK:-$HOME/.amux/rust-build.lock}" ] || return 0
+  # Still what the build folder holds: a later build there has begun to overwrite it.
+  [ "$(git -C "${AMUX_DEPLOY_SRC:-$HOME/.amux/deploy-build-src}" rev-parse HEAD 2>/dev/null || true)" = "$p" ] || return 0
+  git -C "$REPO" merge-base --is-ancestor "$p" "$tip" 2>/dev/null || return 0
+  # The tip needs no compile past this build: go to it directly.
+  compile_inputs_differ "$p" "$tip" || return 0
+  live=$(curl -sk --max-time 4 "${AMUX_RS_HEALTH_URL:-https://localhost:${AMUX_RS_PORT:-8824}/api/health}" 2>/dev/null \
+    | python3 -c 'import json,sys; print((json.load(sys.stdin).get("commit_full") or "").replace("-dirty",""))' 2>/dev/null || true)
+  [[ "$live" =~ ^[0-9a-f]{40}$ ]] && [ "$live" != "$p" ] && git -C "$REPO" merge-base --is-ancestor "$live" "$p" 2>/dev/null || return 0
+  compile_inputs_differ "$live" "$p" || return 0
+  [ "$(ci_verdict "$p")" = green ] || return 0
+  echo "$p"
+}
+
 target="$tip"
-if [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
+from_prebuild=$(finished_prebuild || true)
+if [ -n "$from_prebuild" ]; then
+  target="$from_prebuild"
+  echo "$target" > "$HOME/.amux/prebuild-done.deployed"
+  gate_state deploy_from_prebuild "$tip" waiting "$target" "$(git -C "$REPO" rev-list --first-parent --count "$target..$tip" 2>/dev/null || echo 0)"
+  say "PREBUILT $target is finished, green and newer than the live server; installing it before the newest commit $tip verdict=deploy_from_prebuild_started"
+elif [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
   target=""; tip_state=""; passed=0
   for sha in $(git -C "$REPO" rev-list --first-parent -n "$CI_DEPTH" "$tip"); do
     v=$(ci_verdict "$sha")
@@ -556,6 +589,18 @@ linger() {
     sleep 1
   done
 }
+if [ -n "$from_prebuild" ]; then
+  live=$(curl -sk --max-time 4 "${AMUX_RS_HEALTH_URL:-https://localhost:${AMUX_RS_PORT:-8824}/api/health}" 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit_full") or "")' 2>/dev/null || true)
+  if [ "$live" = "$target" ]; then
+    at=$(cat "$PUSHED_AT/$target" 2>/dev/null || true); from="the push"
+    case "$at" in ''|*[!0-9]*) at=$(git -C "$REPO" log -1 --format=%ct "$target"); from="its commit time" ;; esac
+    say "PREBUILT $target is live push_to_live_s=$(( $(date +%s) - at )) counted from $from verdict=deploy_from_prebuild"
+  else
+    say "WARN PREBUILT $target did not go live (serving ${live:-unmeasured}, builder rc=$rc); it is not tried again verdict=deploy_from_prebuild_failed"
+  fi
+  next_pass "the newest commit is next after a finished prebuild"
+fi
 [ "$rc" != 0 ] || linger
 
 exit "$rc"
