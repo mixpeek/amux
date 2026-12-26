@@ -1,0 +1,17 @@
+name: slot-trial
+on:
+  push:
+    branches: ["land-ci/hosted-cell*"]
+permissions:
+  contents: read
+jobs:
+  cell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config --global user.name t; git config --global user.email t@t; git config --global init.defaultBranch main
+          for t in slot-release bounds verdict; do bash scripts/test-land-precheck-$t.sh > /tmp/o 2>&1; echo "RAN $t rc=$?"; done; bash scripts/test-land-precheck-timeouts.sh > /tmp/o 2>&1; echo "RAN rc=$?"; grep -E '^ *FAIL|passed,' /tmp/o
+          python3 -c 's=open("amux").read(); o="[ \"$_late\" = 1 ] && [ \"$_to\" -ge 2 ]"; assert s.count(o)==1; open("amux","w").write(s.replace(o,o.replace("2 ]","99 ]")))'
+          bash scripts/test-land-precheck-timeouts.sh > /tmp/o 2>&1; echo "BREAK never-final rc=$?"; grep -E '^ *FAIL|passed,' /tmp/o
