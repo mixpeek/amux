@@ -59,6 +59,26 @@
 //! as a derived status. The periodic job logs the count every tick, including
 //! zero, under `verdict="capture_unreconciled"`.
 //!
+//! # The card follows the worker
+//!
+//! Intake leaves a new card in `todo` and only the worker's own `claim` moved it,
+//! so a board could not say who was on what: on 2026-12-25 none of 31 active
+//! workers read as working on a card. [`follow_workers`] claims it instead. When
+//! a worker is mid-turn on the owner's newest message to it, that message's card
+//! is what it is working on. Nothing is asked of the worker or typed into it.
+//!
+//! # When it runs
+//!
+//! Every minute. Following is one bounded read. The commit scan runs only when a
+//! repo's main moved since the last scan, so a card closes about a minute after
+//! its work lands (it took up to an hour before). Marking and the ledger stay hourly.
+//!
+//! # Board off
+//!
+//! A worker whose board is off is skipped by every path here ([`enabled`]): its
+//! old cards are neither moved nor tagged, and they are as they were when its
+//! board is turned on again.
+//!
 //! # Kill switch
 //!
 //! `AMUX_CAPTURE_RECONCILE=0`, scoped worker > group > global (the same
@@ -81,7 +101,7 @@ const ACTOR: &str = "capture-reconcile";
 const MAX_SHA_PROBES: usize = 5;
 
 fn tick_secs() -> u64 {
-    crate::config::env_i64("AMUX_CAPTURE_RECONCILE_TICK_S", 3600).max(60) as u64
+    crate::config::env_i64("AMUX_CAPTURE_RECONCILE_TICK_S", 60).max(60) as u64
 }
 
 fn unreconciled_after_s() -> i64 {
@@ -91,6 +111,9 @@ fn unreconciled_after_s() -> i64 {
 /// The scoped kill switch, default ON. Same spelling rules as
 /// `board_lifecycle::policy_enabled`: only an explicit off value disables.
 pub(crate) fn enabled(session: &str) -> bool {
+    if crate::api::board_lifecycle::board_unused(session) {
+        return false;
+    }
     // Worker > group > global, then the process env (environment::REGISTRY).
     let v = crate::environment::resolve(crate::environment::Scope::Lane(session), POLICY_KEY);
     policy_on(v.as_deref())
@@ -939,8 +962,148 @@ pub(crate) async fn reconcile_from_ledger(
     (open.len(), closed)
 }
 
+/// How long a turn may go without a hook report and still count as running.
+const TURN_FRESH_S: f64 = 20.0 * 60.0;
+
+/// (worker, card, its status, message) for each worker that is mid-turn on the
+/// owner's newest message to it, while that message's card still reads as not
+/// started. Newest only: an older message's card says nothing about this turn.
+/// An epic is not work itself, and a card in triage waits for the owner.
+fn followable(conn: &Connection, now: f64) -> rusqlite::Result<Vec<(String, String, String, i64)>> {
+    let human = crate::api::history::HUMAN_TYPES.map(|t| format!("'{t}'")).join(",");
+    let newest: Vec<(i64, String, i64, String)> = conn
+        .prepare(&format!(
+            "SELECT id, session, ts, card_id FROM cmd_history WHERE id IN (\
+               SELECT MAX(id) FROM cmd_history WHERE ts>?1 AND COALESCE(type,'') IN ({human}) \
+               AND {}='owner' AND delivered_at IS NOT NULL GROUP BY session) \
+             AND COALESCE(card_id,'')<>''",
+            crate::api::history::sender_sql()
+        ))?
+        .query_map([((now - 86_400.0) * 1000.0) as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for (msg, lane, ts, card) in newest {
+        let Some(row) = bs::get_issue(conn, &card)? else { continue };
+        if !matches!(row.status.as_str(), "todo" | "backlog")
+            || row.archived != 0
+            || row.item_type == "epic"
+            || row.session.as_deref() != Some(lane.as_str())
+            || row.tags.iter().any(|t| t.trim().eq_ignore_ascii_case("triage"))
+        {
+            continue;
+        }
+        let last = |event: Option<&str>| {
+            conn.query_row(
+                "SELECT ts, COALESCE(json_extract(data,'$.event'),'') FROM session_events \
+                 WHERE session=?1 AND type='session.native_status' AND ts>=?2 \
+                 AND (?3 IS NULL OR json_extract(data,'$.event')=?3) ORDER BY ts DESC, id DESC LIMIT 1",
+                rusqlite::params![lane, ts as f64 / 1000.0 - 5.0, event],
+                |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .ok()
+        };
+        let started = last(Some("UserPromptSubmit")).is_some();
+        let running = last(None).is_some_and(|(at, ev)| {
+            now - at < TURN_FRESH_S && !matches!(ev.as_str(), "Stop" | "StopFailure" | "SessionEnd")
+        });
+        if started && running {
+            out.push((lane, card, row.status, msg));
+        }
+    }
+    Ok(out)
+}
+
+/// Put the card of the message each worker is working on in Doing, through the
+/// same claim the worker's own `amux board claim` uses.
+pub(crate) async fn follow_workers(state: &AppState) -> usize {
+    let now = crate::config::now_f64();
+    let found = match state.store.read_async(move |conn| Ok(followable(conn, now)?)).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "card_follow_unmeasured",
+                "card follow: the store could not be read");
+            return 0;
+        }
+    };
+    let mut claimed = 0;
+    for (lane, card, from, msg) in found {
+        if !enabled(&lane) {
+            continue;
+        }
+        let from: &'static str = if from == "todo" { "todo" } else { "backlog" };
+        if super::board_drive::claim_card_from(state, &lane, &card, from).await {
+            claimed += 1;
+            tracing::info!(session = %lane, card = %card, msg, from, measured = true, n_considered = 1,
+                verdict = "card_followed_worker", "the worker started on this message, so its card is in progress");
+        }
+    }
+    claimed
+}
+
+/// The main line each open capture card's repo was at when it was last scanned.
+static MAINS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Where `origin/main` points now, per checkout with an open capture card.
+async fn mains_now(state: &AppState) -> std::collections::BTreeMap<String, String> {
+    let lanes: Vec<String> = state
+        .store
+        .read_async(|conn| {
+            let mut st = conn.prepare(
+                "SELECT DISTINCT session FROM issues WHERE deleted IS NULL AND COALESCE(archived,0)=0 \
+                 AND status NOT IN ('done','verified','discarded') AND COALESCE(session,'')<>'' \
+                 AND ((source='command' AND creator='command-lifecycle') OR (source='capture' AND creator='amux'))",
+            )?;
+            let v = st.query_map([], |r| r.get::<_, String>(0))?.flatten().collect();
+            Ok(v)
+        })
+        .await
+        .unwrap_or_default();
+    let dirs: BTreeSet<String> = lanes
+        .iter()
+        .map(|l| session_verbs::parse_env(l).get_or("CC_DIR", "").trim().to_string())
+        .filter(|d| !d.is_empty())
+        .collect();
+    let mut out = std::collections::BTreeMap::new();
+    for dir in dirs {
+        let sha = crate::api::commit_mentions::git_output(&dir, &["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"])
+            .await
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        out.insert(dir, sha);
+    }
+    out
+}
+
+/// When the hourly half of the tick last ran.
+static HOURLY: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+
 pub async fn tick(state: &AppState) {
+    follow_workers(state).await;
+    let mains = mains_now(state).await;
+    let moved = MAINS.lock().map(|m| *m != mains).unwrap_or(true);
+    let now_s = chrono::Utc::now().timestamp();
+    let hourly = HOURLY.lock().map(|t| now_s - *t >= 3600).unwrap_or(true);
+    if !moved && !hourly {
+        return;
+    }
     let (msgs_considered, closed, complete) = reconcile_from_commits(state).await;
+    if let Ok(mut m) = MAINS.lock() {
+        *m = mains;
+    }
+    if !hourly {
+        if closed > 0 {
+            tracing::info!(measured = true, n_considered = msgs_considered, commit_closed = closed,
+                verdict = "capture_closed_on_landing", "capture reconcile: main moved and cited cards closed");
+        }
+        return;
+    }
+    if let Ok(mut t) = HOURLY.lock() {
+        *t = now_s;
+    }
     let (ledger_considered, ledger_closed) = reconcile_from_ledger(state, &requests_ledger()).await;
     let now = chrono::Utc::now().timestamp();
     let after = unreconciled_after_s();
@@ -1033,6 +1196,45 @@ mod tests {
     fn row(st: &AppState, id: &str) -> bs::IssueRow {
         let conn = st.store.read().unwrap();
         bs::get_issue(&conn, id).unwrap().unwrap()
+    }
+
+    /// The card of the message a worker is working on reads In Progress; one
+    /// whose turn ended, that never started, or that an older message made does not.
+    #[tokio::test]
+    async fn a_card_follows_the_worker_that_is_on_its_message() {
+        let (st, _d) = state();
+        let now = crate::config::now_f64();
+        for (card, lane, msg) in [("FW-1", "on-it", 11), ("FW-2", "finished", 12), ("FW-3", "not-started", 13), ("FW-4", "moved-on", 14)] {
+            seed(&st, card, lane, msg, now as i64, "code").await;
+        }
+        st.store
+            .write_async(move |conn| {
+                crate::api::session_verbs::ensure_fleet_tables(conn)?;
+                let ms = ((now - 60.0) * 1000.0) as i64;
+                for (id, lane, card) in [(11, "on-it", "FW-1"), (12, "finished", "FW-2"), (13, "not-started", "FW-3"), (14, "moved-on", "FW-4"), (15, "moved-on", "")] {
+                    conn.execute(
+                        "INSERT INTO cmd_history (id,text,type,session,ts,card_id,delivered_at) VALUES (?1,'build it','user',?2,?3,?4,?3)",
+                        rusqlite::params![id, lane, ms + id, card],
+                    )?;
+                }
+                for (lane, event, at) in [("on-it", "UserPromptSubmit", 50.0), ("on-it", "PreToolUse", 20.0),
+                    ("finished", "UserPromptSubmit", 50.0), ("finished", "Stop", 20.0),
+                    ("not-started", "PreToolUse", 20.0), ("moved-on", "UserPromptSubmit", 50.0)] {
+                    conn.execute(
+                        "INSERT INTO session_events (ts,session,type,data,source) VALUES (?1,?2,'session.native_status',?3,'t')",
+                        rusqlite::params![now - at, lane, serde_json::json!({"event": event}).to_string()],
+                    )?;
+                }
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            })
+            .await
+            .unwrap();
+        assert_eq!(follow_workers(&st).await, 1);
+        assert_eq!(row(&st, "FW-1").status, "doing");
+        for id in ["FW-2", "FW-3", "FW-4"] {
+            assert_eq!(row(&st, id).status, "todo", "{id}");
+        }
+        assert_eq!(follow_workers(&st).await, 0, "a card already in progress is left alone");
     }
 
     /// docs/design/board-cards-stay-current.md step 1: a request closed in the

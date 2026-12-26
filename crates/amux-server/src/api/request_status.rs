@@ -198,7 +198,9 @@ fn bad(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"error": msg, "measured": false, "n_considered": 0}))).into_response()
 }
 
-/// GET /api/requests?card=ID: the messages linked to a card, newest first.
+/// GET /api/requests?card=ID: the messages linked to a card, newest first. A
+/// message split into several cards is linked to their epic, so a child card
+/// answers with its epic's messages when it has none of its own.
 async fn list_for_card(State(state): State<AppState>, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(card) = q.get("card").map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else {
         return bad(StatusCode::BAD_REQUEST, "card is required");
@@ -209,6 +211,11 @@ async fn list_for_card(State(state): State<AppState>, Query(q): Query<HashMap<St
             "SELECT id, ts, COALESCE(session,''), substr(COALESCE(text,''),1,300), {} FROM cmd_history WHERE card_id=?1 ORDER BY ts DESC LIMIT 50",
             super::history::sender_sql()
         ))?;
+        let own: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM cmd_history WHERE card_id=?1)", [&c2], |r| r.get(0))?;
+        let c2 = if own { c2 } else {
+            c.query_row("SELECT epic FROM issues WHERE id=?1", [&c2], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
+                .filter(|e| !e.is_empty()).unwrap_or(c2)
+        };
         let rows = st.query_map([&c2], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "msg": format!("MSG-{}", r.get::<_, i64>(0)?),
             "ts": r.get::<_, i64>(1)?, "session": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?,
             "sender": r.get::<_, Option<String>>(4)?})))?.flatten().collect::<Vec<_>>();

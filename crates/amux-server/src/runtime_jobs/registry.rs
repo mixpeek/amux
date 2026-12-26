@@ -1309,10 +1309,11 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::CAPTURE_RECONCILE,
         name: "Capture-card reconciliation",
-        purpose: "Closes an auto-captured intake card as done when a landed commit names its MSG id \
+        purpose: "Every minute: moves the card of the message a worker is working on to In Progress, and \
+                  closes an auto-captured intake card as done when a landed commit names its MSG id \
                   (evidence written onto the card), and tags capture cards still open 24h after \
                   capture as `unreconciled`. Board notes, turn-end text and cards marked done that \
-                  cite the MSG id close them immediately; this tick covers commits. AMUX-5238.",
+                  cite the MSG id close them immediately; this tick covers commits, and scans only when a repo's main moved. A worker whose board is off is skipped. AMUX-5238.",
         env: &[
             EnvControl {
                 var: "AMUX_CAPTURE_RECONCILE_TICK_S",
@@ -1326,7 +1327,7 @@ pub const CATALOG: &[Doc] = &[
             },
             EnvControl {
                 var: "AMUX_CAPTURE_RECONCILE",
-                effect: "scoped per lane; 0 stops closing and tagging that lane's capture cards",
+                effect: "scoped per lane; 0 stops following, closing and tagging that lane's capture cards",
                 off: None,
             },
         ],
