@@ -69,7 +69,7 @@
   function empty() {
     const mac = server.server_os === 'macos';
     return '<div class="scr-empty">' + icon('monitor') + '<b>No computers yet</b><p>'
-      + (mac || !server.server_os ? 'Open the amux app on the Mac you want to use, go to Settings, This Mac, and turn on Screens.' : 'This server has nothing it can show yet.') + '</p></div>';
+      + (mac || !server.server_os ? 'Open the amux app on the Mac you want to use, go to Settings, This Mac, and turn on Share this Mac.' : 'This server has nothing it can show yet.') + '</p></div>';
   }
   /** What the Mac app last said about itself (app.js _macSettingsState). */
   const macState = () => (typeof _macSettings !== 'undefined' ? _macSettings : null);
