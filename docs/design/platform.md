@@ -95,8 +95,14 @@ GridCraft would need:
   cell edits in a room merge through Yjs and write through with versions.
 - **Stable row keys.** A row has a permanent key, never reused, that survives sorting, filtering
   and edits.
-- **Pushed changes.** Every committed write publishes the row key, version and actor on the
-  table's realtime room (SSE fallback), so an open view updates without polling.
+- **Pushed changes, re-authorized per listener.** Every committed write is pushed over SSE, and
+  the server asks `authorize` again for each listener and each change, so nobody learns of a row
+  they may not see. A realtime room for live cell edits is limited to principals who may read
+  every row in it.
+- **A claimed person is a label, never a proof.** A worker's `on_behalf_of` comes from a file the
+  worker can write, so it only narrows. A person counts as proven only from a human proof or a
+  token that person minted, and a token records whether its person was proven. (`mixpeek-security`
+  found the first build widening on it and held the land until fixed, 2026-12-25.)
 - **Files from the start.** `authorize` and the id registry accept `file:` beside `table:` in the
   first commit, because Craft opens files by id.
 
@@ -294,7 +300,8 @@ one team and dozens of workers. For hundreds of thousands of agents and people:
 | `apps-experience-km89` | App parts: DB+API, sign-in, files, AI, analytics | Owns the artifact id scheme and the one `authorize` (generic over kinds), tables first; shared tables in their own file; design sent to `mixpeek-security` |
 | `implement-full-fefz` | App users and domains | App users are amux identities, so one person carries across apps and workspaces |
 | `add-amux-vw8e` | Craft apps | Move Craft apps to their own origin, then open by artifact id through `authorize`, then GridCraft over a table artifact, then rooms |
-| `want-find-f53a` | Scheduling and Analytics apps | Analytics on by default for every app and public link; connect an outside site |
+| `want-find-f53a` | Scheduling and Analytics apps | Shared file and folder links, apps on their own port, connecting an outside site (snippet, verified domain, optional repo); `GET /api/analytics/release?key=&at=&minutes=` gives before, after and week-before numbers for a release's live check |
+| `amux-platform` | This doc | Owns the pipeline for users' apps and repos: gate, deploy, live check (on the release query above), rollback |
 | `resume-database-jj3t` | The database for 100+ workers | Artifact id, actor and parent on every write; no design that needs one file (isolated: the owner relays) |
 | `audit-our-dn7b` | Users, attribution and training audit | Agreed one plan; its review gave stage 0, the opaque id, the (person, worker, app) principal and the capture rules |
 | `amux-cloud` | cloud.amux.io accounts and gateway | Global identity and cross-workspace grants are stage 5 |
