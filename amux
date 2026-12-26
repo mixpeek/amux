@@ -20681,7 +20681,7 @@ $f"
             _mq_chk_ok=1
             _mq_chk_out="$(AMUX_LAND_BASE="$_mq_base" AMUX_LAND_TIP="$stack_tip" bash -c "$_mq_run" 2>&1)" || _mq_chk_ok=0
             [ -n "$_mq_tmp" ] && rm -rf -- "${_mq_tmp:?}"
-            if [ "$_mq_chk_ok" = 0 ] && printf '%s' "$_mq_chk_out" | grep -q 'No such file or directory'; then
+            if [ "$_mq_chk_ok" = 0 ] && printf '%s' "$_mq_chk_out" | _grep_all -q 'No such file or directory'; then
               _mq_chk_out="$_mq_chk_out
 (a file the check needs is missing from this checkout: widen its sparse set, e.g. git sparse-checkout add <dir>) verdict=mq_check_file_missing"
             fi
