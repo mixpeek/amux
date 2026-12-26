@@ -17,6 +17,7 @@
 //   g. GET /api/workers/{name}/history shows it, measured; a worker cannot
 //      read another worker's; GET /api/trace/{id} carries the source fields;
 //      the counters report it;
+//   i. a schedule that waited in the queue: recorded when delivered, once.
 //   h. AMUX_INSTRUCTION_PROVENANCE=off: no stamp, no source recorded.
 //
 // Usage: AMUX_CHAOS_BINARY=<amux-server> node e2e/chaos/instruction-provenance.mjs
@@ -165,6 +166,21 @@ try {
   check('e. source is the schedule', rowC.source_kind === 'schedule' && rowC.source_ref === sid, rowC);
   const c = (await amux.req('GET', '/api/contract/counters', undefined, 10000, OWNER())).body.instruction_provenance || {};
   check('g. the counters report it, measured', c.enabled === true && c.measured === true && c.recorded >= 1, c);
+
+  // i. The same schedule finds words waiting in the composer: it goes through the queue,
+  // and is in Messages once it is delivered. It reached the worker and never showed.
+  await amux.down();
+  amux.tmux('send-keys', '-t', '=amux-prov-a:', '-l', 'half a thought');
+  db("update schedules set enabled=1, command='prov e2e: waiting ask', sched_type='once', next_run='2020-01-01T00:00' where id=?", [sid]);
+  await amux.up();
+  await waitFor('the run to be queued', () => db("select 1 from steering_queue where session='prov-a' and text like '%waiting ask%'")[0], 60000);
+  check('i. nothing is in Messages before it is delivered', !delivered('prov-a', 'waiting ask'));
+  amux.tmux('send-keys', '-t', '=amux-prov-a:', 'C-u');
+  const rowQ = await waitFor('queued schedule row', () => delivered('prov-a', 'waiting ask'), 60000);
+  check('i. a schedule that waited is in Messages, as the schedule', rowQ.source_kind === 'schedule' && rowQ.source_ref === sid
+    && rowQ.type === 'schedule' && rowQ.delivery === 'queued' && rowQ.delivered_at >= rowQ.queued_at, rowQ);
+  check('i. ...once, and the worker has it once', db("select count(*) n from cmd_history where text like '%waiting ask%'")[0].n === 1
+    && reached('prov e2e: waiting ask').length === 1, reached('prov e2e: waiting ask'));
 
   // h. Off.
   await amux.down();
