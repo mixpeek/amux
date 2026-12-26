@@ -454,7 +454,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
     let lane = lane(name);
     let len = {
         let mut q = lane.queue.lock().unwrap();
-        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, resent_turn: None, by: None });
+        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, resent_turn: None, by: None, at_ms: chrono::Utc::now().timestamp_millis() });
         persist_queue(name, &q);
         q.len()
     };
@@ -530,6 +530,7 @@ impl ChatAdapter {
                 resent_turn: None,
                 // The person who sent it, for a chat several people use.
                 by: super::attribution::current().map(|_| super::attribution::origin()),
+                at_ms: chrono::Utc::now().timestamp_millis(),
             });
             persist_queue(name, &q);
             q.len() - 1
@@ -574,6 +575,9 @@ struct Queued {
     /// this field existed, and on what amux itself queues.
     #[serde(default)]
     by: Option<Value>,
+    /// When it was accepted, in ms. Its history row is written after this.
+    #[serde(default)]
+    at_ms: i64,
 }
 
 // ---------------------------------------------------------------------------
@@ -1496,6 +1500,45 @@ fn owner_words(c: &rusqlite::Connection, worker: &str, limit: i64) -> rusqlite::
     Ok(rows)
 }
 
+/// Messages accepted by these lanes and not begun, as `(accepted, stored text)`.
+///
+/// Each gets a turn of its own, so no earlier prompt may show it: until 2026-12-26 a question
+/// waiting behind another was listed in that one's prompt as the owner's newest words, and could be
+/// answered there and then again in its own turn. Read this AFTER the history rows. A message joins
+/// the queue before its row is written and leaves it only for its own turn, so a row already read
+/// for a waiting message is always found here.
+fn waiting_messages(lanes: &[&str]) -> Vec<(i64, String)> {
+    let mut out = Vec::new();
+    for name in lanes {
+        let lane = lane(name);
+        let q = lane.queue.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(q.iter().map(|m| (m.at_ms, super::session_verbs::redact_secrets(&m.text))));
+    }
+    out
+}
+
+/// `rows`, newest first, without the one row each waiting message wrote. `row` gives a row's time
+/// and its text, cut to `cut` characters. The same words sent earlier and answered stay.
+fn without_waiting<T>(rows: Vec<T>, waiting: &[(i64, String)], cut: usize, row: impl Fn(&T) -> (i64, &str)) -> Vec<T> {
+    let mut left: Vec<(i64, String)> = waiting.iter().map(|(at, t)| (*at, t.chars().take(cut).collect())).collect();
+    rows.into_iter()
+        .filter(|r| {
+            let (ts, text) = row(r);
+            let mine = left.iter().position(|(at, t)| ts >= *at && t == text);
+            if let Some(i) = mine {
+                left.remove(i);
+            }
+            mine.is_none()
+        })
+        .collect()
+}
+
+/// How many of the owner's messages and of the recent log a prompt shows, and how many more rows
+/// are read so that the waiting ones left out are replaced.
+const OWNER_WORDS: usize = 12;
+const RECENT_LOG: usize = 15;
+const SPARE_ROWS: usize = 25;
+
 /// A `cmd_history.ts` as local time. Rows are written in milliseconds; a
 /// seconds value (older rows, fixtures) is accepted too. The recent log used
 /// to read milliseconds as seconds, which is out of range, so every line had
@@ -1574,10 +1617,10 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
         .read_async(move |c| {
             let mut st = c.prepare(
                 "SELECT ts, COALESCE(type,''), COALESCE(origin,''), COALESCE(SUBSTR(text,1,200),'') \
-                 FROM cmd_history WHERE session=?1 ORDER BY ts DESC LIMIT 15",
+                 FROM cmd_history WHERE session=?1 ORDER BY ts DESC LIMIT ?2",
             )?;
             let rows = st
-                .query_map([&w2], |r| {
+                .query_map(rusqlite::params![w2, (RECENT_LOG + SPARE_ROWS) as i64], |r| {
                     Ok((
                         r.get::<_, f64>(0)?,
                         r.get::<_, String>(1)?,
@@ -1591,7 +1634,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
         });
 
     let w3 = worker.to_string();
-    let owner_said = state.store.read_async(move |c| Ok(owner_words(c, &w3, 12)?));
+    let owner_said = state.store.read_async(move |c| Ok(owner_words(c, &w3, (OWNER_WORDS + SPARE_ROWS) as i64)?));
     // A fresh conversation (first turn, rotation, reset) carries the last
     // exchanges of this Chat tab over verbatim.
     let carried: Vec<Value> = if fresh { read_messages(state, lane, 8, None) } else { Vec::new() };
@@ -1602,8 +1645,17 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
         super::session_verbs::is_running(worker), board, activity, owner_said, last, git_facts::read(&dir), hub_fleet_section(state, worker),
     );
     let (board, last) = (board.ok(), last.unwrap_or_default());
-    let activity_log: Vec<(f64, String, String, String)> = activity.unwrap_or_default();
-    let owner_said = owner_said.unwrap_or_default();
+    let tab = companion_key(worker);
+    let mut lanes = vec![tab.as_str()];
+    if lane != tab.as_str() {
+        lanes.push(lane);
+    }
+    let waiting = waiting_messages(&lanes);
+    let mut activity_log: Vec<(f64, String, String, String)> =
+        without_waiting(activity.unwrap_or_default(), &waiting, 200, |r: &(f64, String, String, String)| (r.0 as i64, r.3.as_str()));
+    activity_log.truncate(RECENT_LOG);
+    let mut owner_said = without_waiting(owner_said.unwrap_or_default(), &waiting, usize::MAX, |r| (r.0, r.2.as_str()));
+    owner_said.truncate(OWNER_WORDS);
     let ((prompt_state, background), touched) = tokio::join!(
         background_context(state, worker, running, &last),
         touched_cards(state, worker, &last, &activity_log),
@@ -1743,7 +1795,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
          task\". Agents the status bar merely lists may be finished; call them live only when the line says so.\n",
     );
     out.push_str(COMPANION_ACCURACY);
-    tracing::info!(worker, fresh, owner_words = owner_said.len(), carried = carried.len(),
+    tracing::info!(worker, fresh, owner_words = owner_said.len(), waiting_left_out = waiting.len(), carried = carried.len(),
         behind = behind.map(|n| n as i64).unwrap_or(-1), measured = true, n_considered = 1,
         verdict = "chat_companion_grounding", "Chat context carries the owner's words and the accuracy rule");
     // THE ESCALATION LADDER (AMUX-5432, the owner 2026-10-01). Sent every turn,
@@ -4175,6 +4227,64 @@ mod companion_tests {
         assert!(!resumed.contains("this is a new conversation"), "a resumed conversation already has its exchanges");
         assert!(resumed.contains(COMPANION_ACCURACY) && resumed.contains("[Chat tab] everything without HA"), "{resumed}");
         assert!(!fresh.contains('\u{2014}') && !COMPANION_ACCURACY.contains('\u{2014}'), "no em dashes");
+    }
+
+    /// A message that waits has its own turn coming, so no earlier prompt lists it, whichever came
+    /// first: the message, or the reply it waits behind.
+    #[tokio::test]
+    async fn a_prompt_never_shows_a_message_that_still_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&dir.path().join("waiting.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "t".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let w = "companion-waiting-probe";
+        let now = chrono::Utc::now().timestamp_millis();
+        let said = |text: &'static str, at: i64| {
+            state.store.write(move |c| {
+                c.execute("INSERT INTO cmd_history (text,type,session,ts,origin) VALUES (?1,'chat',?2,?3,'chat-companion')", rusqlite::params![text, w, at])?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            }).unwrap();
+        };
+        let tab = lane(&companion_key(w));
+        let wait = |text: &str, at_ms: i64| {
+            tab.queue.lock().unwrap().push_back(Queued { text: text.into(), origin: "owner".into(), msg_id: None, resent_turn: None, by: None, at_ms });
+        };
+        said("continue", now - 90_000); // sent and answered before
+        said("first question", now - 50);
+        wait("second question", now - 40);
+        said("second question", now - 39);
+        wait("continue", now - 30);
+        said("continue", now - 29);
+        let p = companion_prompt(&state, w, false, "first question").await;
+        assert!(!p.contains("second question"), "{p}");
+        assert_eq!(p.matches("continue\n").count(), 2, "the answered one, in the words and in the log: {p}");
+        assert!(p.contains("[Chat tab] first question") && p.contains("[owner, Chat tab] first question"), "{p}");
+        // The Converse sidecar's prompt leaves out what waits in the Chat tab too.
+        let p = companion_prompt_for(&state, &format!("{w}{CONVERSE_SUFFIX}"), w, false, "aside").await;
+        assert!(!p.contains("second question"), "{p}");
+
+        // Its own turn: the earlier question is there, and what still waits is not.
+        assert_eq!(tab.queue.lock().unwrap().pop_front().unwrap().text, "second question");
+        let p = companion_prompt(&state, w, false, "second question").await;
+        assert!(p.contains("[Chat tab] first question") && p.contains("[Chat tab] second question"), "{p}");
+        assert_eq!(p.matches("continue\n").count(), 2, "{p}");
+        tab.queue.lock().unwrap().clear();
+        let p = companion_prompt(&state, w, false, "continue").await;
+        assert_eq!(p.matches("continue\n").count(), 4, "nothing waits, so both are listed: {p}");
+    }
+
+    #[test]
+    fn a_waiting_message_takes_out_one_row_its_own() {
+        let rows: Vec<(i64, &str)> = vec![(50, "go"), (40, "other"), (10, "go"), (5, "go")];
+        let left = |waiting: &[(i64, String)], cut| without_waiting(rows.clone(), waiting, cut, |r| (r.0, r.1));
+        assert_eq!(left(&[(45, "go".into())], 200), [(40, "other"), (10, "go"), (5, "go")]);
+        assert_eq!(left(&[(60, "go".into())], 200), rows, "accepted, its row not written yet: an older one stays");
+        assert_eq!(left(&[(0, "go".into()), (0, "go".into())], 200), [(40, "other"), (5, "go")], "a queue from before the time was kept");
+        assert_eq!(left(&[(30, "other words".into())], 5), [(50, "go"), (10, "go"), (5, "go")], "rows cut short match by what is left");
     }
 
     #[test]
