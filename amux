@@ -11817,6 +11817,7 @@ _land_pc_record() {
   _land_pc_say "$2" "$1" "WARN prechecks that ran out of time took ${_s}% of the last hour of the $_n precheck slots: $_k run(s), ${_late}s of the ${_used}s in use (verdict=land_precheck_livelock share_pct=$_s timeouts=$_k timeout_s=$_late used_s=$_used)"
 }
 _land_pc_final() { # <me> <log> <phase> <sha> <timeouts>: no more tries; the ticket goes on unjudged
+  _LAND_PC_NOT="its precheck timed out $5 times"
   _LAND_PC_FINAL=1; AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
   _land_pc_say "$2" "$1" "WARN the precheck of $(git rev-parse --short "$4") has timed out $5 times, so it is not tried again and the ticket goes on unjudged ($3, verdict=land_precheck_timeout_final timeouts=$5)"
 }
@@ -12121,7 +12122,10 @@ _land_vision_review() { # <landed tip> <main before the push>
   fi
   return 0
 }
+# rc 0 is a pass, or nothing to refuse: _LAND_PC_NOT then says what it did not judge
+# and why, whatever AMUX_LAND_UNJUDGED_WAIT makes of the ticket's mark.
 _land_precheck() {
+  _LAND_PC_NOT=""
   local remote="$1" branch="$2" tip="$3" me="$4" log="$5" phase="${6:-enqueue}" chk top out rc t0 full budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
   git fetch -q "$remote" "$branch" 2>/dev/null || true
@@ -12131,6 +12135,7 @@ _land_precheck() {
   chk="$_pc_chk"
   [ -n "$chk" ] || return 0
   git rev-parse -q --verify "$remote/$branch^{commit}" >/dev/null 2>&1 || {
+    _LAND_PC_NOT="no $remote/$branch to compare with"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured: no $remote/$branch" >> "$log"; return 0; }
   # The base is pinned to a SHA once, here, and that SHA is what the check
   # gets: on 2026-10-04 22:05Z gs12-spend's precheck was handed the ref name,
@@ -12143,6 +12148,7 @@ _land_precheck() {
   _pc_tip="$(git rev-parse "$tip")"
   _pc_n="$(git rev-list --count "$_pc_base..$_pc_tip" 2>/dev/null || echo 0)"
   if [ "${_pc_n:-0}" -gt "${AMUX_LAND_PRECHECK_MAX_RANGE:-300}" ]; then
+    _LAND_PC_NOT="a range of $_pc_n commits"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "WARN $phase precheck unmeasured: the range $(git rev-parse --short "$_pc_base")..$(git rev-parse --short "$_pc_tip") is $_pc_n commits (over ${AMUX_LAND_PRECHECK_MAX_RANGE:-300}); the base is suspect, so nothing is refused on it and the gate still runs" >> "$log"
     return 0
   fi
@@ -12157,6 +12163,7 @@ _land_precheck() {
     [ -z "$_pc_tmp" ] || rm -rf -- "${_pc_tmp:?}"
     AMUX_LAND_UNJUDGED="unmeasured: new land code installed while it waited"
     [ "$_adm" = 3 ] || AMUX_LAND_UNJUDGED="unmeasured: timed out before, then no precheck slot in time"
+    _LAND_PC_NOT="$AMUX_LAND_UNJUDGED"
     [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" != 0 ] || AMUX_LAND_UNJUDGED=""
     export AMUX_LAND_UNJUDGED
     return 0
@@ -12192,8 +12199,9 @@ _land_precheck() {
       # (AMUX_LAND_UNJUDGED, its 7th line) and waits out of batches until a
       # recheck judges it. AMUX_LAND_UNJUDGED_WAIT=0 turns that off, for one
       # land (a gate skipped on purpose) or for good.
-      local _nj=""
-      [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" = 0 ] || _nj="$(_land_precheck_unjudged "$out")"
+      local _nj; _nj="$(_land_precheck_unjudged "$out")"
+      _LAND_PC_NOT="${_nj:+not judged: $_nj}"
+      [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" != 0 ] || _nj=""
       if [ -n "$_nj" ]; then
         AMUX_LAND_UNJUDGED="not judged: $_nj"; export AMUX_LAND_UNJUDGED
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s but did not judge $_nj; the ticket waits out of batches until a recheck judges it (rc $rc, verdict=land_precheck_unjudged; AMUX_LAND_UNJUDGED_WAIT=0 lets it ride). Output: $full" >> "$log"
@@ -12203,6 +12211,7 @@ _land_precheck() {
       fi
       return 0 ;;
     unmeasured)
+      _LAND_PC_NOT="unmeasured: rc $rc after $(( $(date +%s) - t0 ))s"
       if [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" = 0 ]; then
         AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0
@@ -13939,7 +13948,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.89"
+LAND_BEHAVIOR_VERSION="2026-12-26.90"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -19175,8 +19184,13 @@ p.communicate(msg.encode())
   # the ticket's commit was checked. rc 0 moves the ticket to it; rc 1 keeps
   # the ticket on the last checked commit, remembered so the same refused HEAD
   # is not run again every poll. AMUX_LAND_RECHECK_HEAD=0 follows HEAD unchecked.
+  # A precheck that judged nothing (no slot, a timeout, new land code) is no pass:
+  # a waiting ticket moves to the new HEAD and carries what was left unjudged, and
+  # at the landing (<sha> landing) the last judged commit lands in its place. Until
+  # 2026-12-26 that read result=pass, and a HEAD that moved while its land held main
+  # went out unjudged. AMUX_LAND_UNJUDGED_WAIT=0 lets it ride, as everywhere.
   _land_recheck_head() {
-    local _h="$1" _t0
+    local _h="$1" _t0 _was="${AMUX_LAND_UNJUDGED:-}"
     [ "$_h" != "${_tk_ok:-}" ] || return 0
     if [ "${AMUX_LAND_RECHECK_HEAD:-1}" = 0 ]; then _tk_ok="$_h"; return 0; fi
     [ "$_h" != "$_pc_bad" ] || return 1
@@ -19189,6 +19203,15 @@ p.communicate(msg.encode())
       _pc_bad="$_h"; return 1
     fi
     if _land_precheck "$remote" "$branch" "$_h" "$me" "$log" waiting; then
+      if [ -n "${_LAND_PC_NOT:-}" ]; then
+        if [ "${2:-}" = landing ] && [ -n "${_tk_ok:-}" ] && [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" != 0 ]; then
+          AMUX_LAND_UNJUDGED="$_was"; export AMUX_LAND_UNJUDGED
+          _land_log "WARN HEAD moved to $(git rev-parse --short "$_h") before the landing and no land precheck judged it ($_LAND_PC_NOT, $(( $(date +%s) - _t0 ))s); $(git rev-parse --short "$_tk_ok") lands without it verdict=land_head_rechecked result=unmeasured where=landing"
+          _pc_bad="$_h"; return 1
+        fi
+        _land_log "HEAD moved to $(git rev-parse --short "$_h") while queued; no land precheck judged it ($_LAND_PC_NOT, $(( $(date +%s) - _t0 ))s); the ticket moves to it $([ -n "${AMUX_LAND_UNJUDGED:-}" ] && echo "and waits out of batches until a recheck judges it" || echo "and rides unjudged") verdict=land_head_rechecked result=unmeasured where=waiting"
+        _tk_ok="$_h"; _pc_bad=""; return 0
+      fi
       _land_log "HEAD moved to $(git rev-parse --short "$_h") while queued; the land precheck passed it in $(( $(date +%s) - _t0 ))s verdict=land_head_rechecked result=pass"
       _tk_ok="$_h"; _pc_bad=""; return 0
     fi
@@ -20534,7 +20557,7 @@ $f"
       # restores the old clean-tree rebase.
       _replay_head="$(git rev-parse HEAD)"
     fi
-    if [ -z "$land_sha" ] && [ -n "${_tk_ok:-}" ] && ! _land_recheck_head "$(git rev-parse HEAD)"; then
+    if [ -z "$land_sha" ] && [ -n "${_tk_ok:-}" ] && ! _land_recheck_head "$(git rev-parse HEAD)" landing; then
       _replay_head="$_tk_ok"
       _land_log "landing $(git rev-parse --short "$_tk_ok"), the last commit the land precheck passed; HEAD's newer commits wait for the next land"
     fi
