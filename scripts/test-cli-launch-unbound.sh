@@ -90,6 +90,8 @@ printf '{"canonical_url":"https://127.0.0.1:1"}\n' > "$CC/endpoint.json"
 # A marker file is the whole mechanism: no state is shared with any real tmux server
 # and NOTHING is forwarded to one.
 STUB="$WORK/stub"; mkdir -p "$STUB"
+# `amux start` refuses a worker whose agent CLI is not installed, as on a CI runner.
+printf '#!/bin/sh\nexit 0\n' > "$STUB/claude"; chmod +x "$STUB/claude"
 cat > "$STUB/tmux" <<'TMUXEOF'
 #!/usr/bin/env bash
 # $TMUX_STUB_STATE is exported by the harness; a bare invocation without it

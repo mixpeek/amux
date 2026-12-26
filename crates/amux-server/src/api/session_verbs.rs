@@ -18683,9 +18683,15 @@ pub(crate) fn start_failure_code(detail: &str) -> &'static str {
         "out_of_memory"
     } else if d.contains("resource temporarily unavailable") {
         "too_many_processes"
+    } else if d.contains("command not found") {
+        "cli_missing"
     } else {
         "other"
     }
+}
+
+fn names_claude(detail: &str) -> bool {
+    detail.contains("claude")
 }
 
 /// The same failure as a sentence that says what to do about it.
@@ -18694,6 +18700,9 @@ fn start_failure_text(code: &str, detail: &str) -> String {
         "too_many_open_files" => "The terminal server (tmux) has reached its open-file limit, so it cannot open another worker. Stopping idle workers frees room.",
         "out_of_memory" => "This machine is out of memory.",
         "too_many_processes" => "This machine has reached its process limit. Stopping idle workers frees room.",
+        // A new install's first worker: amux does not bring an agent CLI with it.
+        "cli_missing" if names_claude(detail) => "Claude Code is not installed on this machine. Install it with: curl -fsSL https://claude.ai/install.sh | bash. Run claude once to sign in, then start this worker again.",
+        "cli_missing" => "This worker's agent CLI is not installed on this machine. Install it, run it once to sign in, then start this worker again.",
         _ => return detail.trim().to_string(),
     };
     format!("{why} ({})", detail.trim())
@@ -20519,7 +20528,8 @@ async fn start_session_inner(
                         json!("both resume and fresh start failed"),
                     );
                     save_meta(name, &meta);
-                    return (false, "Claude failed to start".into());
+                    let why = launch_error_excerpt(&out3).map(|e| format!(": {e}")).unwrap_or_default();
+                    return (false, format!("Claude failed to start{why}"));
                 }
             }
         }
@@ -43332,6 +43342,21 @@ mod tests {
     /// every resume failed with only "provider launch ended without a live
     /// process". The pane said why; the failure must quote it, and only from
     /// the last launch.
+    #[test]
+    fn a_missing_agent_cli_is_named_with_how_to_install_it() {
+        for shell in ["bash: claude: command not found", "zsh: command not found: claude"] {
+            let detail = format!("Claude failed to start: {shell}");
+            let code = super::start_failure_code(&detail);
+            assert_eq!(code, "cli_missing");
+            let text = super::start_failure_text(code, &detail);
+            assert!(text.contains("https://claude.ai/install.sh") && text.contains(shell), "{text}");
+        }
+        let codex = "zsh: command not found: codex";
+        let text = super::start_failure_text(super::start_failure_code(codex), codex);
+        assert!(text.contains("not installed") && !text.contains("claude.ai"), "{text}");
+        assert_eq!(super::start_failure_code("Claude failed to start"), "other");
+    }
+
     #[test]
     fn launch_error_excerpt_quotes_the_last_launch_failure() {
         let pane = "short-form-videos$ . /tmp/amux-shell-A/command\n\

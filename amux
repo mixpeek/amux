@@ -547,7 +547,9 @@ _restore_transport_snapshot() {
 }
 
 need_tmux() {
-  command -v tmux &>/dev/null || die "tmux is required. Install with: brew install tmux"
+  # The server puts amux's own terminal program in place when it starts, so a
+  # missing one means it never has; tmux is not something to go and install.
+  command -v tmux &>/dev/null || die "amux's terminals are not set up yet: the amux server sets them up when it starts, and it has not started. Start it, or run the installer again: curl -fsSL https://amux.io/install.sh | bash"
 }
 
 ensure_dirs() {
@@ -1521,6 +1523,21 @@ cmd_start() {
   # This is D6 (two launch constructions) leaking through the door the server
   # does not own. Delegating means the provider->binary map has one home.
   local resume_fallback=""
+  # The start itself is asynchronous, so a missing agent CLI used to read "started"
+  # and nothing followed. Only a CLI that neither this shell nor a login shell finds.
+  # AMUX_CLAUDE_CMD may name another program, or a whole command, for claude.
+  local _agent_cli="$_provider"
+  [[ "$_provider" != claude ]] || { _agent_cli="${AMUX_CLAUDE_CMD:-claude}"; _agent_cli="${_agent_cli%% *}"; }
+  case "$_provider" in
+    claude|codex|gemini|opencode)
+      if ! $dry_run && ! command -v "$_agent_cli" >/dev/null 2>&1 \
+         && ! AGENT_CLI="$_agent_cli" "${SHELL:-/bin/bash}" -ilc 'command -v "$AGENT_CLI"' >/dev/null 2>&1 </dev/null; then
+        echo "${YELLOW}$name was not started:${RESET} its agent CLI, $_agent_cli, is not installed on this machine." >&2
+        [[ "$_agent_cli" != claude ]] || echo "  Install it:  curl -fsSL https://claude.ai/install.sh | bash" >&2
+        echo "  Run $_agent_cli once to sign in, then: amux start $name" >&2
+        return 1
+      fi ;;
+  esac
   # muse belongs in this list for the reason the comment above gives: the server owns the
   # provider->binary map. Left out, `amux start` on a muse worker fell through to the claude
   # builder below and launched `claude --model sonnet --continue` -- the WRONG AGENT, silently,
