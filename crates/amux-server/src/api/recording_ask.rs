@@ -61,6 +61,51 @@ fn material(dir: &Path, id: &str) -> Option<(Vec<Value>, String)> {
     Some((lines, v["user_notes"].as_str().unwrap_or("").to_string()))
 }
 
+/// `GET /api/recordings/{id}/words`: the transcript as text, running or filed,
+/// for the chat about it (chat_threads.rs) and for anyone with a shell.
+pub(crate) async fn get_words(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Response {
+    if !recordings::valid_id(&id) {
+        return err(StatusCode::NOT_FOUND, "no recording with that id");
+    }
+    let dir = match recordings::folder(&state).await { Ok(d) => d, Err(r) => return r };
+    let text = tokio::task::spawn_blocking(move || {
+        let (lines, notes) = material(&dir, &id)?;
+        let filed = recordings::find_sidecar_pub(&dir, &id).map(|x| x.1);
+        Some(words_text(&lines, &notes, filed.as_ref()))
+    }).await.ok().flatten();
+    match text {
+        Some(t) => ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], t).into_response(),
+        None => err(StatusCode::NOT_FOUND, "no recording with that id"),
+    }
+}
+
+fn words_text(lines: &[Value], notes: &str, filed: Option<&Value>) -> String {
+    let mut s = match filed {
+        None => "Still recording. These are the words so far.\n".to_string(),
+        Some(v) => {
+            let status = v["transcript"]["status"].as_str().unwrap_or("pending");
+            format!("Finished. {} long, started {}.{}\n", clock(v["dur_ms"].as_i64().unwrap_or(0)), v["recorded_at_local"].as_str().unwrap_or("at an unknown time"),
+                if status == "done" { String::new() } else { format!(" Its transcript is not done yet ({status}).") })
+        }
+    };
+    for u in filed.and_then(|v| v["transcript"]["checked"]["unheard"].as_array()).into_iter().flatten() {
+        s.push_str(&format!("Sound with no words: {} to {} ({}).\n", clock(u["from_ms"].as_i64().unwrap_or(0)), clock(u["to_ms"].as_i64().unwrap_or(0)),
+            super::recording_live::speaker(u["track"].as_str().unwrap_or(""))));
+    }
+    if !notes.trim().is_empty() {
+        s.push_str(&format!("\nTyped notes:\n{}\n", notes.trim()));
+    }
+    s.push_str("\nEach line: [time, milliseconds] words\n");
+    for l in lines {
+        let at = l["from_ms"].as_i64().unwrap_or(0);
+        s.push_str(&format!("[{}, {at}] {}\n", clock(at), l["text"].as_str().unwrap_or("")));
+    }
+    if lines.is_empty() {
+        s.push_str("(no words yet)\n");
+    }
+    s
+}
+
 /// The lines a question is about: the last few minutes for "missed", else all
 /// of them up to the size a helper reads well.
 fn pick(lines: &[Value], mode: &str, since_ms: i64) -> (Vec<Value>, bool) {

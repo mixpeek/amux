@@ -41,6 +41,28 @@ const event = (page: Page, segments: Seg[], id = ID) =>
   page.evaluate(([i, s]) => (window as any)._recLiveOnEvent({ type: 'recording_live', id: i, segments: s }), [id, segments] as const);
 const empty = () => ({ live: { ok: true, segments: [], errors: [], tracks: ['mic', 'system'], streaming: true, asks: [] } });
 
+test('a transcript that missed some of the sound says how much, and can be made again', async ({ page }) => {
+  const rec = (unheard_ms: number) => ({ id: 'missed-1', file: 'm.m4a', path: '/tmp/m.m4a', media: 'audio', started_at: Date.now() - 600_000, dur_ms: 300_000,
+    // Every filed recording that had live words carries them, and the page read that as "recording now".
+    live: { engine: 'openai', tracks: { mic: { segments: [], through_ms: 1 } } },
+    transcript: { status: 'done', engine: 'openai', checked: { measured: true, unheard_ms }, segments: [{ id: 'a', track: 'mic', from_ms: 0, to_ms: 2000, text: 'You: hello', said: 'hello' }] } });
+  let missed = 92_000;
+  const asked: string[] = [];
+  await page.route('**/api/recordings/missed-1', (r) => r.fulfill({ json: rec(missed) }));
+  await page.route('**/api/recordings/missed-1/transcribe', (r) => { asked.push(r.request().method()); return r.fulfill({ json: { ok: true } }); });
+  await open(page, empty());
+  await status(page, ID, 'idle');
+  await page.evaluate(() => (window as any)._recSelect('missed-1'));
+  await expect(page.locator('#rec-lines .rec-line')).toContainText('hello');
+  await expect(page.locator('#recorder-live')).toBeHidden();
+  await expect(page.locator('#rec-unheard')).toHaveText(/1:32 of sound has no words/);
+  await page.locator('#rec-detail-meta').getByRole('button', { name: 'Transcribe again' }).click();
+  await expect.poll(() => asked).toEqual(['POST']);
+  missed = 0;
+  await page.evaluate(() => (window as any)._recSelect('missed-1'));
+  await expect(page.locator('#rec-unheard')).toHaveCount(0);
+});
+
 test('words fill one bubble in place, you on the right and them on the left', async ({ page }) => {
   await open(page, empty());
   await expect(page.locator('.rec-none')).toHaveText('Nothing said yet.');
@@ -141,51 +163,70 @@ test('a page with no event stream sees the same words by asking', async ({ page 
   await expect(page.locator('#recorder-live-state')).toHaveText('Words show as they are said.');
 });
 
-test('"What did I miss?" answers with moments you can open, and one press asks once', async ({ page }) => {
-  const state: any = empty();
-  await open(page, state);
+test('the live panel says it is working, and says when it is not', async ({ page }) => {
+  await open(page, empty());
+  const level = (mic: number, system = 0) => page.evaluate(([i, m, s]) => (window as any)._nativeRecorderStatus({ id: i, state: 'recording', tracks: ['mic', 'system'],
+    elapsed_ms: 60_000, levels: { mic: m, system: s } }), [ID, mic, system] as const);
+  await level(0.2);
+  await expect(page.locator('.rec-health-more')).toContainText('Microphone: hearing sound');
+  await expect(page.locator('.rec-health-more')).toContainText("Mac's sound: silent so far");
+  if (!phone(page)) {
+    const [bar, fill] = [page.locator('.recorder-level').first(), page.locator('.recorder-level-fill').first()];
+    expect((await fill.boundingBox())!.width / (await bar.boundingBox())!.width, 'the meter moves with the sound').toBeGreaterThan(0.6);
+  }
+  // Sound with no words yet: the stream shows it is listening.
+  for (let i = 0; i < 5; i++) { await level(0.2); await page.waitForTimeout(500); }
+  await expect(page.locator('.rec-health-say')).toHaveText('Hearing you. Words are on the way');
+  await expect(page.locator('#recorder-live-text .rec-hearing')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('health.png') });
+  await app(page, [seg('mic-0-1', 1000, 'Hello there.')]);
+  await level(0);
+  await expect(page.locator('.rec-health-say')).toHaveText('Working. Words are up to date');
+  await expect(page.locator('.rec-hearing')).toHaveCount(0);
+  await expect(page.locator('.rec-health-more')).toContainText('Last words: now');
+  await page.evaluate(() => (window as any).eval('_recHealth.loudMs = 50000; _recHealthPaint()'));
+  await expect(page.locator('#rec-health')).toHaveClass(/warn/);
+  await expect(page.locator('.rec-health-say')).toContainText('no words for a while');
+});
+
+test('a chat about the recording is the shared chat, and a time in an answer opens the transcript there', async ({ page }) => {
+  await open(page, empty());
   await app(page, Array.from({ length: 40 }, (_, i) => seg(`system-0-${i + 1}`, i * 4000, `Line number ${i + 1} of the meeting.`)));
-  let calls = 0, asked: any = null;
-  let release = () => {};
-  const held = new Promise<void>((r) => { release = r; });
-  await page.route(`**/api/recordings/${ID}/ask`, async (r) => {
-    calls++; asked = r.request().postDataJSON();
-    await held;
-    const ask = { mode: asked.mode, question: asked.question, answers: [{ text: 'The launch moved to March.', src: ['system-0-3'], at_ms: 8000 }] };
-    state.live.asks.push(ask);   // the server keeps it, so a later poll has it too
-    await r.fulfill({ json: { ok: true, ask } });
+  const cid = '01kdchat0000000000000000ab', made: any[] = [], sent: any[] = [];
+  let have = false;
+  await page.route(/\/api\/chats(\?.*)?$/, (r) => {
+    if (r.request().method() === 'POST') { made.push(r.request().postDataJSON()); have = true; return r.fulfill({ status: 201, json: { id: cid, title: 'Recording', recording: ID } }); }
+    return r.fulfill({ json: { chats: have ? [{ id: cid, recording: ID }] : [] } });
   });
-  await expect(page.locator('#rec-side .rec-tab[data-s="ask"]'), 'open by itself while there is no summary').toHaveClass(/active/);
-  const missed = page.locator('.rec-ask-quick button', { hasText: 'What did I miss?' });
-  await missed.click();
-  await expect(missed).toBeDisabled();
-  await page.evaluate(() => (window as any)._recAsk('missed', ''));
-  release();
-  await expect(page.locator('.rec-asks li')).toContainText('The launch moved to March.');
-  expect(calls).toBe(1);
-  expect(asked.mode).toBe('missed');
-  // A poll sent before the answer, answered after it, does not take it away.
-  await page.evaluate(async (id) => {
-    const w = window as any, real = w.fetch;
-    w.fetch = async (u: any, o: any) => {
-      if (!String(u).endsWith('/live')) return real(u, o);
-      w.eval(`(_recAsks['${id}'] = _recAsks['${id}'] || []); _recAskN['${id}'] = (_recAskN['${id}'] || 0) + 1`);
-      return new Response(JSON.stringify({ ok: true, segments: [], errors: [], tracks: ['mic', 'system'], streaming: true, asks: [] }), { status: 200 });
-    };
-    try { await w.eval('_recorderLivePoll()'); } finally { w.fetch = real; }
-  }, ID);
-  await expect(page.locator('.rec-asks li')).toContainText('The launch moved to March.');
-  await page.locator('.rec-asks .rec-src').click();
+  // The page writes the @ of a chat's key as %40.
+  await page.route(new RegExp(`/api/sessions/${cid}(@|%40)thread/`), (r) => {
+    const u = r.request().url();
+    if (/\/send/.test(u) && r.request().method() === 'POST') { sent.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true, submitted: true, submission: 'confirmed', msg_id: sent[sent.length - 1].msg_id } }); }
+    if (/\/chat\?/.test(u)) return r.fulfill({ json: { messages: sent.length ? [{ role: 'user', text: sent[0].text, ts: 1 }, { role: 'assistant', text: 'The launch moved to March [0:08](#rec-at=8000)', ts: 2 }] : [], busy: false, queued: 0, queue: [] } });
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await expect(page.locator('#rec-side .rec-tab[data-s="chat"]'), 'open by itself while there is no summary').toHaveClass(/active/);
+  const box = page.locator('#rec-chat-composer #peek-cmd-input');
+  await expect(box, 'the one composer, borrowed').toBeVisible();
+  await box.fill('When is the launch?');
+  await page.locator('#rec-chat-composer .send-split-main').click();
+  await expect.poll(() => sent.map((s) => s.text)).toEqual(['When is the launch?']);
+  expect(made).toHaveLength(1);
+  expect(made[0].recording).toBe(ID);
+  await expect(box).toHaveValue('');
+  await page.evaluate((k) => (window as any)._chatLoad(k), `${cid}@thread`);
+  await page.locator('#rec-chat-body a', { hasText: '0:08' }).click();
   await expect(page.locator('.rec-line.at')).toContainText('Line number 3 of');
-  await expect(page.locator('.rec-line.at')).toBeInViewport();
-  await expect(page.locator('.rec-jump')).toBeVisible();
-  await page.locator('#rec-ask-q').fill('Who owns the budget?');
-  await page.locator('#rec-ask-q').press('Enter');
-  await expect(page.locator('.rec-asks .rec-ask-one').first()).toContainText('Who owns the budget?');
-  await expect(page.locator('#rec-ask-q')).toHaveValue('');
-  expect(asked).toMatchObject({ mode: 'ask', question: 'Who owns the budget?' });
-  if (phone(page)) for (const b of await page.locator('.rec-ask-quick button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await page.screenshot({ path: test.info().outputPath('ask.png') });
+  await page.screenshot({ path: test.info().outputPath('chat.png') });
+  if (phone(page)) for (const b of await page.locator('#rec-chat .rec-ask-quick button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Another tab, another view: the composer goes home, and comes back.
+  await page.evaluate(() => (window as any)._recSetSide('actions'));
+  await expect(page.locator('#rec-side #peek-cmd-input')).toHaveCount(0);
+  await expect(page.locator('#peek-cmd-input')).toHaveCount(1);
+  await page.evaluate(() => (window as any)._recSetSide('chat'));
+  await expect(box).toBeVisible();
+  await page.evaluate(() => switchView('home'));
+  await expect(page.locator('#rec-side #peek-cmd-input')).toHaveCount(0);
 });
 
 function seedNotes(dir: string, id: string) {

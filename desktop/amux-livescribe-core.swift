@@ -55,6 +55,34 @@ struct LiveRanges: Equatable {
     }
 }
 
+/// Where a track had sound, so silence can be told from words that were missed.
+struct LiveSound: Equatable {
+    /// Sound with no words this long is not called heard.
+    static let minMs: Int64 = 2_000
+    private var list: [[Int64]] = []
+    /// -46 dBFS: a voice in a quiet room, not the room.
+    static let level: Float = 0.005
+    mutating func add(_ from: Int64, _ to: Int64) {
+        if let l = list.last, from - l[1] <= 1_000 { list[list.count - 1][1] = max(l[1], to) } else { list.append([from, to]) }
+    }
+    /// What of `from..<to` holds no long stretch of sound.
+    func quiet(_ from: Int64, _ to: Int64) -> [[Int64]] {
+        var out: [[Int64]] = [], at = from
+        for r in list where r[1] - r[0] >= LiveSound.minMs && r[1] > from && r[0] < to {
+            if r[0] > at { out.append([at, r[0]]) }
+            at = max(at, r[1])
+        }
+        if to > at { out.append([at, to]) }
+        return out
+    }
+    static func rms(_ b: AVAudioPCMBuffer) -> Float {
+        guard let ch = b.floatChannelData?[0], b.frameLength > 0 else { return 0 }
+        var sum: Float = 0, n: Float = 0
+        for i in stride(from: 0, to: Int(b.frameLength), by: 8) { sum += ch[i] * ch[i]; n += 1 }
+        return (sum / n).squareRoot()
+    }
+}
+
 /// The largest text change waits this long before it is shown again.
 let livePartialEveryMs: Int64 = 250
 /// Audio the recognizer has not got through. Past this the scribe stops.
@@ -159,6 +187,7 @@ final class LiveScribe: LiveListener, @unchecked Sendable {
     private var sentEndMs: Int64 = -1
     private var runs = LiveRanges()       // audio this recognizer was given
     private var covered = LiveRanges()    // of all of them, what is settled
+    private var loud = LiveSound()        // where there was sound
     private var segmenter: LiveSegmenter
     private var held: [String: LiveSegment] = [:]
     private var lastShownAt: Int64 = 0, lastResultAt: Int64 = 0, lastSettleAt: Int64 = 0
@@ -282,6 +311,7 @@ final class LiveScribe: LiveListener, @unchecked Sendable {
             sentEndMs = max(sentEndMs, startMs + ms)
         }
         runs.add(startMs, startMs + ms)
+        if LiveSound.rms(pcm) >= LiveSound.level { loud.add(startMs, startMs + ms) }
     }
 
     private func moved(_ a: SpeechAnalyzer, settled: Int64, heard: Int64) {
@@ -289,7 +319,13 @@ final class LiveScribe: LiveListener, @unchecked Sendable {
         queue.async { [weak self] in
             guard let self, self.analyzer === a else { return }
             let before = self.covered
-            for r in self.runs.list where r[0] < settled { self.covered.add(r[0], min(r[1], settled)) }
+            // Listened to is not heard: the other side of a 27-minute call had no
+            // words after 3:21 and all of it was called covered (2026-12-24), so
+            // the server never transcribed it. Sound is covered by its words
+            // (`result`); here only the quiet around it is.
+            for r in self.runs.list where r[0] < settled {
+                for q in self.loud.quiet(r[0], min(r[1], settled)) { self.covered.add(q[0], q[1]) }
+            }
             // With words still open the next final carries this; with none, quiet
             // audio is covered too, or the server would transcribe silence.
             if before != self.covered, !self.unsettled { self.show([]) }

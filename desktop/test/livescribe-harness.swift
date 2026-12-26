@@ -109,6 +109,11 @@ func say(_ o: [String: Any]) {
         check("marks alone are not a line", g.take(from: 20_000, to: 21_000, text: ",...", final: true, conf: nil).isEmpty)
         var r = LiveRanges(); r.add(0, 1000); r.add(5000, 6000); r.add(1030, 2000)
         check("covered stretches join", r.list == [[0, 2000], [5000, 6000]])
+        var q = LiveSound()
+        for ms in stride(from: Int64(10_000), to: 15_000, by: 100) { q.add(ms, ms + 100) }
+        q.add(30_000, 30_500)
+        check("sound with no words is not called heard, and the quiet around it is", q.quiet(0, 40_000) == [[0, 10_000], [15_000, 40_000]])
+        check("inside the sound there is no quiet", q.quiet(11_000, 14_000).isEmpty)
         exit(bad == 0 ? 0 : 1)
     }
 }

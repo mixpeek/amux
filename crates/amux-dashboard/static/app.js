@@ -23447,6 +23447,7 @@ function _chatOnEvent(name, m) {
 // peekSession is the coding worker and _chat.name the companion, and a
 // peekSession-only check left the tab on "Loading chat..." forever.
 function _chatShowing() {
+  if (_chat.name && _chat.host === 'rec-chat-body') return _recChatOn() && _chat.name === _chatxKey(_recChatIds[_recDetail.id]);
   if (_chat.name && _chat.host === 'chatx-body') return activeView === 'home' && typeof _chatx !== 'undefined' && _chat.name === _chatxKey(_chatx.open);
   return !!_chat.name && (_chat.name === peekSession
     || (typeof _peekChatTarget === 'function' && _peekChatTarget() === _chat.name));
@@ -24630,6 +24631,7 @@ function openPeek(name, opts) {
 function closePeek() {
   if (_frozenWorker(null)) return;
   _peekBrowserStop();   // the browser goes back to its own tab
+  setTimeout(_recChatDock, 0);   // a recording's chat takes the composer back
   // The terminal is all an embedded page has. When nothing else opened in its place, it stays.
   if (window._peekEmbed && peekSession) setTimeout(() => {
     if (!peekSession && activeView === 'sessions') { _peekEmbedOpened = false; _maybeAutoOpenEmbedPeek(); }
@@ -53196,6 +53198,9 @@ document.addEventListener('click', e => {
   // A release row opens its page in place (_pipeOpen). Going through the address as well made two
   // history entries, so the first Back stayed on the page.
   if (a.classList.contains('pipe-rl-open')) return;
+  // A time in an answer about a recording opens its transcript there.
+  const at = a.closest('#rec-chat-body') && /^#rec-at=(\d+)$/.exec(a.getAttribute('href'));
+  if (at) { e.preventDefault(); e.stopPropagation(); _recGoLine([], Number(at[1])); return; }
   if (_ownLinkHash(a.getAttribute('href'))) {
     e.preventDefault(); e.stopPropagation();
     _openOwnLink(a.href, 'anchor');
@@ -57631,6 +57636,7 @@ function switchView(view) {
     const te = document.getElementById('tab-' + name);
     if (te) te.classList.toggle('active', view === name);
   }
+  if (view !== 'record') _recChatLeave();
   if (_HOME_VIEWS[view]) _homeEnter(view); else _homeLeave();
   if (view === 'groups') { _renderGroupsTab(); fetchBoard().then(() => _renderGroupsTab()); }
   if (view === 'calendar') { fetchBoard().then(() => { _fcInit(); }); }
@@ -57668,7 +57674,7 @@ function switchView(view) {
   if (view === 'files' && !_filesLoadGeneration && _filesPath === '/' && !/^#path=/.test(location.hash)) _filesHomeWaitGen = 1;
   if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
   if (view === 'scratchpad') _scratchpadLoad();
-  if (view === 'record') _recorderInit();
+  if (view === 'record') { _recorderInit(); if (_recSideTab === 'chat') _recRenderSide(); }
   if (view === 'models') _mdlInit();
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
   if (view === 'mdai') _mdaiTabLoad();
@@ -91087,6 +91093,7 @@ window._nativeRecorderStatus = function(st) {
   _nativeRec = st || null;
   _nativeRecorderTrack(prev, st);
   _nativeRecorderPollSync();
+  if (st && st.state === 'recording' && st.levels) _recHear(st.levels);
   if (st && st.state === 'recording' && st.levels) _recWavePush(Math.min(1, Math.max(0, ...Object.values(st.levels).map(Number)) * 4));
   _nativeRecorderPaint();
   // Just stopped: the app uploads the last segments; show the filed recording when it lands.
@@ -91354,6 +91361,7 @@ function _recorderStartMeter() {
       let sum = 0;
       for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
       _recWavePush(Math.min(1, Math.sqrt(sum / data.length) * 4));
+      _recHear({mic: Math.sqrt(sum / data.length)});
     }
     _recorderRaf = requestAnimationFrame(draw);
   };
@@ -91727,6 +91735,7 @@ async function _recorderLoadConfig() {
 // from the server's broadcast (type recording_live on /api/events), and from a
 // poll that covers both when either is away.
 let _recorderOptions = null;
+let _recHealthT = null;
 let _recorderLiveT = null, _recorderLiveId = '', _recorderNotesT = null;
 async function _recorderLoadOptions() {
   try {
@@ -91771,6 +91780,9 @@ function _recorderLiveSync() {
     try { saved = localStorage.getItem('amux_recorder_notes_' + id) || ''; } catch (e) {}
     if (ta) ta.value = saved;
     _recLiveView(id);
+    _recHealthStart(id);
+    clearInterval(_recHealthT);
+    _recHealthT = setInterval(_recHealthPaint, 1000);
     clearInterval(_recorderLiveT);
     // With the event stream up, the poll only repairs: every 16 s.
     let turn = 0;
@@ -91779,30 +91791,28 @@ function _recorderLiveSync() {
   } else if (!id && _recorderLiveId) {
     // Stopped: send the last of the notes, then let the list take over.
     _recorderNotesFlush(_recorderLiveId);
+    if (_recSel === _recorderLiveId) _recFiled(_recorderLiveId);
+    clearInterval(_recHealthT); _recHealthT = null; _recHealth.id = '';
     clearInterval(_recorderLiveT); _recorderLiveT = null; _recorderLiveId = '';
   }
 }
 async function _recorderLivePoll() {
   const id = _recorderLiveId; if (!id) return;
-  const had = _recAskN[id] || 0;
   let d;
   try {
     const r = await fetch(API + '/api/recordings/sessions/' + encodeURIComponent(id) + '/live', {cache: 'no-store'});
     if (r.status === 404) { _recorderLiveState('Starting.'); return; }
     d = await r.json();
-  } catch (e) { _recorderLiveState('Offline: the transcript catches up when amux is reachable.'); return; }
+    _recHealth.off = false;
+  } catch (e) { _recHealth.off = true; _recorderLiveState('Offline: the transcript catches up when amux is reachable.'); return; }
   if (id !== _recorderLiveId) return;
   const v = _recLiveView(id);
   if ((d.tracks || []).filter(t => t !== 'video').length > 1) v.two = true;
   _recWordsPut(v, d.segments || [], 'poll');
-  if (JSON.stringify(_recAsks[id] || []) !== JSON.stringify(d.asks || []) && !_recAsking[id] && had === (_recAskN[id] || 0)) {
-    _recAsks[id] = d.asks || [];
-    if (_recSideTab === 'ask' && _recDetail && _recDetail.id === id) _recRenderSide();
-  }
   const errs = (d.errors || []).map(e => e.track + ': ' + e.error);
   _recorderLiveState(errs.length ? 'Behind: ' + errs.join('; ') + '. Retrying; the finished transcript covers it either way.'
     : _recorderOptions && _recorderOptions.live === false ? 'Live transcription is off in Settings below.'
-    : d.streaming || v.native ? 'Words show as they are said.' : 'Words show about every 15 seconds.');
+    : d.streaming || v.native ? 'Words show as they are said.' : 'Words show about every 10 seconds.');
 }
 // ---- a transcript on the page: live and finished are drawn by the same code ----
 // A line is {id, rev, track, from_ms, to_ms, text, final, echo}. The highest rev
@@ -91857,6 +91867,7 @@ function _recWordsPut(v, segs, from) {
     // The app's own push says nothing about echoes: the server's verdict stands.
     if (s.echo === undefined && had) s.echo = had.echo;
     if (!(s.text || '').trim()) { v.segs.set(id, s); _recWordsDrop(v, id); continue; }
+    if (v.live && (!had || had.text !== s.text)) _recHealthWord();
     v.segs.set(id, s);
     _recWordsDraw(v, s);
   }
@@ -91945,6 +91956,68 @@ window._nativeRecorderLive = function(m) {
 function _recLiveOnEvent(m) {
   if (m.missed) { _recorderLivePoll(); return; }
   if (m.id && m.id === _recorderLiveId) _recWordsPut(_recLiveView(m.id), m.segments || [], 'event');
+}
+// ---- is it working? One line that answers it, above the live words ----
+// Built from what is known: the level of each track, when the last word came,
+// and what is waiting to upload. The headline changes only with the state, so a
+// screen reader hears a change and not a clock.
+const _recHealth = {id: '', at: 0, since: 0, heard: {}, loudMs: 0, word: 0, off: false};
+const _REC_SOUND = 0.005;   // -46 dBFS, a voice in a quiet room
+function _recHealthStart(id) { Object.assign(_recHealth, {id, at: 0, since: Date.now(), heard: {}, loudMs: 0, word: 0, off: false}); _recHealthPaint(); }
+function _recHear(levels) {
+  const h = _recHealth, now = Date.now(), dt = h.at ? Math.min(2000, now - h.at) : 0;
+  let loud = false;
+  for (const [t, v] of Object.entries(levels || {})) { if (!(t in h.heard)) h.heard[t] = 0; if (Number(v) >= _REC_SOUND) { h.heard[t] = now; loud = true; } }
+  if (loud) h.loudMs += dt;
+  h.at = now;
+}
+function _recHealthWord() { _recHealth.word = Date.now(); _recHealth.loudMs = 0; }
+function _recHealthNow() {
+  const h = _recHealth, now = Date.now(), st = _nativeRecorderActive() ? _nativeRec : null;
+  const last = Math.max(0, ...Object.values(h.heard)), quiet = now - (last || h.since);
+  if (st && st.state === 'paused') return ['idle', 'Paused'];
+  if (h.off) return ['warn', 'amux is unreachable. The audio is safe on this device'];
+  if (!h.at && h.word && now - h.word < 15000) return ['on', 'Working. Words are up to date'];
+  if (!h.at || now - h.at > 6000) return now - h.since < 6000 ? ['idle', 'Starting'] : ['warn', 'The recorder has gone quiet. Check that amux is still recording'];
+  if (_recorderOptions && _recorderOptions.live === false) return ['on', quiet < 3000 ? 'Recording and hearing sound. Live words are off' : 'Recording. Live words are off'];
+  if (!last && quiet > 8000) return ['warn', 'No sound yet. Check the microphone'];
+  if (h.loudMs > 45000) return ['warn', 'Sound, and no words for a while. The audio is saved and is transcribed when you stop'];
+  if (quiet > 30000) return ['idle', 'Quiet. Still recording'];
+  if (h.loudMs > 1500) return ['on', 'Hearing you. Words are on the way'];
+  return h.word ? ['on', 'Working. Words are up to date'] : ['on', 'Recording and listening'];
+}
+function _recHealthPaint() {
+  const box = document.getElementById('rec-health');
+  if (!box || !_recHealth.id) return;
+  const h = _recHealth, now = Date.now(), [k, say] = _recHealthNow();
+  box.className = 'rec-health ' + k;
+  const head = box.querySelector('.rec-health-say');
+  if (head.textContent !== say) head.textContent = say;
+  const ago = t => { const s = Math.round((now - t) / 1000); return s < 2 ? 'now' : s < 60 ? s + ' s ago' : Math.floor(s / 60) + ' min ago'; };
+  const bits = Object.entries(h.heard).filter(([t]) => t !== 'video').map(([t, at]) => (t === 'system' ? "Mac's sound" : 'Microphone') + ': ' + (at ? (now - at < 2500 ? 'hearing sound' : 'last heard ' + ago(at)) : 'silent so far'));
+  bits.push('Last words: ' + (h.word ? ago(h.word) : 'none yet'));
+  const wait = _nativeRecorderActive() ? Number(_nativeRec.pending_upload || 0) : 0;
+  bits.push(wait > 2 ? wait + ' pieces waiting to upload' : 'Audio saved');
+  box.querySelector('.rec-health-more').textContent = bits.join(' · ');
+  // Words are coming and none is on its way in the stream: say so where they will appear.
+  const v = _recViews.live;
+  if (!v || v.id !== h.id) return;
+  const want = k === 'on' && h.loudMs > 1500 && !v.query && !v.list.querySelector('.rec-line.partial');
+  let dots = v.list.querySelector('.rec-hearing');
+  if (!want) { if (dots) dots.remove(); return; }
+  if (!dots) { dots = document.createElement('div'); dots.className = 'rec-hearing'; dots.setAttribute('aria-hidden', 'true'); dots.innerHTML = '<i></i><i></i><i></i>'; }
+  if (v.list.lastElementChild !== dots) { v.list.append(dots); _recWordsFollow(v); }
+}
+// A recording that just stopped: its page turns into the finished transcript by
+// itself, as soon as the server has it.
+async function _recFiled(id) {
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, i < 10 ? 1500 : 4000));
+    if (_recSel !== id || id === _recorderCurrentId()) return;
+    await _recLoadDetail(id);
+    const t = (_recDetail && _recDetail.id === id && _recDetail.transcript) || {};
+    if (['done', 'failed', 'unavailable'].includes(t.status)) { await _recorderLoadServer(); _recorderRender(); return; }
+  }
 }
 function _recorderLiveState(t) { const el = document.getElementById('recorder-live-state'); if (el) el.textContent = t; }
 function _recorderNotesInput(v) {
@@ -92036,11 +92109,14 @@ async function _recLoadDetail(id) {
   if (id === _recorderCurrentId()) {
     _recDetail = {id, live: true};
     // There is no summary yet; questions can be asked from the first minute.
-    if (_recSideTab === 'summary') _recSetSide('ask');
+    if (_recSideTab === 'summary') _recSetSide('chat');
   } else {
     try {
       const r = await fetch(API + '/api/recordings/' + encodeURIComponent(id), {cache: 'no-store'});
-      _recDetail = r.ok ? await r.json() : {id, missing: true, local: true};
+      // A filed recording carries the words it had while it ran as `live`. Here
+      // `live` means recording now, so the finished transcript of every recording
+      // transcribed live was hidden behind an empty "Recording now" (2026-12-25).
+      _recDetail = r.ok ? Object.assign(await r.json(), {live: false}) : {id, missing: true, local: true};
     } catch (e) { _recDetail = {id, missing: true, offline: true}; }
   }
   if (_recSel !== id) return;
@@ -92061,6 +92137,10 @@ function _recMeta(d) {
   if (d.meeting && d.meeting.meeting_url) bits.push('<a href="' + esc(d.meeting.meeting_url) + '" target="_blank" rel="noopener">Call link</a>');
   const ppl = (d.meeting && d.meeting.attendees) || [];
   let h = bits.join(' · ');
+  // Sound the transcript has no words for (recording_sound.rs): said, never left to be found.
+  const missed = Number((((d.transcript || {}).checked) || {}).unheard_ms || 0);
+  if (missed >= 10000) h += ' · <span class="theme-warning" id="rec-unheard">' + esc(_recClock(missed)) + ' of sound has no words</span> '
+    + '<button type="button" class="btn" onclick="_recorderRetranscribe(\'' + escJs(d.id) + '\')">Transcribe again</button>';
   if (ppl.length) h += ' · <span class="rec-people">' + ppl.slice(0, 4).map(p => _cvAvatar(p, false, '')).join('') + (ppl.length > 4 ? '<span class="rec-more">+' + (ppl.length - 4) + '</span>' : '') + '</span>';
   return h;
 }
@@ -92333,47 +92413,86 @@ function _recGoLine(src, at) {
 function _recSrcBtn(src, at) {
   return at == null ? '' : '<button type="button" class="btn btn-text rec-src" title="Show where this was said" onclick="_recGoLine(' + esc(JSON.stringify(src || [])) + ',' + Number(at) + ')">' + esc(_recClock(at)) + '</button>';
 }
-// ---- "What did I miss?" and questions about a meeting ----
-// _recAskN counts answers per recording: a poll sent before one arrived does not
-// know it, and dropped it from the screen until the next poll.
-const _recAsks = {}, _recAsking = {}, _recAskN = {};
-let _recAwayAt = 0, _recLooking = true, _recAskDraft = '';
+// ---- a chat about a recording (owner, 2026-12-25: "I want to be able to chat") ----
+// The shared chat (_chatMount) and the one composer (_composerBorrow) in the side
+// pane, on a chat of its own (api/chat_threads.rs, `recording`). The same chat is
+// in Home, and it stays the recording's from its first minute to long after.
+const _REC_CHAT_ASKS = ['What did I miss?', 'Summarize it so far', 'List the action items', 'What should I ask?'];
+const _recChatIds = {};   // recording -> chat id; '' is looked for and not there
+let _recAwayAt = 0, _recLooking = true, _recChatBusy = false;
 // When you last stopped looking: another app in front, or another tab.
 function _recLook(on) { if (_recLooking && !on) _recAwayAt = Date.now(); _recLooking = on; }
 window.addEventListener('blur', () => _recLook(false));
 window.addEventListener('focus', () => _recLook(true));
 document.addEventListener('visibilitychange', () => _recLook(!document.hidden));
-const _REC_ASKS = [['missed', '', 'What did I miss?'], ['ask', 'Summarize the meeting so far in five short points or fewer.', 'Summarize so far'], ['actions', '', 'Action items so far'], ['ask', 'What should I ask next?', 'What should I ask?']];
-function _recAskHtml(d) {
-  const all = (d.live ? _recAsks[d.id] : d.asks) || [], busy = _recAsking[d.id];
-  let h = '<div class="rec-ask-quick">' + _REC_ASKS.map((a, i) => '<button type="button" class="btn"' + (busy ? ' disabled' : '') + ' onclick="_recAsk(_REC_ASKS[' + i + '][0],_REC_ASKS[' + i + '][1])">' + esc(a[2]) + '</button>').join('') + '</div><div class="rec-asks">';
-  if (busy) h += '<div class="rec-ask-one"><div class="rec-ask-q">' + esc(busy) + '</div><div class="ui-help">Reading the transcript…</div></div>';
-  for (const a of all.slice().reverse()) {
-    const name = a.question || (_REC_ASKS.find(x => x[0] === a.mode) || [])[2] || a.mode;
-    h += '<div class="rec-ask-one"><div class="rec-ask-q">' + esc(name) + '</div>'
-      + ((a.answers || []).length ? '<ul class="rec-points">' + a.answers.map(x => '<li>' + esc(x.text) + ' ' + _recSrcBtn(x.src, x.at_ms) + '</li>').join('') + '</ul>' : '<div class="ui-help">' + esc(a.note || 'The transcript does not say.') + '</div>') + '</div>';
-  }
-  if (!busy && !all.length) h += '<div class="ui-help">Answers come from this transcript, each with the moment it was said. Each press is one call to the helper model.</div>';
-  return h + '</div><div class="rec-ask-row"><input id="rec-ask-q" class="input" placeholder="Ask about this meeting" aria-label="Ask about this meeting" value="' + esc(_recAskDraft) + '" oninput="_recAskDraft=this.value" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_recAsk(\'ask\',this.value)}">'
-    + '<button type="button" class="btn primary"' + (busy ? ' disabled' : '') + ' onclick="_recAsk(\'ask\',_recAskDraft)">Ask</button></div>';
+function _recChatKey(id) { return 'rec-chat:' + id; }
+// The composer and the chat go home before the pane is drawn over or left.
+function _recChatLeave() {
+  _chatUnmount('rec-chat-body');
+  if (_composerDock && _composerDock.key.startsWith('rec-chat:')) _composerReturn();
 }
-async function _recAsk(mode, question) {
-  const d = _recDetail; question = String(question || '').trim();
-  if (!d || _recAsking[d.id] || (mode === 'ask' && !question)) return;
-  const id = d.id;
-  _recAsking[id] = question || _REC_ASKS.find(x => x[0] === mode)[2];
-  _recRenderSide();
+function _recChatOn() { return activeView === 'record' && _recSideTab === 'chat' && !!_recDetail && !_recDetail.missing; }
+function _recChatDock() {
+  if (!_recChatOn()) return;
+  const id = _recDetail.id;
+  _composerBorrow({ key: _recChatKey(id), slot: document.getElementById('rec-chat-composer'), send: () => _recChatSend(), placeholder: 'Ask about this recording' });
+}
+async function _recChatRender(box, d) {
+  let host = box.querySelector('#rec-chat');
+  if (!host || host.dataset.rec !== d.id) {
+    _recChatLeave();
+    box.innerHTML = '<div id="rec-chat" class="rec-chat" data-rec="' + esc(d.id) + '"><div class="rec-ask-quick">'
+      + _REC_CHAT_ASKS.map((q, i) => '<button type="button" class="btn" onclick="_recChatAsk(' + i + ')">' + esc(q) + '</button>').join('')
+      + '</div><div id="rec-chat-body" class="chatx-body"></div><div id="rec-chat-composer"></div></div>';
+  }
+  _recChatDock();
+  if (_recChatIds[d.id] === undefined) {
+    try {
+      const r = await fetch(API + '/api/chats?recording=' + encodeURIComponent(d.id), {headers: _authHeaders(), cache: 'no-store'});
+      const v = await r.json();
+      if (!r.ok) throw new Error(v.error || ('HTTP ' + r.status));
+      _recChatIds[d.id] = ((v.chats || [])[0] || {}).id || '';
+    } catch (e) { console.warn('[record] its chat could not be looked up', e); }
+  }
+  const body = document.getElementById('rec-chat-body');
+  if (!_recChatOn() || _recDetail.id !== d.id || !body) return;
+  const cid = _recChatIds[d.id];
+  if (cid) _chatMount(_chatxKey(cid), 'rec-chat-body');
+  else if (!body.innerHTML) body.innerHTML = '<div class="ui-help">Ask anything about this recording' + (d.live ? ' while it runs' : '') + '. Answers point to the moment it was said.</div>';
+}
+function _recChatAsk(i) {
+  // "Missed" is since you last looked away, two minutes at least.
+  const away = Math.max(2, Math.round((_recAwayAt ? Date.now() - _recAwayAt : 0) / 60000));
+  _recChatSend(i === 0 ? 'What did I miss in the last ' + away + ' minutes?' : _REC_CHAT_ASKS[i]);
+}
+async function _recChatSend(asked) {
+  const d = _recDetail, inp = document.getElementById('peek-cmd-input');
+  if (!d || _recChatBusy || !_recChatOn()) return;
+  const key = _recChatKey(d.id), typed = asked === undefined;
+  if (typed && _blockedByAttachment(peekFiles)) return;
+  const text = typed ? [(inp.value || '').trim(), ...peekFiles.filter(f => f.path).map(f => '@' + f.path)].filter(Boolean).join(' ') : asked;
+  if (!text) return;
+  _recChatBusy = true;
+  document.querySelectorAll('#rec-chat .rec-ask-quick button').forEach(b => { b.disabled = true; });
   try {
-    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(id) + '/ask', {method: 'POST', _skipOutbox: true, headers: _authHeaders({'Content-Type': 'application/json'}),
-      body: JSON.stringify({mode, question, since_ms: _recAwayAt ? Date.now() - _recAwayAt : 0})});
-    const out = await r.json().catch(() => ({}));
-    if (!r.ok || !out.ask) throw new Error(out.error || ('HTTP ' + r.status));
-    if (question === _recAskDraft.trim()) _recAskDraft = '';
-    (_recAsks[id] = _recAsks[id] || []).push(out.ask);
-    _recAskN[id] = (_recAskN[id] || 0) + 1;
-    if (_recDetail && _recDetail.id === id && !_recDetail.live) (_recDetail.asks = _recDetail.asks || []).push(out.ask);
-  } catch (e) { showToast('No answer: ' + ((e && e.message) || 'offline'), 'error'); }
-  finally { delete _recAsking[id]; if (_recDetail && _recDetail.id === id && _recSideTab === 'ask') _recRenderSide(); }
+    if (!_recChatIds[d.id]) {
+      const r = await fetch(API + '/api/chats', {method: 'POST', _skipOutbox: true, headers: _authHeaders({'Content-Type': 'application/json'}),
+        body: JSON.stringify({..._homeEngineParts(), title: d.live ? 'Recording ' + new Date().toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : _recTitle({id: d.id, server: d}), recording: d.id})});
+      const v = await r.json().catch(() => ({}));
+      if (!r.ok || !v.id) throw new Error(v.error || ('HTTP ' + r.status));
+      _recChatIds[d.id] = v.id;
+    }
+    const chat = _chatxKey(_recChatIds[d.id]);
+    if (_recChatOn() && _recDetail.id === d.id) _chatMount(chat, 'rec-chat-body');
+    if (typed && _composerDock && _composerDock.key === key) { inp.value = ''; autoGrow(inp); clearPeekFiles(); }
+    const res = await doSend(chat, text);
+    if (typed && ['failed', 'local-failed', 'declined'].includes(res) && _composerDock && _composerDock.key === key && !inp.value) { inp.value = text; autoGrow(inp); }
+    if (_chat.name === chat) _chatRender();
+  } catch (e) { showToast('Not sent: ' + ((e && e.message) || 'offline'), 'error'); }
+  finally {
+    _recChatBusy = false;
+    document.querySelectorAll('#rec-chat .rec-ask-quick button').forEach(b => { b.disabled = false; });
+  }
 }
 // ---- notes you can edit, each line with who wrote it and where it was said ----
 function _recBlocksHtml(blocks) {
@@ -92451,16 +92570,11 @@ function _recRenderSide() {
   const box = document.getElementById('rec-side-body');
   if (!box) return;
   const d = _recDetail;
+  if (_recSideTab === 'chat' && d && !d.missing) { _recChatRender(box, d); return; }
+  _recChatLeave();
   if (!d || d.missing) { box.innerHTML = '<div class="recorder-empty">Summary, action items and workers appear once a recording is transcribed.</div>'; return; }
   const n = d.notes || {};
   let h = '';
-  if (_recSideTab === 'ask') {
-    // A re-render keeps the question being typed.
-    const q = document.getElementById('rec-ask-q'), typing = q && document.activeElement === q, at = typing ? q.selectionStart : 0;
-    box.innerHTML = _recAskHtml(d);
-    if (typing) { const i = document.getElementById('rec-ask-q'); i.focus(); i.setSelectionRange(at, at); }
-    return;
-  }
   if (_recSideTab === 'summary') {
     if (d.live) h = '<div class="ui-help">The summary is written when the recording ends' + (_recorderOptions && _recorderOptions.notes ? '.' : ', if meeting notes are on in Settings.') + '</div>';
     else if (n.status === 'done') {
@@ -92595,7 +92709,7 @@ function _recPaintMeters() {
   const on = _nativeRecorderActive();
   if (!on || !st || !st.levels) { box.innerHTML = ''; return; }
   box.innerHTML = Object.entries(st.levels).map(([t, v]) => '<div class="rec-meter"><span>' + esc(t === 'system' ? "Mac's sound" : (st.input || 'Microphone')) + '</span>'
-    + '<div class="recorder-level"><div class="recorder-level-fill" style="width:' + Math.min(100, Math.round(Number(v) * 400)) + '%"></div></div></div>').join('');
+    + '<div class="recorder-level"><div class="recorder-level-fill" style="transform:scaleX(' + Math.max(0.02, Math.min(1, Number(v) * 4 || 0)).toFixed(2) + ')"></div></div></div>').join('');
 }
 function _recPaintHotkey() {
   const el = document.getElementById('rec-hotkey-combo');
@@ -92819,7 +92933,7 @@ function _recMenu(id, btn) {
     lead.push({label: 'Open transcript', run: () => openFilePreview(tpath)});
     lead.push({label: 'Copy transcript path', run: () => { _copyExplorePath(tpath); showToast('Transcript path copied'); }});
   }
-  if (s.transcript && (s.transcript.status === 'failed' || s.transcript.status === 'unavailable')) lead.push({label: 'Transcribe again', run: () => _recorderRetranscribe(id)});
+  if (s.transcript && ['done', 'failed', 'unavailable'].includes(s.transcript.status)) lead.push({label: 'Transcribe again', run: () => _recorderRetranscribe(id)});
   _showFilesMenu(s.path, btn, 'file', {lead, omit: ['rename', 'delete']});
 }
 function _recOpenFolder() {

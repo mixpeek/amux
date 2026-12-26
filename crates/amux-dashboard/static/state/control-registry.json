@@ -7512,14 +7512,14 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_recAfterList": {
-      "kind": "command._recAfterList",
+    "_recAddWorker": {
+      "kind": "command._recAddWorker",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_recAsk": {
-      "kind": "command._recAsk",
+    "_recAfterList": {
+      "kind": "command._recAfterList",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7530,8 +7530,44 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recChatAsk": {
+      "kind": "command._recChatAsk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recChatDock": {
+      "kind": "command._recChatDock",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recChatLeave": {
+      "kind": "command._recChatLeave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recChatRender": {
+      "kind": "command._recChatRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recChatSend": {
+      "kind": "command._recChatSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recEdit": {
       "kind": "command._recEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recFiled": {
+      "kind": "command._recFiled",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7590,6 +7626,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recRemoveWorker": {
+      "kind": "command._recRemoveWorker",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recRename": {
       "kind": "command._recRename",
       "feedback_required": true,
@@ -7598,6 +7640,12 @@
     },
     "_recRenderDetail": {
       "kind": "command._recRenderDetail",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recRenderSide": {
+      "kind": "command._recRenderSide",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7634,6 +7682,12 @@
     },
     "_recSetQuery": {
       "kind": "command._recSetQuery",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSetSide": {
+      "kind": "command._recSetSide",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -64,6 +64,8 @@ jobs:
         run: xcrun swiftc -parse-as-library -o /tmp/dictbarcore desktop/amux-dictbar-core.swift desktop/test/dictbar-core-test.swift && /tmp/dictbarcore
       - name: Calls (when to ask, when to stop, which window)
         run: xcrun swiftc -parse-as-library -o /tmp/meetingcore desktop/amux-meeting-core.swift desktop/test/meeting-core-test.swift && /tmp/meetingcore
+      - name: Live words (ids, covered stretches, sound that got no words)
+        run: xcrun swiftc -parse-as-library -o /tmp/livewords desktop/amux-recorder-core.swift desktop/amux-livescribe-core.swift desktop/amux-webcookies.swift desktop/test/livescribe-harness.swift && /tmp/livewords --rules
       - name: Dictation through the server (a Mac with no on-device speech)
         run: xcrun swiftc -parse-as-library -o /tmp/relay desktop/amux-dictation-core.swift desktop/amux-dictation-relay.swift desktop/amux-dictbar-core.swift desktop/amux-recorder-core.swift desktop/amux-livescribe-core.swift desktop/amux-webcookies.swift desktop/test/dictation-relay-test.swift && AMUX_DICTATION_TAKES=$(mktemp -d) /tmp/relay
       - name: Tab colors

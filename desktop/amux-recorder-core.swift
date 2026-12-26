@@ -570,9 +570,19 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
     var stream: SCStream?
     let queue = DispatchQueue(label: "amux.recorder.system")
     var onFailure: ((String) -> Void)?
+    /// Sound again after a failure.
+    var onBack: (() -> Void)?
+    /// Stopped here, by a pause or the end: a stream that ends then stays ended.
+    private var wanted = false
+    private var tries = 0
     init(writer: TrackWriter) { self.writer = writer }
 
     func start() throws {
+        wanted = true
+        try open()
+    }
+
+    private func open() throws {
         // Without the permission ScreenCaptureKit lists no display, which read
         // as "no display to capture system audio from" (2026-11-08).
         if !CGPreflightScreenCaptureAccess() {
@@ -614,6 +624,28 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
             if let err = err {
                 NSLog("amux-recorder: verdict=recorder_source_failed track=system error=%@", err.localizedDescription)
                 self?.onFailure?(err.localizedDescription)
+                self?.again(err)
+            }
+        }
+    }
+
+    /// macOS ends the stream when a display goes or the capture service
+    /// restarts. It was never opened again, so the other side of the call was
+    /// silence from then on. Six tries, 2 s to 30 s apart; audio resets them.
+    /// Somebody who pressed Stop in the menu bar is not overruled.
+    private func again(_ error: Error) {
+        let e = error as NSError
+        if e.domain == SCStreamErrorDomain, e.code == SCStreamError.Code.userStopped.rawValue { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wanted, self.tries < 6 else { return }
+            self.tries += 1
+            let wait = min(30.0, pow(2.0, Double(self.tries)))
+            NSLog("amux-recorder: verdict=recorder_source_reopening track=system try=%d in_s=%.0f", self.tries, wait)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, self.wanted else { return }
+                do { try self.open() } catch { self.again(error) }
+                // Stopped while it was opening.
+                if !self.wanted { self.stream?.stopCapture { _ in }; self.stream = nil }
             }
         }
     }
@@ -629,16 +661,20 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
         let st = CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(n), into: buf.mutableAudioBufferList)
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         let src = pts.isValid ? CMTimeGetSeconds(pts) * 1000 : nil
-        if st == noErr { writer.append(buf, arrivedMs: nowMs(), sourceMs: src) }
+        if st == noErr {
+            if tries > 0 { tries = 0; onBack?() }
+            writer.append(buf, arrivedMs: nowMs(), sourceMs: src)
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         NSLog("amux-recorder: verdict=recorder_source_failed track=system error=%@", error.localizedDescription)
         writer.expectGap("system_audio_stopped")
         onFailure?(error.localizedDescription)
+        again(error)
     }
 
-    func stop() { stream?.stopCapture { _ in }; stream = nil }
+    func stop() { wanted = false; stream?.stopCapture { _ in }; stream = nil }
 }
 #endif
 
@@ -758,6 +794,9 @@ final class NativeRecorder {
                     let w = makeWriter("system", d, started)
                     let s = SystemAudioSource(writer: w)
                     s.onFailure = { [weak self] e in self?.lastError = "system audio: " + e; self?.changed() }
+                    s.onBack = { [weak self] in
+                        if self?.lastError?.hasPrefix("system audio: ") == true { self?.lastError = nil; self?.changed() }
+                    }
                     made.append(s); tracks.append("system")
                 } else { lastError = "system audio needs macOS 13" }
                 #else

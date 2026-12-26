@@ -250,6 +250,43 @@ settles after about 2.5 s, for 1.1% of a core.
   in the app's log `livescribe_started`, `_stopped`, `_shipped`, `_behind`,
   `_stalled`, `_failed`, `_unavailable`.
 
+#### Words are checked against the sound (2026-12-25, `api/recording_sound.rs`)
+
+A stretch used to count as transcribed once an engine had been given it. Two
+recordings showed what that hides: a 27-minute call whose other side had no words
+after 3:21 (the app's recognizer called all of it covered), and a cloud engine that
+answered two 10 s windows of a 2:30 recording with nothing. Now:
+
+- When a recording is filed, each track's level is measured every 100 ms. A
+  stretch with 2 s or more of sound and no line is transcribed, in clips of at
+  most 30 s cut in pauses. If the engine hears nothing, the next one with a key
+  is asked. Silence is sent to nobody.
+- `transcript.checked` says how it came out: `sound_ms`, `found_ms`, and
+  `unheard_ms` with each stretch. The Record tab shows 10 s or more of it.
+- A live window ends in a pause, so no word is cut in two.
+- Transcribe again, now on every recording, starts from the audio. It used to put
+  the same live pieces together again. `{"keep": true}` only fills what is missing.
+- An engine that is down on the third try no longer costs the words there are.
+- In the app, sound with no words is not called covered, so the server fills it
+  while the recording runs.
+- The Mac's sound is opened again when macOS ends the stream (six tries).
+
+#### Seeing that it works (2026-12-25)
+
+Above the live words one line says what is happening: hearing you, words on the
+way, up to date, quiet, or what is wrong, with when each track was last heard and
+when the last word came. Three dots stand in the stream while sound waits for its
+words. Where the app has no recognizer, each 10 s piece is transcribed as it lands.
+When a recording stops, its page turns into the finished transcript by itself.
+
+#### A chat about a recording (2026-12-25)
+
+The side pane's Chat tab is the shared chat and the shared composer on a chat
+session of the recording's own (`recording` on the chat, `GET /api/chats?recording=`).
+Each turn is told to read `GET /api/recordings/{id}/words`: the transcript as text,
+running or filed, with the stretches that have sound and no words. A time in an
+answer opens the transcript there. It replaced the Ask box; the route stays.
+
 ### Questions about a meeting (`api/recording_ask.rs`)
 
 `POST /api/recordings/{id}/ask {"mode":"missed|ask|actions|explain","question","since_ms"}`,

@@ -55,7 +55,7 @@ const MAX_UPLOAD_BYTES: usize = 1 << 30;
 /// A screen recording streams to disk instead of memory. An hour of a 1080p
 /// call is 1 to 3 GB; this bounds a mistake, not a use.
 const MAX_VIDEO_UPLOAD_BYTES: u64 = 32 << 30;
-const MAX_TRANSCRIBE_ATTEMPTS: i64 = 3;
+pub(crate) const MAX_TRANSCRIBE_ATTEMPTS: i64 = 3;
 /// Gemini gets a long recording in pieces of this many seconds.
 const GEMINI_PIECE_S: u64 = 600;
 /// A `running` transcript older than this belongs to a process that died.
@@ -284,7 +284,7 @@ fn embeddable(ext: &str) -> bool {
     matches!(ext, "m4a" | "webm" | "ogg" | "mp3" | "mp4" | "mov")
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     (6..=64).contains(&id.len())
         && id
             .bytes()
@@ -1241,7 +1241,7 @@ pub(crate) fn mark_unavailable(owed: &[(PathBuf, Value)], why: &str) {
         if t["status"] != "unavailable" || t["error"] != why {
             let _ = set_transcript(
                 path,
-                json!({"status": "unavailable", "error": why, "attempts": t["attempts"]}),
+                json!({"status": "unavailable", "error": why, "attempts": t["attempts"], "fresh": t["fresh"]}),
             );
         }
     }
@@ -1313,7 +1313,7 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
         }
         if set_transcript(
             &path,
-            json!({"status": "running", "running_since": now_ms(), "attempts": attempts, "crashes": crashes}),
+            json!({"status": "running", "running_since": now_ms(), "attempts": attempts, "crashes": crashes, "fresh": v["transcript"]["fresh"]}),
         )
         .is_err()
         {
@@ -1347,7 +1347,7 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
                 );
                 let _ = set_transcript(
                     &path,
-                    json!({"status": "failed", "error": e, "attempts": attempts, "finished_at": now_ms()}),
+                    json!({"status": "failed", "error": e, "attempts": attempts, "finished_at": now_ms(), "fresh": v["transcript"]["fresh"]}),
                 );
             }
         }
@@ -1568,7 +1568,10 @@ async fn get_one(State(state): State<AppState>, AxPath(id): AxPath<String>) -> R
     }
 }
 
-async fn retranscribe(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Response {
+/// `POST /{id}/transcribe`: again, from the audio. `{"keep": true}` keeps the
+/// words there are and fills only the stretches with sound and no words.
+async fn retranscribe(State(state): State<AppState>, AxPath(id): AxPath<String>, body: axum::body::Bytes) -> Response {
+    let keep = serde_json::from_slice::<Value>(&body).is_ok_and(|b| b["keep"] == true);
     if !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such recording");
     }
@@ -1579,7 +1582,7 @@ async fn retranscribe(State(state): State<AppState>, AxPath(id): AxPath<String>)
     let key = id.clone();
     let reset = tokio::task::spawn_blocking(move || {
         let (path, _) = find_sidecar(&dir, &key)?;
-        set_transcript(&path, json!({"status": "pending", "attempts": 0})).ok()
+        set_transcript(&path, json!({"status": "pending", "attempts": 0, "fresh": !keep})).ok()
     })
     .await
     .ok()

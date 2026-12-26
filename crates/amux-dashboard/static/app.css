@@ -8607,10 +8607,22 @@ select.input { height:var(--control-height); }
 .rec-src { border:none; background:none; color:var(--accent); font:inherit; font-size:var(--fs-sm); font-variant-numeric:tabular-nums; cursor:pointer; padding:0 var(--space-1); flex:0 0 auto; }
 .rec-ask-quick { display:flex; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; flex:0 0 auto; }
 .rec-ask-quick .btn { flex:0 0 auto; white-space:nowrap; }
-.rec-asks { display:flex; flex-direction:column; gap:var(--space-3); overflow-y:auto; min-height:0; flex:1 1 auto; }
-.rec-ask-q { font-weight:600; overflow-wrap:anywhere; }
-.rec-ask-row { display:flex; gap:var(--space-2); flex:0 0 auto; }
-.rec-ask-row .input { flex:1; min-width:0; }
+/* The shared chat and composer in the side pane. Its own height, so the
+   conversation scrolls and the box to type in stays in view. */
+.rec-chat { display:flex; flex-direction:column; gap:var(--space-2); min-width:0; height:clamp(320px, 52vh, 640px); }
+.rec-chat .chatx-body { font-size:var(--fs-lg); padding:var(--space-2); border-radius:var(--radius-md); }
+#rec-chat-composer { flex:0 0 auto; min-width:0; }
+.rec-health { display:flex; align-items:flex-start; gap:var(--space-2); }
+.rec-health-say { font-weight:600; }
+.rec-health-dot { flex:0 0 auto; width:10px; height:10px; margin-top:var(--space-1-5); border-radius:var(--radius-round); background:var(--dim); }
+.rec-health.on .rec-health-dot { background:var(--green); animation:chat-dot 1.6s infinite ease-in-out; }
+.rec-health.warn .rec-health-dot { background:var(--yellow); }
+.rec-health.warn .rec-health-say { color:var(--yellow); }
+.rec-hearing { display:flex; gap:var(--space-1); align-self:flex-start; padding:var(--space-2) var(--space-3); }
+.rec-hearing i { width:7px; height:7px; border-radius:var(--radius-round); background:var(--dim); animation:chat-dot 1.2s infinite ease-in-out; }
+.rec-hearing i:nth-child(2) { animation-delay:.15s; }
+.rec-hearing i:nth-child(3) { animation-delay:.3s; }
+@media (prefers-reduced-motion: reduce) { .rec-health.on .rec-health-dot, .rec-hearing i { animation:none; } }
 .rec-blocks { display:flex; flex-direction:column; gap:var(--space-1); }
 .rec-block { display:flex; align-items:baseline; gap:var(--space-2); }
 .rec-block.bullet::before { content:'\2022'; color:var(--dim); }
@@ -8659,7 +8671,7 @@ select.input { height:var(--control-height); }
 }
 @media (max-width: 600px) {
   .rec-tab { min-height:44px; }
-  .rec-wbar .btn, .rec-wbar .input, .rec-jump, .rec-ask-quick .btn, .rec-ask-row .btn, .rec-ask-row .input, .rec-block-text { min-height:44px; }
+  .rec-wbar .btn, .rec-wbar .input, .rec-jump, .rec-ask-quick .btn, .rec-block-text { min-height:44px; }
   .rec-src { min-height:44px; min-width:44px; }
   .rec-line-at { min-height:44px; min-width:44px; margin:calc(-1 * var(--space-3)) 0; }
   .rec-seg { min-height:44px; }

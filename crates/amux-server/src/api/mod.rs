@@ -259,6 +259,7 @@ pub mod recording_blocks;
 pub mod recording_insights;
 pub mod recording_live;
 pub mod recording_sessions;
+pub mod recording_sound;
 pub mod recording_stream;
 pub mod recordings;
 pub(crate) mod stt;

@@ -92,6 +92,9 @@ impl Ranges {
     pub(crate) fn json(&self) -> Value {
         json!(self.0.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>())
     }
+    pub(crate) fn list(&self) -> Vec<(i64, i64)> {
+        self.0.clone()
+    }
     pub(crate) fn has(&self, at: i64) -> bool {
         self.0.iter().any(|&(a, b)| a <= at && at < b)
     }

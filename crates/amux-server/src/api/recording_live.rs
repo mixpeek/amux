@@ -43,6 +43,7 @@
 //! recording_notes_failed, recording_filed_with_workers.
 
 use super::recording_blocks as blocks;
+use super::recording_sound as sound;
 use super::recording_stream::{self as stream, covered_of, update_live};
 use super::recordings::{self, Plan, Segment, Transcriber};
 use super::AppState;
@@ -58,13 +59,17 @@ use std::time::{Duration, Instant};
 pub(crate) const PREF_LIVE: &str = "recordings_live";
 pub(crate) const PREF_NOTES: &str = "recordings_notes";
 pub(crate) const PREF_ORGANIZE: &str = "recordings_organize";
-/// A track's new audio is transcribed once this much has arrived. 15 s: the
-/// words land about 20 s after they are said (a 30 s window had the first line
-/// 44 s in, after a 33 s meeting had ended).
-const LIVE_WINDOW_MS: i64 = 15_000;
+/// A track's new audio is transcribed once this much has arrived: every piece
+/// the app sends (10 s), as it lands. 15 s waited for a second piece (owner,
+/// 2026-12-25: "I need to see a stream"). A window ends in a pause, so a short
+/// one cuts no word, and no audio is sent twice.
+const LIVE_WINDOW_MS: i64 = 8_000;
 /// A shorter run is transcribed anyway once nothing new arrived for this long
 /// (a pause, a stop), so the live log never trails the audio by more.
 const LIVE_IDLE_MS: i64 = 12_000;
+/// The words after the last pause of a window wait this long for the rest of
+/// their sentence. Longer than a 10 s piece takes to be recorded and arrive.
+const LIVE_TAIL_MS: i64 = 25_000;
 /// One window never takes more than this much audio, so a backlog (the
 /// server was down mid-meeting) drains in bounded steps.
 const LIVE_MAX_MS: i64 = 120_000;
@@ -85,6 +90,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sessions/{id}/send-to", put(put_session_send_to))
         .route("/{id}/notes", post(write_notes_now))
         .route("/{id}/ask", post(super::recording_ask::post_ask))
+        .route("/{id}/words", get(super::recording_ask::get_words))
         .route("/{id}/send", post(send_now))
         .route("/{id}/edit", patch(edit_recording))
 }
@@ -206,6 +212,15 @@ impl ClipEngine {
             ClipEngine::Cloud { chain, .. } => {
                 chain.first().map(|c| (c.provider.id(), c.model.clone())).unwrap_or(("none", String::new()))
             }
+        }
+    }
+    /// The engines after the first, for sound the first one heard nothing in.
+    fn second(&self) -> Option<ClipEngine> {
+        match self {
+            ClipEngine::Cloud { ffmpeg, chain, vocab } if chain.len() > 1 => {
+                Some(ClipEngine::Cloud { ffmpeg: ffmpeg.clone(), chain: chain[1..].to_vec(), vocab: vocab.clone() })
+            }
+            _ => None,
         }
     }
     fn ffmpeg(&self) -> Option<&Path> {
@@ -422,7 +437,10 @@ pub(crate) fn live_tick_in(dir: &Path, eng: &ClipEngine, now: i64, budget: Durat
             }
             let Some(last) = run.last().copied() else { continue };
             let last_end = last.1 + last.2;
-            if total < LIVE_WINDOW_MS && now - last_end < LIVE_IDLE_MS {
+            // A piece whose first words went with the window before it.
+            let begun = !streamed && covered.has(run[0].1 - started);
+            let total = if begun { covered.holes(run[0].1 - started, last_end - started).iter().map(|h| h.1 - h.0).sum() } else { total };
+            if total < LIVE_WINDOW_MS && now - last_end < if begun { LIVE_TAIL_MS } else { LIVE_IDLE_MS } {
                 continue;
             }
             let work = match tempfile::tempdir() { Ok(w) => w, Err(_) => continue };
@@ -448,12 +466,24 @@ pub(crate) fn live_tick_in(dir: &Path, eng: &ClipEngine, now: i64, budget: Durat
                 (p, from as f64 / 1000.0, from)
             };
             let tw = Instant::now();
-            // Only what nobody covered: the whole run without an app
-            // recognizer, the stretch it missed with one.
-            let whole_run = vec![(offset_ms, last_end - started)];
-            let holes = if streamed { covered.holes(run[0].1 - started, last_end - started) } else { whole_run };
+            // `level` is on the input's clock, `shift` behind the recording's.
+            let shift = offset_ms - (from_s * 1000.0) as i64;
+            let level = eng.ffmpeg().and_then(|ff| sound::measure(ff, &input, work.path()));
+            // A window ends in a pause, not in the middle of a word; what comes
+            // after it is heard with the next one. Words the app settles are
+            // cut by the app.
+            let (begin, end) = (run[0].1 - started, last_end - started);
+            let first = covered.holes(begin, end).first().map_or(begin, |h| h.0);
+            let end = match level.as_ref().filter(|_| !streamed && now - last_end < LIVE_TAIL_MS).and_then(|l| l.pause_in(first - shift, end - shift)) {
+                Some(p) if end - (p + shift) >= 1_000 => p + shift,
+                _ => end,
+            };
+            // Only what nobody covered, and only where there is sound: an
+            // engine given silence makes words up, or is paid to say nothing.
+            let holes = covered.holes(begin, end);
+            let quiet = |a: i64, b: i64| level.as_ref().is_some_and(|l| l.within(a - shift, b - shift) == 0);
             let mut got: Result<Vec<Value>, String> = Ok(Vec::new());
-            for (a, b, name) in by_turn(&holes, &st["turns"]) {
+            for (a, b, name) in by_turn(&holes, &st["turns"]).into_iter().filter(|h| !quiet(h.0, h.1)) {
                 let whole = a <= offset_ms && b >= last_end - started;
                 let at = if whole { offset_ms } else { a };
                 let secs = if whole { None } else { Some((b - a) as f64 / 1000.0) };
@@ -481,8 +511,8 @@ pub(crate) fn live_tick_in(dir: &Path, eng: &ClipEngine, now: i64, budget: Durat
                             for &(a, b) in &holes { cov.add(a, b); }
                             tr["covered"] = cov.json();
                         }
-                        tr["next_seq"] = json!(last.0 + 1);
-                        tr["through_ms"] = json!(last_end - started);
+                        tr["next_seq"] = json!(run.iter().find(|c| c.1 + c.2 - started > end).map_or(last.0 + 1, |c| c.0));
+                        tr["through_ms"] = json!(end);
                         tr["windows"] = json!(tr["windows"].as_i64().unwrap_or(0) + 1);
                         if let Some(o) = tr.as_object_mut() { o.remove("error"); o.remove("retry_at"); }
                         if !had { live["engine"] = json!(eng.name().0); }
@@ -594,9 +624,11 @@ pub(crate) fn needs_no_engine(sidecar: &Value) -> bool {
         && t.iter().all(|(k, v)| stream::streamed(v) && owed_stretches(sidecar, k, v).is_empty()))
 }
 
-/// The finished transcript of a recording that was transcribed live: the
-/// live pieces plus whatever stretch of each track nobody transcribed. None
-/// when it has none, or needs an engine this host lacks.
+/// The finished transcript of a recording that was transcribed live: the live
+/// pieces plus what they lack, which is every stretch nobody transcribed and
+/// every stretch with sound in it and no words (recording_sound.rs). `fresh`
+/// on the transcript state (Transcribe again) starts from the audio instead.
+/// None when it was not transcribed live, or needs an engine this host lacks.
 pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&ClipEngine>) -> Option<Result<Value, String>> {
     let live_tracks = sidecar["live"]["tracks"].as_object()?.clone();
     if !live_tracks.values().any(|v| v["segments"].as_array().is_some_and(|a| !a.is_empty()) || v["through_ms"].as_i64().unwrap_or(0) > 0
@@ -604,24 +636,57 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
         return None;
     }
     let t0 = Instant::now();
+    let dur = sidecar["dur_ms"].as_i64().unwrap_or(0);
+    let fresh = sidecar["transcript"]["fresh"] == true;
+    // The last try keeps the words there are and says what is missing.
+    let last_try = !fresh && sidecar["transcript"]["attempts"].as_i64().unwrap_or(0) + 1 >= recordings::MAX_TRANSCRIBE_ATTEMPTS;
+    let ffmpeg = eng.and_then(|e| e.ffmpeg().map(Path::to_path_buf)).or_else(|| super::file_viewer::find_bin("ffmpeg"));
+    let second = eng.and_then(ClipEngine::second);
     let track_files = sidecar["session"]["track_files"].as_object().cloned().unwrap_or_default();
     let mut tracks = live_tracks.clone();
-    let mut filled = 0;
+    let (mut filled, mut sound_ms, mut found_ms, mut measured) = (0, 0, 0, 0);
+    let mut unheard: Vec<Value> = Vec::new();
+    let mut why: Option<String> = None;
     for (t, v) in live_tracks.iter() {
-        let owed = owed_stretches(sidecar, t, v);
-        let file = track_files.get(t).and_then(Value::as_str).or(sidecar["file"].as_str());
-        let (Some(file), false) = (file, owed.is_empty()) else { continue };
-        let eng = eng?;
-        let mut all = v["segments"].as_array().cloned().unwrap_or_default();
-        for (a, b, name) in by_turn(&owed, &v["turns"]) {
-            let work = match tempfile::tempdir() { Ok(w) => w, Err(e) => return Some(Err(e.to_string())) };
-            match transcribe_clip(eng, &dir.join(file), a as f64 / 1000.0, Some((b - a) as f64 / 1000.0), work.path()) {
-                Ok(segs) => { all.extend(stream::said_by(stream::own_segments(t, segs, a), &name)); filled += 1; }
-                Err(e) => return Some(Err(format!("the {t} track from {} s, which the live transcript does not cover: {e}", a / 1000))),
+        let mut all = if fresh { vec![] } else { v["segments"].as_array().cloned().unwrap_or_default() };
+        let owed = if fresh { vec![(0, dur)] } else { owed_stretches(sidecar, t, v) };
+        let Some(input) = track_files.get(t).and_then(Value::as_str).or(sidecar["file"].as_str()).map(|f| dir.join(f)) else { continue };
+        if !owed.is_empty() && eng.is_none() { return None; }
+        let work = match tempfile::tempdir() { Ok(w) => w, Err(e) => return Some(Err(e.to_string())) };
+        let level = ffmpeg.as_deref().and_then(|ff| sound::measure(ff, &input, work.path()));
+        let mut want = stream::Ranges::default();
+        let wordless = level.as_ref().map(|l| l.unheard(&spans(&all), dur)).unwrap_or_default();
+        for &(a, b) in owed.iter().chain(&wordless) { want.add(a, b); }
+        for (a, b, name) in by_turn(&want.list(), &v["turns"]) {
+            let Some(eng) = eng else { continue };
+            for (a, b) in level.as_ref().map_or_else(|| vec![(a, b)], |l| l.clips(a, b)) {
+                let hear = |e: &ClipEngine| transcribe_clip(e, &input, a as f64 / 1000.0, Some((b - a) as f64 / 1000.0), work.path());
+                let mut got = hear(eng);
+                // Sound and no words: ask another engine before believing it.
+                // If that one cannot answer, the first one's answer stands.
+                if got.as_ref().is_ok_and(Vec::is_empty) && level.as_ref().is_some_and(|l| l.within(a, b) >= sound::OWED_MS) {
+                    if let Some(Ok(more)) = second.as_ref().map(hear) { got = Ok(more); }
+                }
+                match got {
+                    Ok(segs) => {
+                        if !segs.is_empty() { found_ms += b - a; }
+                        all.extend(stream::said_by(stream::own_segments(t, segs, a), &name));
+                        filled += 1;
+                    }
+                    Err(e) if last_try && live_tracks.values().any(|v| !spans(v["segments"].as_array().map_or(&[][..], Vec::as_slice)).is_empty()) => why = Some(e),
+                    Err(e) => return Some(Err(format!("the {t} track from {} s, which has no words yet: {e}", a / 1000))),
+                }
             }
+        }
+        if let Some(l) = &level {
+            measured += 1;
+            sound_ms += l.within(0, dur);
+            unheard.extend(l.unheard(&spans(&all), dur).into_iter()
+                .map(|(a, b)| json!({"track": t, "from_ms": a, "to_ms": b, "sound_ms": l.within(a, b)})));
         }
         tracks[t]["segments"] = json!(all);
     }
+    let unheard_ms: i64 = unheard.iter().filter_map(|u| u["sound_ms"].as_i64()).sum();
     let segs = merged(&tracks);
     let (engine, model) = eng.map(ClipEngine::name).unwrap_or(("", String::new()));
     let engine = stream::engines(&tracks, engine);
@@ -638,13 +703,22 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
             }
         }
         if hidden > 0 { v["echo_lines"] = json!(hidden); }
-        tracing::info!(id = sidecar["id"].as_str().unwrap_or(""), segments = segs.len(), tails = filled, echo_lines = hidden,
-            p50_ms = sidecar["live"]["stream"]["p50_ms"].as_i64(), p95_ms = sidecar["live"]["stream"]["p95_ms"].as_i64(), measured = true,
-            n_considered = live_tracks.len(), verdict = "recording_transcript_from_live",
-            "recordings: the finished transcript is the live pieces plus the stretches nobody transcribed while it ran");
-        v["live"] = json!(true);
+        // How the words stand against the sound, for the page and for anyone asking.
+        v["checked"] = json!({"measured": measured == live_tracks.len(), "sound_ms": sound_ms, "found_ms": found_ms,
+            "unheard_ms": unheard_ms, "unheard": unheard, "why": why});
+        tracing::info!(id = sidecar["id"].as_str().unwrap_or(""), segments = segs.len(), tails = filled, echo_lines = hidden, fresh,
+            sound_ms, found_ms, unheard_ms, p50_ms = sidecar["live"]["stream"]["p50_ms"].as_i64(), p95_ms = sidecar["live"]["stream"]["p95_ms"].as_i64(),
+            measured = measured == live_tracks.len(), n_considered = live_tracks.len(), verdict = "recording_transcript_from_live",
+            "recordings: the finished transcript is the live pieces plus every stretch that had sound and no words");
+        v["live"] = json!(!fresh);
     }
     Some(res)
+}
+
+/// The time each line with words in it takes up.
+fn spans(lines: &[Value]) -> Vec<(i64, i64)> {
+    lines.iter().filter(|s| s["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
+        .filter_map(|s| Some((s["from_ms"].as_i64()?, s["to_ms"].as_i64()?))).collect()
 }
 
 // ---- routes for the Record tab -----------------------------------------------------
@@ -1333,7 +1407,7 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
         };
-        let ffmpeg = write("ff", format!("#!/bin/sh\nss=0; t=end\nwhile [ $# -gt 1 ]; do case $1 in -ss) ss=$2;; -to) t=$(awk -v a=$2 -v b=$ss 'BEGIN{{printf \"%.3f\", a-b}}');; esac; shift; done\necho \"$ss $t\" >> '{}'\n: > \"$1\"\n", log.display()));
+        let ffmpeg = write("ff", format!("#!/bin/sh\ncase \"$*\" in *'-f s16le'*) for o; do :; done; cp '{}' \"$o\"; exit;; esac\nss=0; t=end\nwhile [ $# -gt 1 ]; do case $1 in -ss) ss=$2;; -to) t=$(awk -v a=$2 -v b=$ss 'BEGIN{{printf \"%.3f\", a-b}}');; esac; shift; done\necho \"$ss $t\" >> '{}'\n: > \"$1\"\n", d.join("level.s16").display(), log.display()));
         let bin = write("wh", "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && of=$2; shift; done\necho '{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":800},\"text\":\" server words\"}]}' > \"$of.json\"\n".into());
         (ClipEngine::Local { ffmpeg, tr: Transcriber { bin, model: d.join("ggml-small.bin"), threads: 1 } }, log)
     }
@@ -1360,6 +1434,88 @@ mod tests {
         let v = transcribe_with_live(d.path(), &side, None).unwrap().unwrap();
         assert_eq!(v["engine"], "apple-speech");
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    }
+
+    /// Sound for the stand-in ffmpeg: (seconds, loud) runs at 8 kHz.
+    fn set_level(d: &Path, runs: &[(usize, bool)]) {
+        let pcm: Vec<u8> = runs.iter().flat_map(|&(s, on)| vec![if on { 3_000i16 } else { 0 }; s * 8_000]).flat_map(i16::to_le_bytes).collect();
+        std::fs::write(d.join("level.s16"), pcm).unwrap();
+    }
+
+    /// The 27-minute call of 2026-12-24: the app's recognizer said it had
+    /// covered the other side to the end, with no words after 3:21.
+    #[test]
+    fn sound_the_app_called_covered_with_no_words_is_transcribed_when_filed() {
+        let d = tempfile::tempdir().unwrap();
+        let (eng, log) = fake_engine(d.path());
+        std::fs::write(d.path().join("c.system.m4a"), b"x").unwrap();
+        set_level(d.path(), &[(10, true), (20, false), (20, true), (10, false)]);
+        let mut side = json!({"id": "c", "file": "c.m4a", "started_at": 0, "dur_ms": 60_000,
+            "session": {"track_files": {"system": "c.system.m4a"}, "gaps": []},
+            "live": {"tracks": {"system": {"stream_at": 1, "covered": [[0, 60_000]],
+                "segments": [{"id": "system-0-1", "rev": 1, "from_ms": 0, "to_ms": 10_000, "text": "app words"}]}}}});
+        let v = transcribe_with_live(d.path(), &side, Some(&eng)).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "29.800 20.400\n", "the sound, and none of the silence");
+        assert_eq!(v["checked"]["sound_ms"], 30_000);
+        assert_eq!(v["checked"]["found_ms"], 20_400);
+        // The stand-in's line is 0.8 s long, so most of that sound still has no words, and the transcript says so.
+        assert_eq!(v["checked"]["unheard"][0]["track"], "system");
+        assert!(v["checked"]["unheard_ms"].as_i64().unwrap() > 18_000, "{v}");
+        // Transcribe again starts from the audio: the app's words are not kept.
+        side["transcript"] = json!({"status": "pending", "fresh": true});
+        let v = transcribe_with_live(d.path(), &side, Some(&eng)).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().skip(1).collect::<Vec<_>>(), ["0 10.200", "29.800 20.400"]);
+        assert_eq!((v["engine"].as_str(), v["live"].as_bool()), (Some("whisper.cpp"), Some(false)));
+    }
+
+    #[test]
+    fn an_engine_that_is_down_does_not_cost_the_words_there_are() {
+        let d = tempfile::tempdir().unwrap();
+        let (ok, _) = fake_engine(d.path());
+        let ff = ok.ffmpeg().unwrap().to_path_buf();
+        let down = ClipEngine::Cloud { ffmpeg: Some(ff), chain: Vec::new(), vocab: String::new() };
+        std::fs::write(d.path().join("e.m4a"), b"x").unwrap();
+        set_level(d.path(), &[(30, true)]);
+        let mut side = json!({"id": "e", "file": "e.m4a", "started_at": 0, "dur_ms": 30_000, "transcript": {"attempts": 0},
+            "live": {"tracks": {"mic": {"through_ms": 30_000, "segments": [{"from_ms": 0, "to_ms": 10_000, "text": "kept", "by": "server"}]}}}});
+        assert!(transcribe_with_live(d.path(), &side, Some(&down)).unwrap().is_err(), "tried again first");
+        side["transcript"]["attempts"] = json!(2);
+        let v = transcribe_with_live(d.path(), &side, Some(&down)).unwrap().unwrap();
+        assert_eq!(v["words"], 1);
+        assert_eq!(v["checked"]["unheard_ms"], 20_000);
+        assert!(v["checked"]["why"].is_string());
+    }
+
+    #[test]
+    fn a_live_window_ends_in_a_pause_and_silence_is_sent_to_nobody() {
+        let d = tempfile::tempdir().unwrap();
+        let (eng, log) = fake_engine(d.path());
+        let sdir = super::super::recording_sessions::session_dir(d.path(), "live-cut");
+        std::fs::create_dir_all(sdir.join("mic")).unwrap();
+        let t0 = 1_793_000_000_000i64;
+        let chunks: Map<String, Value> = (0..2).map(|i| {
+            std::fs::write(sdir.join("mic").join(format!("{i:08}.chunk")), b"x").unwrap();
+            (i.to_string(), json!({"start_ms": t0 + i * 10_000, "dur_ms": 10_000}))
+        }).collect();
+        std::fs::write(sdir.join("manifest.json"), json!({"id": "live-cut", "state": "open", "started_at": t0, "tracks": ["mic"], "chunk_kind": "segment", "chunks": {"mic": chunks}}).to_string()).unwrap();
+        // Speech, a pause from 14 to 16 s, and the start of the next sentence.
+        set_level(d.path(), &[(14, true), (2, false), (4, true)]);
+        assert_eq!(live_tick_in(d.path(), &eng, t0 + 21_000, Duration::from_secs(60)), 1);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "0 15.000\n");
+        let live = read_live(&sdir);
+        assert_eq!((live["tracks"]["mic"]["through_ms"].as_i64(), live["tracks"]["mic"]["next_seq"].as_i64()), (Some(15_000), Some(1)));
+        assert_eq!(live_tick_in(d.path(), &eng, t0 + 35_000, Duration::from_secs(60)), 0, "it waits for the rest of the sentence");
+        // Nothing more came: the rest is heard from where the window ended.
+        set_level(d.path(), &[(10, true)]);
+        assert_eq!(live_tick_in(d.path(), &eng, t0 + 50_000, Duration::from_secs(60)), 1);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().last(), Some("5.000 5.000"));
+        assert_eq!(read_live(&sdir)["tracks"]["mic"]["next_seq"], 2);
+        // A silent track asks no engine and is still finished with.
+        update_live(&sdir, &json!({"id": "live-cut", "started_at": t0}), |l| l["tracks"] = json!({})).unwrap();
+        set_level(d.path(), &[(20, false)]);
+        assert_eq!(live_tick_in(d.path(), &eng, t0 + 90_000, Duration::from_secs(60)), 1);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2, "no call for silence");
+        assert_eq!(read_live(&sdir)["tracks"]["mic"]["through_ms"], 20_000);
     }
 
     #[test]

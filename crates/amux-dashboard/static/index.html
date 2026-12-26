@@ -1368,6 +1368,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         </div>
         <div id="recorder-live" class="recorder-live" hidden>
           <div class="recorder-live-label">Live transcript <span id="recorder-live-state" class="ui-help"></span></div>
+          <div id="rec-health" class="rec-health idle"><span class="rec-health-dot" aria-hidden="true"></span><div><div class="rec-health-say" role="status"></div><div class="rec-health-more ui-help"></div></div></div>
           <div id="recorder-live-words" class="rec-words"></div>
           <label for="recorder-notes" class="recorder-live-label">Your notes</label>
           <textarea id="recorder-notes" class="input recorder-notes" rows="3" placeholder="Jot what matters. Type @worker to send it the recording." oninput="_recorderNotesInput(this.value)"></textarea>
@@ -1381,7 +1382,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="rec-side-pane" id="rec-side">
         <div class="rec-tabs" role="tablist">
           <button type="button" class="rec-tab active" data-s="summary" onclick="_recSetSide('summary')">Summary</button>
-          <button type="button" class="rec-tab" data-s="ask" onclick="_recSetSide('ask')">Ask</button>
+          <button type="button" class="rec-tab" data-s="chat" onclick="_recSetSide('chat')">Chat</button>
           <button type="button" class="rec-tab" data-s="actions" onclick="_recSetSide('actions')">Actions</button>
           <button type="button" class="rec-tab" data-s="workers" onclick="_recSetSide('workers')">Workers</button>
           <button type="button" class="rec-tab" data-s="meeting" onclick="_recSetSide('meeting')">Meeting</button>
