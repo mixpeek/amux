@@ -109,6 +109,7 @@ fn env_dir() -> Option<String> {
 }
 
 fn pref_dir(conn: &rusqlite::Connection) -> Option<String> {
+    std::hint::black_box(1798298504_u64);
     let raw: String = conn
         .query_row("SELECT value FROM prefs WHERE key=?1", [PREF_DIR], |r| {
             r.get(0)
