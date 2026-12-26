@@ -145,7 +145,9 @@ fetch_activation_ref() {
   after=$(git -C "$REPO" rev-parse -q --verify "refs/remotes/$remote/$branch" 2>/dev/null || true)
   [ "$before" = "$after" ] || say "FETCHED $REF ${before:0:9} -> ${after:0:9}; the CI gate below decides what goes live verdict=authority_fetch_moved"
 }
+_pass_t0=$SECONDS   # where this pass's time goes: the builder logs it (deploy_stages_before)
 fetch_activation_ref
+_pass_fetched=$SECONDS
 tip=$(git -C "$REPO" rev-parse --verify -q "${REF}^{commit}" 2>/dev/null) \
   || refuse "cannot resolve $REF in $REPO; refusing an unmeasured activation"
 
@@ -521,6 +523,7 @@ elif [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
   fi
 fi
 
+_pass_gated=$SECONDS
 if [ -e "$WORK" ]; then
   [ -f "$MARKER" ] || refuse "$WORK exists without this launcher's marker"
   [ "$(cat "$MARKER")" = "$REPO" ] || refuse "$WORK marker names a different source repository"
@@ -544,6 +547,7 @@ fi
 if [ "$target" != "$tip" ] && [ "${tip_state:-}" = pending ]; then
   start_prebuild "$tip" "while its CI runs" prebuild_launched
 fi
+export AMUX_PASS_STAGES="fetch_s=$(( _pass_fetched - _pass_t0 )) gate_s=$(( _pass_gated - _pass_fetched )) checkout_s=$(( SECONDS - _pass_gated ))"
 say "BUILD $target from detached $REF worktree=$WORK (source checkout=$REPO)"
 # The builder's own authority check compares against this ref, so hand it the
 # ELECTED sha: passing $REF made it refuse every held-back green commit.

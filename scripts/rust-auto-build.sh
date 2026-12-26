@@ -652,6 +652,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 LOCK_HELD=1
 echo $$ > "$LOCK/pid"
+_at_lock=$SECONDS
 
 # RE-READ THE STAMP NOW THAT WE HOLD THE LOCK. The check above ran before the
 # wait, so a build we queued behind may have just installed this very sha —
@@ -804,6 +805,7 @@ overlap_deploy_permitted() {
   return 0
 }
 
+_at_synced=$SECONDS
 if ! overlap_deploy_permitted; then
   # Do not advance the stamp: a later explicit reconciliation must make this
   # exact committed tree eligible again, and the refusal line above is a sweep
@@ -869,6 +871,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" = "1" ]; then
 fi
 
 # Every gate above has run (authority, cooldown, shell defer, overlap).
+_at_permitted=$SECONDS
 # A crates/ commit can still be one that only changed the dashboard. A
 # disk-clear diagnostic run never installs anything, so it never re-stamps.
 [ "$head" != "$last" ] && RESTAMP_CANDIDATE=1
@@ -943,6 +946,9 @@ fi
     echo "== WARN no prebuilt binary for $built_sha after ${_waited}s; compiling here verdict=deploy_prebuilt_timeout"
   fi
   echo "== $(date '+%F %T') building $built_sha (trigger: $head, previous stamp: ${last:-none})"
+  # What stood between the launcher waking and this line. 194 s of it had no name on 2026-12-26:
+  # GitHub's file for 255b664c9 was ready and the deploy had not begun.
+  echo "== deploy stages before the build sha=$built_sha ${AMUX_PASS_STAGES:-launcher=none} lock_s=$_at_lock sync_s=$(( _at_synced - _at_lock )) permit_s=$(( _at_permitted - _at_synced )) restamp_s=$(( SECONDS - _at_permitted )) verdict=deploy_stages_before"
   if [ "$on_main" != "yes" ]; then
     echo "== !! OFF-MAIN: $built_sha is on '$head_ref', which is not contained in main."
     echo "==    Installing it makes it the live build for the WHOLE FLEET within ~5s,"

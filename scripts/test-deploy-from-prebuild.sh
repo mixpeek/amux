@@ -68,6 +68,7 @@ launch
 [ "$(healthy)" = "$A $B " ] && ok "the finished build goes live first, then the newest commit" || bad "went live: $(healthy)"
 [ "$(cat "$COMPILES")" = "$B" ] && ok "nothing is compiled again for the finished one" || bad "compiled: $(cat "$COMPILES")"
 grep -Eq "PREBUILT $A is live push_to_live_s=9[0-9][0-9] counted from the push verdict=deploy_from_prebuild" "$TMP/log" && ok "and the log says so, with push_to_live_s" || bad "no deploy_from_prebuild line"
+grep -Eq "deploy stages before the build sha=$B fetch_s=[0-9]+ gate_s=[0-9]+ checkout_s=[0-9]+ lock_s=[0-9]+ sync_s=[0-9]+ permit_s=[0-9]+ restamp_s=[0-9]+ verdict=deploy_stages_before" "$TMP/log" && ok "and where the time before a build went is logged" || bad "no deploy_stages_before line"
 [ "$("$INSTALL")" = "// three" ] && [ "$(live)" = "$B" ] || bad "the newest is not live at the end"
 
 # 2. The newest is only a restamp past the build: straight to it, one restart.
