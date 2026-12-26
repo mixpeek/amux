@@ -61,12 +61,15 @@
   // Where clicks land, and how far down the page someone got: sent once, when they leave it.
   const heat = el.dataset.heatmap !== 'off', doc = document.documentElement;
   let points = [], deep = 0, was = null, near = [];
-  const reach = () => { deep = Math.max(deep, Math.min(1, (scrollY + innerHeight + 1) / Math.max(1, doc.scrollHeight))); };
+  // Only once the page is all there: in the page head this runs before there is anything to
+  // scroll, and an empty page is "seen to the bottom".
+  const reach = () => { if (document.readyState === 'complete') deep = Math.max(deep, Math.min(1, (scrollY + innerHeight + 1) / Math.max(1, doc.scrollHeight))); };
   const sendHeat = () => {
     if (heat && was && (points.length || deep)) capture('$heatmap', Object.assign({}, was, { $points: points, $scroll_depth: +deep.toFixed(3), $viewport_width: innerWidth, $page_height: doc.scrollHeight }));
     points = []; deep = 0;
   };
   if (heat) {
+    addEventListener('load', reach);
     addEventListener('scroll', reach, { passive: true });
     addEventListener('click', e => {
       if (!e.isTrusted || points.length >= 500 || e.target.closest && e.target.closest('[data-amux-off]')) return;
