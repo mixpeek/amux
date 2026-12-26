@@ -126,6 +126,11 @@ Home list reads its step), and `n_landing` beside `n_considered` in
   `runtime_jobs/release_keeper.rs` asks git which commits at the tip of any
   checkout carry a worker's `Amux-Session` and are not on main, so no terminal
   has to record its checkout. `amux unreleased` and Pipelines read the result.
+  The unit is the checkout, not the worker: on 2026-12-26 194 checkouts of 52 workers held such
+  work, and one live land by a worker with 21 of them hid the other 20. Asking whether the same
+  file contents are on main, by merge or by blob, took 30 s a tip and 236 s a repository on the
+  loaded Mac, so squashed work is recognised by its requests, or dropped by its worker
+  (`amux unreleased drop`).
 
 ## Stage 2: the land hand-off service (owner, 15:42, items 2 to 4)
 

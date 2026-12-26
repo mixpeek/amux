@@ -287,7 +287,7 @@ part of amux owns each gap between two attempts:
 | The server died during a send | the retry is settled from the transcript and the screen | `interrupted_send_settled` |
 | The server died during a queued delivery | requeued; marked when it may be a repeat | `steering_orphan_requeued`, `steering_orphan_requeued_maybe_repeat` |
 | A usage limit, an API error, an account change | the rate-limit sweep, isolated workers included | `auto_resume_queued` |
-| Committed, and no land is carrying it | `release_keeper`, twice for one tip | `unreleased_pass`, `go_on_told` |
+| Committed, and no land is carrying it | `release_keeper`, by checkout: the newest 5, twice for one tip, the next 5 once those are settled | `unreleased_pass`, `go_on_told` |
 
 Dead is not paused, stopped or archived: only a worker that went down by itself is brought
 back. A person's decision ends the chain: a pause, an archive, a stop after the request, or

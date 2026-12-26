@@ -11,6 +11,7 @@
 // Usage: AMUX_CHAOS_BINARY=<amux-server> node e2e/chaos/release-durability.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { startAmux, waitFor, git } from './harness.mjs';
 
 const checks = [];
@@ -76,6 +77,13 @@ try {
   await call('POST', '/api/sessions', { name: named.n, dir: named.wt, provider: 'claude' });
   for (const w of [forgotten, shelved, named]) check(`archived: ${w.n} is archived`, (await call('POST', `/api/sessions/${w.n}/archive`)).status === 200 && asleep(w.n), env(w.n));
 
+  // One worker, two checkouts: the one being landed must not hide the one left behind.
+  const twice = await scratch('two things at once');
+  work(twice, 'fix(first): being landed');
+  const other = { ...twice, wt: twice.wt + '-other', n: twice.n };
+  other.sha = work(other, 'fix(second): left behind');
+  fs.writeFileSync(path.join(amux.home, 'land-pending', 'k-2-' + twice.n), [twice.wt, '', '/q', `002-${process.pid}`, 'origin', 'main', '1', twice.n].join('\n'));
+
   // The machine goes down with all of it.
   for (const e of amux.fakeLog().filter(e => e.event === 'launch')) { try { process.kill(e.pid, 'SIGKILL'); } catch { /* gone */ } }
   await amux.down(); await amux.up();
@@ -92,6 +100,11 @@ try {
   check('left behind: it is not called done', !asleep(left.n));
 
   check('being landed: not told, not called done', heard(moving.n, 'is not released').length === 0 && !asleep(moving.n));
+  const two = heard(twice.n, 'is not released');
+  check('two checkouts: told of the one left behind, not of the one being landed', await within(() => heard(twice.n, 'is not released').length > 0, 60000)
+    && heard(twice.n, 'is not released').every(e => e.text.includes('fix(second)') && !e.text.includes('fix(first)')), two);
+  const drop = spawnSync(path.join(import.meta.dirname, '../../amux'), ['unreleased', 'drop', other.sha.slice(0, 9), 'not', 'wanted'], { encoding: 'utf8', env: { ...process.env, CC_HOME: amux.home, AMUX_HOME: amux.home, AMUX_API: amux.base, AMUX_URL: amux.base, AMUX_SESSION: twice.n } });
+  check('two checkouts: its worker can drop one, and the commit stays', drop.status === 0 && git(other.wt, 'rev-parse', 'HEAD') === other.sha, { out: drop.stdout, err: drop.stderr });
   check('landed: it completes by itself, and says on what proof', await within(() => asleep(landed.n), 120000) && JSON.parse(fs.readFileSync(path.join(amux.home, 'sessions', landed.n + '.meta.json'), 'utf8')).completed?.requests?.[0]?.[0] === landed.msg, env(landed.n));
   check('landed: its agent is gone', await within(() => ![...pids(landed.n)].some(alive), 30000));
   check('cancelled: not told to go on, and it completes', await within(() => asleep(cancelled.n), 60000) && heard(cancelled.n, 'is not released').length === 0, env(cancelled.n));

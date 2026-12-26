@@ -100,10 +100,11 @@ the step is a gap. A guessed message never gives a task:
 | `helper` | a piece the worker handed to a helper |
 
 `parts=asked` is the other way round: every message the owner sent in the last 3 days, with the
-releases it produced and where it stands (`Waiting on you`, `Not started`, `In progress`, `On its
-way`, `Stopped`, `On main`, `Live`, `Answered`, `Closed`). Answered and closed come from the request
+releases it produced and where it stands (`Waiting on you`, `Not started`, `In progress`, `No change`,
+`On its way`, `Stopped`, `On main`, `Live`, `Answered`, `Closed`). Answered and closed come from the request
 ledger (`/api/task-history/requests`). The first three have no change yet, and Upcoming lists them
-under its releases.
+under its releases. `No change` is a message the worker took and ended its turn on with no commit
+that names it: an answer, or work done elsewhere.
 
 **Not recorded:** past generated titles, and which part of a message a task covers.
 

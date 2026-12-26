@@ -197,10 +197,31 @@ pub(crate) fn overview(repos: &[&Repo], live: &HashMap<String, Vec<Live>>, open:
     })
 }
 
+/// Work committed and not sent to land, by checkout: git is asked for it by the release keeper.
+/// `at` is when each was last committed to.
+pub(crate) fn fill_written(overview: &mut Value, measured: bool, at: &[i64], now: i64) {
+    if !measured {
+        return;
+    }
+    if let Some(p) = overview["phases"].as_array_mut().into_iter().flatten().find(|p| p["name"] == json!("written")) {
+        *p = json!({"name": "written", "count": at.len(), "oldest_s": at.iter().min().map(|t| (now - t).max(0))});
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::pipelines_data::Mark;
     use super::*;
+
+    #[test]
+    fn written_work_is_counted_once_git_was_asked_and_never_guessed() {
+        let blank = json!({"phases": [{"name": "written", "count": null, "why_unmeasured": "x"}, {"name": "live", "count": 3}]});
+        let mut v = blank.clone();
+        fill_written(&mut v, false, &[], 100);
+        assert_eq!(v, blank);
+        fill_written(&mut v, true, &[40, 90], 100);
+        assert_eq!(v["phases"], json!([{"name": "written", "count": 2, "oldest_s": 60}, {"name": "live", "count": 3}]));
+    }
 
     #[test]
     fn a_change_is_in_the_phase_its_land_is_in() {

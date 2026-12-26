@@ -14,12 +14,15 @@ python3 - "$BINARY" > "$ARTIFACT_DIR/binary.sha256" <<'PY'
 import hashlib, pathlib, sys
 p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(p.read_bytes()).hexdigest(), p)
 PY
-AMUX_RESTART_BIN="$BINARY" scripts/test-contended.sh -p amux-server --test restart_persistence -- --nocapture 2>&1 | tee "$ARTIFACT_DIR/restart.log"
+# One failing part does not hide the rest: on 2026-12-26 a connector test ended this script
+# for 10 pushes in a row and no scenario below ran. Every part runs, and all failures are named.
+failed=()
+AMUX_RESTART_BIN="$BINARY" scripts/test-contended.sh -p amux-server --test restart_persistence -- --nocapture 2>&1 | tee "$ARTIFACT_DIR/restart.log" || failed+=(restart_persistence)
 # AF-1056: the tmux control-mode client against a PRIVATE tmux server, under the
 # shape that crashed the fleet's server on 2026-10-29 (sessions closing under the
 # client, the client SIGKILLed mid-command). The server must survive every round,
 # or the test names the crash. No TMUX: it must never see the fleet's server.
-env -u TMUX scripts/test-contended.sh -p amux-server --test tmux_control_chaos -- --ignored --nocapture 2>&1 | tee "$ARTIFACT_DIR/tmux-control-chaos.log"
+env -u TMUX scripts/test-contended.sh -p amux-server --test tmux_control_chaos -- --ignored --nocapture 2>&1 | tee "$ARTIFACT_DIR/tmux-control-chaos.log" || failed+=(tmux_control_chaos)
 # Each scenario owns its HOME, port and tmux socket (e2e/chaos/harness.mjs), so
 # they run side by side. Serially they took about 7 of this job's 13 minutes.
 # AMUX_CHAOS_JOBS caps concurrency (default: CPU count, at most 4).
@@ -86,9 +89,9 @@ while (( ${#chaos_pids[@]} )); do chaos_reap; done
 for ((i = 1; i < ${#CHAOS_SCENARIOS[@]}; i += 2)); do
   printf '===== %s =====\n' "${CHAOS_SCENARIOS[i]}"; cat "$ARTIFACT_DIR/${CHAOS_SCENARIOS[i]}.log"
 done
-if (( ${#chaos_failed[@]} )); then echo "chaos scenarios failed: ${chaos_failed[*]}" >&2; exit 1; fi
-python3 scripts/test-orch-pace-scope.py 2>&1 | tee "$ARTIFACT_DIR/scope.log"
-bash scripts/test-orch-pace-proof.sh 2>&1 | tee "$ARTIFACT_DIR/pace.log"
+if (( ${#chaos_failed[@]} )); then failed+=("${chaos_failed[@]}"); fi
+python3 scripts/test-orch-pace-scope.py 2>&1 | tee "$ARTIFACT_DIR/scope.log" || failed+=(orch-pace-scope)
+bash scripts/test-orch-pace-proof.sh 2>&1 | tee "$ARTIFACT_DIR/pace.log" || failed+=(orch-pace-proof)
 python3 - "$BINARY" "$ARTIFACT_DIR/binary.sha256" <<'PY'
 import hashlib, pathlib, sys
 actual=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
@@ -96,4 +99,5 @@ expected=pathlib.Path(sys.argv[2]).read_text().split()[0]
 assert actual == expected, 'tested binary changed while the recovery suite ran'
 print('recovery binary identity: unchanged', actual)
 PY
+if (( ${#failed[@]} )); then echo "recovery parts failed: ${failed[*]}" >&2; exit 1; fi
 printf 'Recovery verification passed; retained artifacts: %s\n' "$ARTIFACT_DIR"

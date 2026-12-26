@@ -35750,9 +35750,11 @@ async fn wake_with_message(state: &AppState, name: &str, headers: &HeaderMap, bo
         return None;
     }
     let msg_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
-    if let Err(repeat) = send_dedup_admit(state, name, &msg_id, text).await {
-        return Some(*repeat);
-    }
+    // The history keeps the person's words; the worker is told when it may have them already.
+    let told = match send_dedup_admit(state, name, &msg_id, text).await {
+        Ok(maybe_repeat) => if maybe_repeat { format!("{MAYBE_REPEAT}\n\n{text}") } else { text.to_string() },
+        Err(repeat) => return Some(*repeat),
+    };
     cfg.remove("CC_ARCHIVED");
     if cfg.write(&env_path(name)).is_err() {
         send_dedup_forget(state, name, &msg_id).await;
@@ -35765,12 +35767,12 @@ async fn wake_with_message(state: &AppState, name: &str, headers: &HeaderMap, bo
             lifecycle_unarchived(state, name).await;
         },
         cmd_hist_record_full(state, name, text, "user", &author, true, DeliveryMeta::direct()),
-        start_until_tmux_answers("api-wake", state, name, text),
+        start_until_tmux_answers("api-wake", state, name, &told),
     );
     // `ok` can also mean it was already up (a shutdown still finishing), and then nothing
     // opened with the message: the prompt nobody took says so.
     let ok = take_launch_prompt(name).is_empty() && ok;
-    let queued = ok || queue_boot_prompt(state, name, text, SendOrigin::Owner).await.0;
+    let queued = ok || queue_boot_prompt(state, name, &told, SendOrigin::Owner).await.0;
     tracing::info!(session = name, ok, queued, %detail, measured = true, n_considered = 1, verdict = "work_woken_with_message",
         "a message to a sleeping terminal opened it on that message");
     let id = send_response_id(name, &msg_id);

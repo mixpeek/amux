@@ -15,7 +15,7 @@ use super::AppState;
 pub(crate) const ASKED_DAYS: i64 = 3;
 
 /// Every word [`standing`] can say, in the order the page lists them.
-pub(crate) const STANDINGS: [&str; 9] = ["Waiting on you", "Not started", "In progress", "On its way", "Stopped", "On main", "Live", "Answered", "Closed"];
+pub(crate) const STANDINGS: [&str; 10] = ["Waiting on you", "Not started", "In progress", "No change", "On its way", "Stopped", "On main", "Live", "Answered", "Closed"];
 
 /// One message the owner sent a worker, with what is recorded about it.
 #[derive(Clone, Debug, Default)]
@@ -39,6 +39,8 @@ pub(crate) struct Asked {
     /// Commits made for it that are not on main and not being landed: what stopped them and
     /// what comes next (`release_keeper`).
     pub held: Option<(String, String)>,
+    /// The worker took it: is it still in that turn? None: no turn began after it.
+    pub turn: Option<bool>,
 }
 
 /// A card made from a message, as a task.
@@ -227,6 +229,13 @@ pub(crate) fn standing(a: &Asked, tasks: usize, made: &[(&Value, &str)]) -> (&'s
     if a.queued {
         return ("Not started", "in the worker's queue".into());
     }
+    // Being asked and answered in words is not "Not started": on 2026-12-26 that was said of 460
+    // of 1,001 messages, most of them taken and finished.
+    match a.turn {
+        Some(true) => return ("In progress", "the worker is on it, and no commit yet".into()),
+        Some(false) if a.card.is_none() => return ("No change", "the worker took it and ended its turn; no commit names it".into()),
+        _ => {}
+    }
     if tasks > 0 {
         return ("In progress", "a task, and no commit yet".into());
     }
@@ -235,6 +244,27 @@ pub(crate) fn standing(a: &Asked, tasks: usize, made: &[(&Value, &str)]) -> (&'s
 
 fn changes(n: usize) -> String {
     if n == 1 { "1 change".into() } else { format!("{n} changes") }
+}
+
+/// When each worker last began a turn, and last ended one.
+pub(crate) async fn turns(state: &AppState, workers: Vec<String>) -> anyhow::Result<HashMap<String, (i64, i64)>> {
+    state.store.read_async(move |c| {
+        let mut st = c.prepare("SELECT COALESCE(MAX(ts),0) FROM (SELECT ts FROM session_events WHERE session=?1 AND type='session.native_status' \
+            AND json_extract(data,'$.event')=?2 ORDER BY ts DESC LIMIT 1)")?;
+        let mut out = HashMap::new();
+        for w in workers {
+            let mut last = |event: &str| st.query_row(rusqlite::params![w, event], |r| r.get::<_, f64>(0)).map(|t| t as i64);
+            let t = (last("UserPromptSubmit")?, last("Stop")?);
+            out.insert(w, t);
+        }
+        Ok(out)
+    }).await
+}
+
+/// Did a turn begin after a message sent at `at`, and is it still going? A message typed into a
+/// running turn is taken when that turn ends.
+pub(crate) fn turn_for(at: i64, (began, ended): (i64, i64)) -> Option<bool> {
+    (began >= at - 5 || ended > at).then_some(began > ended)
 }
 
 /// One message with everything it produced.
@@ -339,6 +369,10 @@ mod tests {
         assert_eq!(standing(&a, 1, &[]).0, "In progress");
         assert_eq!(standing(&Asked { queued: true, ..a.clone() }, 1, &[]).0, "Not started", "the title is of what the worker did before it");
         assert_eq!(standing(&Asked { ledger: Some(("answered".into(), "replied: yes".into())), ..a.clone() }, 1, &[]).0, "Answered");
+        assert_eq!(standing(&Asked { turn: Some(true), ..a.clone() }, 0, &[]).0, "In progress");
+        assert_eq!(standing(&Asked { turn: Some(false), ..a.clone() }, 1, &[]).0, "No change", "a title of finished work is not work under way");
+        assert_eq!(standing(&Asked { turn: Some(false), queued: true, ..a.clone() }, 0, &[]).0, "Not started", "the turn that ended was of something else");
+        assert_eq!((turn_for(100, (90, 95)), turn_for(100, (101, 95)), turn_for(100, (101, 120)), turn_for(100, (90, 120))), (None, Some(true), Some(false), Some(false)));
         let (up, live) = (release("a", "active", &[], ""), release("b", "live", &[], ""));
         assert_eq!(standing(&a, 1, &[(&live, "cited"), (&up, "cited")]).0, "On its way", "one of its changes is still moving");
         assert_eq!(standing(&a, 1, &[(&live, "cited")]).0, "Live");

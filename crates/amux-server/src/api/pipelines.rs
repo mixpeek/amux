@@ -1147,6 +1147,9 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         out["overview"] = changes::overview(&picked, &live, &open, &changes::Scope {
             wants: &|w| cx.wants(w), groups: &|w| cx.workers.groups(w), name: &|w| cx.workers.current(w).to_string(), now, midnights: &midnights, by: &filter.by,
         });
+        let left = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&crate::config::amux_home())).await.unwrap_or_default();
+        let waiting: Vec<i64> = left.workers.iter().filter(|u| !u.landing && u.landed_as.is_none() && cx.wants(&u.worker)).filter_map(|u| u.commits.first()).map(|c| c.at).collect();
+        changes::fill_written(&mut out["overview"], left.measured, &waiting, now);
     }
     if filter.part("lands") {
         out["truncated"] = json!(found > filter.offset + rows.len());
@@ -1252,14 +1255,19 @@ async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
     }
     let metas: HashMap<String, serde_json::Map<String, Value>> = tokio::task::spawn_blocking(move || workers.into_iter().map(|w| { let m = super::session_verbs::load_meta(&w); (w, m) }).collect())
         .await.unwrap_or_default();
+    let turns = trail::turns(state, metas.keys().cloned().collect()).await.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_turns_unread", "whether workers took their messages could not be read");
+        HashMap::new()
+    });
     for a in &mut asks {
         a.ledger = said.remove(&format!("MSG-{}", a.id));
+        a.turn = turns.get(&a.worker).and_then(|t| trail::turn_for(a.at, *t));
     }
     // What was committed for a request and left behind stays in sight past the window, until it
     // is live or its request is closed.
     let left = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&crate::config::amux_home())).await.unwrap_or_default();
     let mut held: HashMap<String, (String, String)> = HashMap::new();
-    for u in left.workers.iter().filter(|u| !u.landing && cx.wants(&u.worker)) {
+    for u in left.workers.iter().filter(|u| !u.landing && u.landed_as.is_none() && cx.wants(&u.worker)) {
         for m in u.requests() {
             held.insert(m.to_string(), (format!("{} commit(s) by {} are not on main: {}", u.commits.len(), u.worker, u.blocker), u.next.clone()));
         }

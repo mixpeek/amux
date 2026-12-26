@@ -5,6 +5,7 @@ on:
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/**', 'e2e/chaos/**', '.github/workflows/harness-recovery.yml']
   pull_request:
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/**', 'e2e/chaos/**', '.github/workflows/harness-recovery.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

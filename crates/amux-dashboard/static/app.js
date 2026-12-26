@@ -105910,7 +105910,7 @@ async function _pipePrioSet(kind, id, state) {
   }
 }
 // ── By message: one row for each thing the owner asked, with all it produced ──
-const _PIPE_STAND = { 'Waiting on you': 'waiting', 'Not started': 'idle', 'In progress': 'active', 'On its way': 'active', Stopped: 'blocked', 'On main': 'active', Live: 'active', Answered: 'idle', Closed: 'idle' };
+const _PIPE_STAND = { 'Waiting on you': 'waiting', 'Not started': 'idle', 'In progress': 'active', 'No change': 'idle', 'On its way': 'active', Stopped: 'blocked', 'On main': 'active', Live: 'active', Answered: 'idle', Closed: 'idle' };
 // A release named anywhere on the page opens as the lists open theirs, so one Back returns here.
 const _pipeOpenLink = (p, r) => '<a class="pipe-act pipe-rl-open" href="' + esc(_pipeHref(p, r)) + '" data-land="' + esc(r.id) + '" data-title="' + esc(_pipeTitle(r)) + '" data-repo="' + esc(r.repo || '') + '" onclick="event.preventDefault();event.stopPropagation();_pipeOpenAt(\'' + p.kind + '\',this)">' + esc(_pipeTitle(r)) + '</a>';
 function _pipeOpenAt(kind, el) {

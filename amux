@@ -14565,11 +14565,17 @@ PY
 # cmd_unreleased: this worker's commits that are not on main, what stopped them and what
 # comes next. The same record the release keeper and Pipelines read.
 cmd_unreleased() {
-  case "${1:-}" in -h|--help) echo "Usage: amux unreleased [<worker>] [--json]   commits not on main, what stopped them, what is next"; return 0 ;; esac
+  case "${1:-}" in
+    -h|--help) echo "Usage: amux unreleased [<worker>] [--json]   commits not on main by checkout, what stopped them, what is next"
+               echo "       amux unreleased drop <sha> <why>      settle work that is on main under another name, or not wanted; nothing is deleted"; return 0 ;;
+    drop) [ -n "${2:-}" ] && [ -n "${*:3}" ] || die "usage: amux unreleased drop <sha> <why>" ;;
+  esac
+  local drop="" why=""
+  if [ "${1:-}" = drop ]; then drop="$2"; why="${*:3}"; set --; fi
   local json=0 who="${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-}}" a
   for a in "$@"; do case "$a" in --json) json=1 ;; *) who="$a" ;; esac; done
-  AMUX_API="$AMUX_API" JSON="$json" WHO="$who" python3 - <<'PY'
-import json, os, ssl, sys, time, urllib.parse, urllib.request
+  AMUX_API="$AMUX_API" JSON="$json" WHO="$who" DROP="$drop" WHY="$why" STORE="${AMUX_HOME:-$HOME/.amux}/unreleased-dropped.json" python3 - <<'PY'
+import json, os, ssl, sys, tempfile, time, urllib.parse, urllib.request
 ctx = ssl._create_unverified_context()
 url = os.environ["AMUX_API"].rstrip("/") + "/api/requests/unreleased?worker=" + urllib.parse.quote(os.environ["WHO"])
 try:
@@ -14582,6 +14588,24 @@ if not d.get("measured"):
     sys.exit("amux unreleased: not measured: " + str(d.get("why_unmeasured")))
 age = int((time.time() - d["measured_at"]) / 60)
 rows = d["unreleased"]
+want = os.environ["DROP"]
+if want:
+    # Only work this worker made: the tip of one of its checkouts, by the sha the list shows.
+    hit = [r["commits"][0] for r in rows if len(want) >= 7 and r["commits"][0]["sha"].startswith(want)]
+    if len(hit) != 1:
+        sys.exit(f"amux unreleased: {want} is not the first commit of one of your checkouts below; nothing dropped")
+    path = os.environ["STORE"]
+    try:
+        seen = json.load(open(path))
+    except FileNotFoundError:
+        seen = {}
+    seen[hit[0]["sha"]] = {"reason": os.environ["WHY"], "by": os.environ["WHO"] or "owner", "at": int(time.time())}
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w") as f:
+        json.dump(seen, f, indent=1)
+    os.replace(tmp, path)
+    print(f"dropped {hit[0]['sha'][:9]} {hit[0]['subject']}: its commits and checkout are untouched")
+    sys.exit(0)
 print(f"{sum(len(r['commits']) for r in rows)} commit(s) not on main, read {age} min ago")
 for r in rows:
     print(f"\n{r['worker']}  {r['repo']}\n  stopped by: {r['blocker']}\n  next: {r['next']}")

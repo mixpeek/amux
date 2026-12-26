@@ -15,6 +15,14 @@
 //! left and what stopped it, and `amux unreleased` shows it the same at any time. It lands its own work: this
 //! job starts no land, edits no checkout, and approves nothing.
 //!
+//! THE UNIT IS THE CHECKOUT (2026-12-26). The first version kept one row a worker, and that day
+//! one worker held 301 such commits in dozens of checkouts: one live land hid all of them, and
+//! each new commit started the count again. Now each checkout has its own tip, land, blocker and
+//! count. A worker at rest is told its newest few, and the next few once those are settled.
+//! Work whose every request the same worker landed later under other names is shown as
+//! probably landed and nobody is told. `amux unreleased drop <sha> "<why>"` settles work that
+//! is not wanted, whether or not it names a request.
+//!
 //! Told twice for the same tip and still idle, it is left alone: then the blocker and the
 //! next action stand in Pipelines (`run/unreleased.json`, read by `pipelines_trail`) until
 //! the work is live or its requests are closed (`amux requests close`).
@@ -53,7 +61,10 @@ const TELL_MAX: u32 = 2;
 const PER_PASS: usize = 3;
 /// Off with 0: a scratch terminal whose work is proven done stays open.
 pub(crate) const COMPLETE_KEY: &str = "AMUX_WORK_COMPLETE";
-const GIT_BUDGET: Duration = Duration::from_secs(60);
+/// Checkouts named in one message.
+const PER_MESSAGE: usize = 5;
+/// Nobody waits for this pass. On 2026-12-26 a busy disk made `git worktree list` take 37 s.
+const GIT_BUDGET: Duration = Duration::from_secs(240);
 
 /// One commit of a worker's that is not on main.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -76,6 +87,9 @@ pub(crate) struct Unreleased {
     /// Tracked files changed and not committed in that checkout. None: not read.
     pub uncommitted: Option<usize>,
     pub landing: bool,
+    /// The commit on main that probably carries this work under another name.
+    #[serde(default)]
+    pub landed_as: Option<String>,
     pub blocker: String,
     pub next: String,
     #[serde(default)]
@@ -137,29 +151,67 @@ pub(crate) fn heads(porcelain: &str) -> Vec<(PathBuf, String)> {
     }).collect()
 }
 
-const FORMAT: &str = "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2c)%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2c)";
+const FORMAT: &str = "--format=%H%x1f%P%x1f%ct%x1f%s%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2c)%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2c)";
 
-/// Commits by worker, newest first, without those whose subject is on main already.
-pub(crate) fn by_worker(log: &str, on_main: &HashSet<&str>) -> BTreeMap<String, Vec<Unlanded>> {
-    let mut out: BTreeMap<String, Vec<Unlanded>> = BTreeMap::new();
-    for l in log.lines() {
-        let f: Vec<&str> = l.split('\x1f').collect();
-        let [sha, at, subject, worker, requests] = f[..] else { continue };
-        let worker = worker.split(',').next().unwrap_or("").trim();
-        if worker.is_empty() || on_main.contains(subject) {
-            continue;
+/// One line of [`FORMAT`]: its parents and the commit.
+fn commit_line(l: &str) -> Option<(Vec<&str>, Unlanded)> {
+    let f: Vec<&str> = l.split('\x1f').collect();
+    let [sha, parents, at, subject, worker, requests] = f[..] else { return None };
+    let requests = requests.split([',', ' ']).map(str::trim).filter(|r| r.starts_with("MSG-")).map(String::from).collect();
+    Some((parents.split_whitespace().collect(), Unlanded { sha: sha.into(), at: at.parse().unwrap_or(0), subject: subject.into(),
+        worker: worker.split(',').next().unwrap_or("").trim().into(), requests }))
+}
+
+/// Unlanded commits by the checkout they stand in and who made them, newest first. A commit
+/// under several tips counts once, for the newest of them.
+pub(crate) fn by_checkout(log: &str, trees: &[(PathBuf, String)], on_main: &HashSet<&str>) -> Vec<(PathBuf, Vec<Unlanded>)> {
+    let all: HashMap<String, (Vec<&str>, Unlanded)> = log.lines().filter_map(commit_line).map(|c| (c.1.sha.clone(), c)).collect();
+    let mut heads: Vec<&(PathBuf, String)> = trees.iter().filter(|t| all.contains_key(&t.1)).collect();
+    // The land gate checks a copy of a worker's commit in a checkout of its own.
+    let copy = |p: &Path| p.components().any(|c| c.as_os_str() == "land-gate");
+    heads.sort_by_key(|(path, head)| (copy(path), std::cmp::Reverse(all[head].1.at), path.clone()));
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out = Vec::new();
+    for (path, head) in heads {
+        let mut by: BTreeMap<&str, Vec<Unlanded>> = BTreeMap::new();
+        let mut next = vec![head.as_str()];
+        while let Some(sha) = next.pop() {
+            let Some((parents, c)) = all.get(sha) else { continue };
+            if !seen.insert(&c.sha) {
+                continue;
+            }
+            next.extend(parents.iter().copied());
+            if parents.len() < 2 && !c.worker.is_empty() && !on_main.contains(c.subject.as_str()) {
+                by.entry(&c.worker).or_default().push(c.clone());
+            }
         }
-        let requests = requests.split([',', ' ']).map(str::trim).filter(|r| r.starts_with("MSG-")).map(String::from).collect();
-        out.entry(worker.into()).or_default().push(Unlanded { sha: sha.into(), at: at.parse().unwrap_or(0), subject: subject.into(), worker: worker.into(), requests });
-    }
-    for v in out.values_mut() {
-        v.sort_by_key(|c| std::cmp::Reverse(c.at));
+        for mut v in by.into_values() {
+            v.sort_by_key(|c| std::cmp::Reverse(c.at));
+            out.push((path.clone(), v));
+        }
     }
     out
 }
 
+/// Did this worker land every request this work names, after making it? Then it probably went
+/// out under other names (22 commits squashed into one, say). Returns the commit on main.
+pub(crate) fn landed_as(work: &[Unlanded], main: &HashMap<(String, String), (i64, String)>) -> Option<String> {
+    let newest = work.first()?;
+    let requests: BTreeSet<&String> = work.iter().flat_map(|c| &c.requests).collect();
+    let mut last = None;
+    for r in requests {
+        let (at, sha) = main.get(&(newest.worker.clone(), r.clone()))?;
+        if *at < newest.at {
+            return None;
+        }
+        last = Some(sha.clone());
+    }
+    last
+}
+
 /// The last thing a worker's land said, when it is about this work: (when, words).
-fn last_land(logs: &Path, worker: &str) -> Option<(i64, String)> {
+/// With several checkouts under way, only a log that names a commit of this one is its own.
+fn last_land(logs: &Path, worker: &str, of: Option<&[Unlanded]>) -> Option<(i64, String)> {
     // `<UTC time>-<worker>-detached.log`; the time has no dash, so the name is exact.
     let tail = format!("-{worker}-detached.log");
     let name = std::fs::read_dir(logs).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok())
@@ -167,19 +219,31 @@ fn last_land(logs: &Path, worker: &str) -> Option<(i64, String)> {
     let path = logs.join(name);
     let at = std::fs::metadata(&path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     let text = crate::api::pipelines_trail::tail(&path, 64 << 10).ok()?;
+    if of.is_some_and(|cs| !cs.iter().any(|c| text.contains(&c.sha[..c.sha.len().min(9)]) || text.contains(&c.subject))) {
+        return None;
+    }
     let said = text.lines().rev().find_map(|l| l.strip_prefix("amux land:")).unwrap_or("").trim();
     Some((at, said.chars().take(300).collect()))
 }
 
-/// Is a land of this worker's under way? A record in `land-pending` names it on line 8 and
-/// its process at the end of the ticket on line 4.
-fn landing(home: &Path, worker: &str) -> bool {
-    crate::api::work::landing_count(home, worker) > 0
-        || std::fs::read_dir(home.join("land-pending")).into_iter().flatten().flatten().any(|e| {
-            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
-            let l: Vec<&str> = text.lines().map(str::trim).collect();
-            l.get(7) == Some(&worker) && l[3].rsplit('-').next().and_then(|p| p.parse::<i32>().ok()).is_some_and(super::shell_detached::pid_alive)
-        })
+/// The checkouts this worker has a live land in. An empty path is one that does not say where:
+/// `locks/detached` has the worker on line 1 and the checkout on line 3, `land-pending` the
+/// checkout on line 1, its process at the end of the ticket on line 4 and the worker on line 8.
+fn landing_in(home: &Path, worker: &str) -> HashSet<PathBuf> {
+    let alive = |pid: Option<&str>| pid.and_then(|p| p.parse::<i32>().ok()).is_some_and(super::shell_detached::pid_alive);
+    let files = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| {
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        (e.file_name().to_string_lossy().into_owned(), text.lines().map(|l| l.trim().to_string()).collect::<Vec<_>>())
+    });
+    let detached = files(home.join("locks").join("detached")).filter(|(name, l)| l.first().is_some_and(|w| w == worker) && alive(Some(name.as_str())))
+        .map(|(_, l)| l.get(2).cloned().unwrap_or_default());
+    let queued = files(home.join("land-pending")).filter(|(_, l)| l.get(7).is_some_and(|w| w == worker) && alive(l[3].rsplit('-').next()))
+        .map(|(_, l)| l[0].clone());
+    detached.chain(queued).map(|d| real(Path::new(&d))).collect()
+}
+
+fn real(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// What stopped it, and what comes next, in words for a person and for the worker.
@@ -196,32 +260,56 @@ pub(crate) fn blocker(newest_commit: i64, land: Option<&(i64, String)>, landing:
     }
 }
 
-pub(crate) fn words(u: &Unreleased) -> String {
-    let asked: Vec<&str> = u.requests().into_iter().collect();
-    let of = if asked.is_empty() { String::new() } else { format!(" for {}", asked.join(", ")) };
-    let list: Vec<String> = u.commits.iter().take(12).map(|c| format!("- {} {}", &c.sha[..c.sha.len().min(9)], c.subject)).collect();
-    let more = u.commits.len().saturating_sub(12);
-    let more = if more > 0 { format!("\n- and {more} more") } else { String::new() };
-    let place = u.checkout.as_deref().map(|c| format!("\n\nCheckout: {c}")).unwrap_or_default();
-    let dirty = match u.uncommitted {
-        Some(n) if n > 0 => format!(" It also has {n} changed file(s) that are not committed: they may be the rest of this work."),
-        _ => String::new(),
+pub(crate) fn words(units: &[&Unreleased], more: usize) -> String {
+    let asked: BTreeSet<&str> = units.iter().flat_map(|u| u.requests()).collect();
+    let of = if asked.is_empty() { String::new() } else { format!(" for {}", asked.into_iter().collect::<Vec<_>>().join(", ")) };
+    let one = |u: &&Unreleased| {
+        let list: Vec<String> = u.commits.iter().take(12).map(|c| format!("- {} {}", &c.sha[..c.sha.len().min(9)], c.subject)).collect();
+        let rest = u.commits.len().saturating_sub(12);
+        let rest = if rest > 0 { format!("\n- and {rest} more") } else { String::new() };
+        let place = u.checkout.as_deref().map(|c| format!("Checkout: {c}\n")).unwrap_or_default();
+        let dirty = match u.uncommitted {
+            Some(n) if n > 0 => format!("\nIt also has {n} changed file(s) that are not committed: they may be the rest of this work."),
+            _ => String::new(),
+        };
+        format!("{place}What stopped it: {}.\n{}{rest}{dirty}", u.blocker, list.join("\n"))
     };
-    let n = u.commits.len();
+    let n: usize = units.iter().map(|u| u.commits.len()).sum();
+    let places = if units.len() > 1 { format!(" in {} checkouts", units.len()) } else { String::new() };
+    let more = if more > 0 { format!("\n\n{more} more checkout(s) of yours hold older work; `amux unreleased` lists them.") } else { String::new() };
     // Facts and a tool, not a procedure (owner, 2026-12-26: "give more tooling to the agents
     // rather than create rails"): how to go on is the worker's to decide.
     format!(
-        "[amux] Your work{of} is not released: {n} commit(s) are not on main and nothing is landing them. What stopped it: {}.\n\n{}{more}{place}{dirty}\n\n\
+        "[amux] Your work{of} is not released: {n} commit(s){places} are not on main and nothing is landing them.\n\n{}{more}\n\n\
          Background jobs you were waiting for have ended. `amux unreleased` shows this again with what is current. Go on from this work rather than starting it over; \
-         sent again unchanged, it stops at the same place. If it is not wanted any more: `amux requests close MSG-<id> \"<why>\"`.",
-        u.blocker, list.join("\n")
+         sent again unchanged, it stops at the same place. If it is on main under another name, or not wanted any more: `amux unreleased drop <sha> \"<why>\"`. \
+         A whole request: `amux requests close MSG-<id> \"<why>\"`.",
+        units.iter().map(one).collect::<Vec<_>>().join("\n\n")
     )
+}
+
+/// What to tell a worker now, newest first. Nothing while something it was told lately is
+/// still there: it is given the next few when those are settled.
+pub(crate) fn to_tell<'a>(units: &[&'a Unreleased], now: i64, settled: i64) -> Vec<&'a Unreleased> {
+    if units.iter().any(|u| u.told > 0 && !u.landing && u.landed_as.is_none() && now - u.told_at < AGAIN_S) {
+        return Vec::new();
+    }
+    let mut v: Vec<&Unreleased> = units.iter().copied().filter(|u| due(u, now, settled)).collect();
+    v.sort_by_key(|u| std::cmp::Reverse(u.commits.first().map_or(0, |c| c.at)));
+    v.truncate(PER_MESSAGE);
+    v
+}
+
+/// Work settled by hand (`amux unreleased drop`), by the commit at its tip.
+fn dropped(home: &Path) -> HashSet<String> {
+    let v: serde_json::Value = std::fs::read(home.join("unreleased-dropped.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
 /// Is this worker due to be told about this tip?
 pub(crate) fn due(u: &Unreleased, now: i64, settled: i64) -> bool {
     let newest = u.commits.first().map_or(i64::MAX, |c| c.at);
-    !u.landing && now - newest >= settled && u.told < TELL_MAX && (u.told == 0 || now - u.told_at >= AGAIN_S)
+    !u.landing && u.landed_as.is_none() && now - newest >= settled && u.told < TELL_MAX && (u.told == 0 || now - u.told_at >= AGAIN_S)
 }
 
 /// Requests closed by hand. None when the ledger is there and cannot be read.
@@ -260,26 +348,42 @@ async fn repos(home: &Path) -> Vec<PathBuf> {
 /// Everything in one repository that a worker committed and main does not have.
 async fn survey(home: &Path, repo: &Path) -> Option<Vec<Unreleased>> {
     let trees = heads(&git(repo, &["worktree", "list", "--porcelain"]).await?);
-    let main = git(repo, &["log", "origin/main", "--since=30.days", "--format=%s"]).await?;
-    let on_main: HashSet<&str> = main.lines().collect();
+    let main = git(repo, &["log", "origin/main", "--since=30.days", FORMAT]).await?;
+    let main: Vec<Unlanded> = main.lines().filter_map(commit_line).map(|c| c.1).collect();
+    let on_main: HashSet<&str> = main.iter().map(|c| c.subject.as_str()).collect();
+    // Newest first, so the first to name a request is the last that landed for it.
+    let mut landed: HashMap<(String, String), (i64, String)> = HashMap::new();
+    for c in &main {
+        for r in &c.requests {
+            landed.entry((c.worker.clone(), r.clone())).or_insert_with(|| (c.at, c.sha.clone()));
+        }
+    }
     let since = format!("--since={SINCE_DAYS}.days");
     let tips: BTreeSet<&str> = trees.iter().map(|t| t.1.as_str()).filter(|h| !h.bytes().all(|b| b == b'0')).collect();
-    let mut args = vec!["log", since.as_str(), "--no-merges", FORMAT];
+    let mut args = vec!["log", since.as_str(), FORMAT];
     args.extend(tips);
     args.extend(["--not", "origin/main"]);
     let log = git(repo, &args).await?;
+    let work = by_checkout(&log, &trees, &on_main);
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (_, c) in &work {
+        *places.entry(c[0].worker.clone()).or_default() += 1;
+    }
+    let mut lands: HashMap<String, HashSet<PathBuf>> = HashMap::new();
     let mut out = Vec::new();
-    for (worker, commits) in by_worker(&log, &on_main) {
-        let checkout = commits.iter().find_map(|c| trees.iter().find(|t| t.1 == c.sha)).map(|t| t.0.clone());
-        let uncommitted = match &checkout {
-            Some(c) => git(c, &["status", "--porcelain", "--untracked-files=no"]).await.map(|s| s.lines().count()),
-            None => None,
+    for (checkout, commits) in work {
+        let worker = commits[0].worker.clone();
+        let landing = lands.entry(worker.clone()).or_insert_with(|| landing_in(home, &worker));
+        let landing = landing.contains(Path::new("")) || landing.contains(&real(&checkout));
+        let landed_as = landed_as(&commits, &landed);
+        let only = places[&worker] == 1;
+        let land = last_land(&home.join("logs").join("land"), &worker, (!only).then_some(&commits[..]));
+        let (blocker, next) = match &landed_as {
+            Some(sha) => (format!("nothing: its requests were landed later, as {}", &sha[..sha.len().min(9)]), "compare it with that commit; drop it if nothing is missing".into()),
+            None => blocker(commits[0].at, land.as_ref(), landing),
         };
-        let landing = landing(home, &worker);
-        let land = last_land(&home.join("logs").join("land"), &worker);
-        let (blocker, next) = blocker(commits[0].at, land.as_ref(), landing);
-        out.push(Unreleased { worker, repo: repo.to_string_lossy().into_owned(), checkout: checkout.map(|c| c.to_string_lossy().into_owned()),
-            commits, uncommitted, landing, blocker, next, told: 0, told_at: 0 });
+        out.push(Unreleased { worker, repo: repo.to_string_lossy().into_owned(), checkout: Some(checkout.to_string_lossy().into_owned()),
+            commits, uncommitted: None, landing, landed_as, blocker, next, told: 0, told_at: 0 });
     }
     Some(out)
 }
@@ -320,22 +424,41 @@ pub(crate) async fn pass(state: &AppState, home: &Path) -> Vec<String> {
     let (before, closed) = (read(home), closed(home));
     let told: HashMap<(String, String), (u32, i64)> = before.workers.iter().map(|u| ((u.worker.clone(), u.tip().to_string()), (u.told, u.told_at))).collect();
     // Cancelled by hand: every request the work names is closed.
-    found.retain(|u| { let r = u.requests(); r.is_empty() || !r.iter().all(|m| closed.contains(*m)) });
+    let dropped = dropped(home);
+    found.retain(|u| { let r = u.requests(); (r.is_empty() || !r.iter().all(|m| closed.contains(*m))) && !u.commits.iter().take(1).any(|c| dropped.contains(&c.sha)) });
     let now = crate::config::now_f64();
-    let mut said = Vec::new();
     for u in &mut found {
         (u.told, u.told_at) = told.get(&(u.worker.clone(), u.tip().to_string())).copied().unwrap_or_default();
         if u.told >= TELL_MAX && !u.landing {
             u.next = format!("told {} times and it did not go on: open {} and decide", u.told, u.worker);
+        } else if !u.landing && u.landed_as.is_none() && !sv::has_config(&u.worker) {
+            u.next = format!("{} is not a worker here any more: give this checkout to one, or drop it", u.worker);
         }
-        if said.len() >= PER_PASS || !due(u, now as i64, settled_s()) || !sv::has_config(&u.worker) || !sv::auto_resume_enabled(&u.worker) || !at_rest(state, &u.worker, now).await {
+    }
+    let mut said = Vec::new();
+    let names: BTreeSet<String> = found.iter().map(|u| u.worker.clone()).collect();
+    for name in names {
+        let own: Vec<&Unreleased> = found.iter().filter(|u| u.worker == name).collect();
+        let mut tell: Vec<Unreleased> = to_tell(&own, now as i64, settled_s()).into_iter().cloned().collect();
+        let more = own.iter().filter(|u| !u.landing && u.landed_as.is_none()).count().saturating_sub(tell.len());
+        if tell.is_empty() || said.len() >= PER_PASS || !sv::has_config(&name) || !sv::auto_resume_enabled(&name) || !at_rest(state, &name, now).await {
             continue;
         }
-        let newest = u.commits[0].at as f64;
-        if crate::api::request_keeper::go_on(state, &u.worker, &format!("land:{}:{}", &u.tip()[..u.tip().len().min(12)], u.told + 1), &words(u), newest).await {
-            u.told += 1;
-            u.told_at = now as i64;
-            said.push(u.worker.clone());
+        for u in &mut tell {
+            if let Some(c) = &u.checkout {
+                u.uncommitted = git(Path::new(c), &["status", "--porcelain", "--untracked-files=no"]).await.map(|s| s.lines().count());
+            }
+        }
+        let first = &tell[0];
+        let key = format!("land:{}:{}", &first.tip()[..first.tip().len().min(12)], first.told + 1);
+        let newest = first.commits[0].at as f64;
+        if crate::api::request_keeper::go_on(state, &name, &key, &words(&tell.iter().collect::<Vec<_>>(), more), newest).await {
+            for t in &tell {
+                if let Some(u) = found.iter_mut().find(|u| u.worker == name && u.tip() == t.tip()) {
+                    (u.told, u.told_at, u.uncommitted) = (t.told + 1, now as i64, t.uncommitted);
+                }
+            }
+            said.push(name);
         }
     }
     for u in found.iter().filter(|u| crate::api::work::is_work(&u.worker)) {
@@ -344,10 +467,13 @@ pub(crate) async fn pass(state: &AppState, home: &Path) -> Vec<String> {
             sv::update_meta(&u.worker, &[(WORK_REPO_KEY, serde_json::json!(u.repo))]);
         }
     }
-    let unlanded: HashSet<String> = found.iter().map(|u| u.worker.clone()).collect();
+    let unlanded: HashSet<String> = found.iter().filter(|u| u.landed_as.is_none()).map(|u| u.worker.clone()).collect();
     said.extend(finish_scratch(state, home, &unlanded, PER_PASS - said.len().min(PER_PASS), now).await);
     let landing = found.iter().filter(|u| u.landing).count();
-    tracing::info!(workers = found.len(), landing, told = ?said, repos = repos.len(), unread = repos.len() - read_ok, took_ms = started.elapsed().as_millis() as u64,
+    let renamed = found.iter().filter(|u| u.landed_as.is_some()).count();
+    let nobody = found.iter().filter(|u| !u.landing && !sv::has_config(&u.worker)).count();
+    let given_up = found.iter().filter(|u| u.told >= TELL_MAX && !u.landing && u.landed_as.is_none()).count();
+    tracing::info!(checkouts = found.len(), landing, renamed, given_up, nobody, told = ?said, repos = repos.len(), unread = repos.len() - read_ok, took_ms = started.elapsed().as_millis() as u64,
         measured = true, n_considered = found.iter().map(|u| u.commits.len()).sum::<usize>(), verdict = "unreleased_pass", "looked for commits that are not on main and not being landed");
     write(home, &Record { measured_at: now as i64, measured: true, n_considered: found.len(), workers: found });
     said
@@ -386,10 +512,24 @@ pub(crate) fn open_words(open: &[(String, String)], next: Option<&str>) -> Strin
     let list: Vec<String> = open.iter().take(10).map(|(id, text)| format!("- {id} \"{}\"", text.chars().take(120).collect::<String>())).collect();
     let list = if list.is_empty() { String::new() } else { format!("\n\nNo commit on main cites these and they are not closed:\n\n{}", list.join("\n")) };
     let next = next.map(|n| format!("\n\nYou said next: \"{n}\". Nothing of yours is running.")).unwrap_or_default();
+    if open.is_empty() {
+        return format!("[amux] Every request of yours is live, answered or closed, and your last turn ended on a step you had not taken.{next}\n\n\
+            If that step is still wanted, take it. If it is not, say so and end: this terminal then shuts down by itself.");
+    }
     format!("[amux] You are at rest and your work is not finished.{list}{next}\n\n\
         `amux requests --open` and `amux unreleased` show what is current. A request that needed no commit is closed with what happened: \
         `amux requests close MSG-<id> \"<result>\"`; one that landed without being cited: `amux requests close --sha <commit> MSG-<id> \"<result>\"`. \
         If you need the owner, end on the question.")
+}
+
+/// Was one of these requests closed by hand after the worker's last turn ended? Then what
+/// that turn said it would do next was settled with it.
+pub(crate) fn closed_since(closes: &serde_json::Value, how: &[(String, String)], ended: f64) -> bool {
+    how.iter().any(|(id, _)| {
+        let c = &closes[id.trim_start_matches("MSG-")];
+        let c = if c.is_null() { &closes[id.as_str()] } else { c };
+        c["at"].as_f64().is_some_and(|at| at > ended)
+    })
 }
 
 const TOLD_OPEN_KEY: &str = "told_open";
@@ -398,7 +538,7 @@ const TOLD_OPEN_KEY: &str = "told_open";
 async fn finish_scratch(state: &AppState, home: &Path, unlanded: &HashSet<String>, mut may_tell: usize, now: f64) -> Vec<String> {
     let mut told = Vec::new();
     for name in sv::all_lane_names() {
-        if !crate::api::work::is_work(&name) || unlanded.contains(&name) || landing(home, &name) || !at_rest(state, &name, now).await {
+        if !crate::api::work::is_work(&name) || unlanded.contains(&name) || !landing_in(home, &name).is_empty() || !at_rest(state, &name, now).await {
             continue;
         }
         let events = state.store.read().ok().map(|c| crate::api::native_status::history(&c, &name)).unwrap_or_default();
@@ -421,9 +561,17 @@ async fn finish_scratch(state: &AppState, home: &Path, unlanded: &HashSet<String
             continue;
         }
         let Some(ledger) = crate::api::sessions_legacy::owner_requests_now(state.clone(), name.clone(), 7.0).await else { continue };
-        let next = left.map(|l| l.text);
-        match (standing(&ledger), &next) {
-            (Standing::Wait, None) => {}
+        let at = standing(&ledger);
+        let mut next = left.map(|l| l.text);
+        if let Standing::Done(how) = &at {
+            let closes: serde_json::Value = std::fs::read(home.join("requests-closed.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            if closed_since(&closes, how, ended) {
+                next = None;
+            }
+        }
+        match (at, &next) {
+            // On its way to live, or not read: neither says the work stopped.
+            (Standing::Wait, _) => {}
             (Standing::Done(how), None) => {
                 let on = crate::environment::resolve(crate::environment::Scope::Lane(&name), COMPLETE_KEY)
                     .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
@@ -477,13 +625,60 @@ mod tests {
         Unlanded { sha: "56152f90bdd5".into(), at, subject: "feat(tabs): one Host tab".into(), worker: "w".into(), requests: vec!["MSG-165329".into()] }
     }
 
+    fn line(sha: &str, parents: &str, at: i64, subject: &str, worker: &str, requests: &str) -> String {
+        [sha, parents, &at.to_string(), subject, worker, requests].join("\x1f")
+    }
+
     #[test]
-    fn commits_are_told_apart_by_who_made_them_and_what_is_on_main() {
-        let log = "aaa\x1f10\x1ffeat: a\x1fre-doing\x1fMSG-1, MSG-2\nbbb\x1f20\x1ffeat: b\x1fre-doing\x1f\nccc\x1f30\x1ffeat: landed\x1fre-doing\x1fMSG-3\nddd\x1f5\x1ffeat: hand\x1f\x1f\n";
-        let got = by_worker(log, &HashSet::from(["feat: landed"]));
-        assert_eq!(got.len(), 1, "a commit with no worker is nobody's");
-        assert_eq!(got["re-doing"].iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), ["bbb", "aaa"], "newest first, without what landed under another sha");
-        assert_eq!(got["re-doing"][1].requests, ["MSG-1", "MSG-2"]);
+    fn work_is_kept_by_checkout_so_one_land_does_not_hide_the_rest() {
+        let log = [line("c3", "c2", 30, "feat: tabs 2", "w", "MSG-1, MSG-2"), line("c2", "m0", 20, "feat: tabs 1", "w", ""), line("d1", "m0", 25, "fix: icons", "w", ""),
+            line("e2", "c2", 28, "feat: by a peer", "peer", ""), line("f1", "m0", 40, "feat: landed", "w", "MSG-3"), line("g1", "m0", 50, "feat: hand", "", ""),
+            line("h1", "c3 d1", 60, "Merge", "w", "")].join("\n");
+        let tree = |p: &str, h: &str| (PathBuf::from(p), h.to_string());
+        let trees = [tree("/old", "c2"), tree("/x/land-gate/w", "c3"), tree("/tabs", "c3"), tree("/icons", "d1"), tree("/peer", "e2"), tree("/landed", "f1"), tree("/hand", "g1")];
+        let got = by_checkout(&log, &trees, &HashSet::from(["feat: landed"]));
+        let read: Vec<(&str, &str, Vec<&str>)> = got.iter().map(|(p, c)| (p.to_str().unwrap(), c[0].worker.as_str(), c.iter().map(|c| c.sha.as_str()).collect())).collect();
+        assert_eq!(read, [("/tabs", "w", vec!["c3", "c2"]), ("/peer", "peer", vec!["e2"]), ("/icons", "w", vec!["d1"])],
+            "each commit once, under its newest tip; not the gate's copy, what landed, or what no worker made");
+        assert_eq!(got[0].1[0].requests, ["MSG-1", "MSG-2"]);
+        let merged = by_checkout(&log, &[tree("/m", "h1")], &HashSet::new());
+        assert_eq!(merged[0].1.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), ["c3", "d1", "c2"], "both sides of a merge, without the merge");
+    }
+
+    #[test]
+    fn work_whose_every_request_landed_later_is_not_told_again() {
+        let main = |r: &str, at: i64| ((String::from("w"), r.to_string()), (at, "abc".to_string()));
+        let work = [Unlanded { requests: vec!["MSG-1".into()], ..commit(20) }, Unlanded { requests: vec!["MSG-2".into()], ..commit(10) }];
+        assert_eq!(landed_as(&work, &HashMap::from([main("MSG-1", 30), main("MSG-2", 30)])).as_deref(), Some("abc"));
+        assert_eq!(landed_as(&work, &HashMap::from([main("MSG-1", 30)])), None, "one request is still out");
+        assert_eq!(landed_as(&work, &HashMap::from([main("MSG-1", 15), main("MSG-2", 30)])), None, "that landed before this was made");
+        assert_eq!(landed_as(&[Unlanded { requests: vec![], ..commit(1) }], &HashMap::new()), None, "work that names no request proves nothing");
+    }
+
+    #[test]
+    fn many_checkouts_are_told_a_few_at_a_time() {
+        let now = 1_000_000;
+        let mut all: Vec<Unreleased> = (0..8).map(|i| Unreleased { commits: vec![commit(now - SETTLED_S - i)], ..Default::default() }).collect();
+        assert_eq!(to_tell(&all.iter().collect::<Vec<_>>(), now, SETTLED_S).len(), PER_MESSAGE);
+        (all[0].told, all[0].told_at) = (1, now - 60);
+        assert!(to_tell(&all.iter().collect::<Vec<_>>(), now, SETTLED_S).is_empty(), "it is still busy with what it was told");
+        all[0].landing = true;
+        assert_eq!(to_tell(&all.iter().collect::<Vec<_>>(), now, SETTLED_S).len(), PER_MESSAGE, "that one is on its way, so the next few");
+        all[1].landed_as = Some("abc".into());
+        (all[1].told, all[1].told_at) = (1, now - 60);
+        assert_eq!(to_tell(&all.iter().collect::<Vec<_>>(), now, SETTLED_S).len(), PER_MESSAGE, "one that landed under another name is settled too");
+        assert!(to_tell(&all.iter().collect::<Vec<_>>(), now, SETTLED_S).iter().all(|u| u.landed_as.is_none()));
+    }
+
+    #[test]
+    fn a_land_is_known_by_its_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let (locks, tabs) = (home.path().join("locks/detached"), home.path().join("tabs"));
+        for d in [&locks, &tabs] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(locks.join(std::process::id().to_string()), format!("w\n/log\n{}\n", tabs.display())).unwrap();
+        std::fs::write(locks.join("1.requeue"), "w\n143\n").unwrap();
+        assert_eq!(landing_in(home.path(), "w"), HashSet::from([real(&tabs)]));
+        assert!(landing_in(home.path(), "other").is_empty());
     }
 
     #[test]
@@ -513,8 +708,8 @@ mod tests {
     #[test]
     fn the_worker_reads_what_is_left_what_stopped_it_and_what_not_to_do() {
         let u = Unreleased { commits: vec![commit(1)], uncommitted: Some(3), checkout: Some("/w/wt".into()), blocker: "its last land stopped: x".into(), ..Default::default() };
-        let w = words(&u);
-        for part in ["MSG-165329", "56152f90b feat(tabs): one Host tab", "3 changed file(s)", "/w/wt", "stopped: x", "amux unreleased", "rather than starting it over"] {
+        let w = words(&[&u], 2);
+        for part in ["MSG-165329", "56152f90b feat(tabs): one Host tab", "3 changed file(s)", "/w/wt", "stopped: x", "amux unreleased", "rather than starting it over", "amux unreleased drop", "2 more checkout(s)"] {
             assert!(w.contains(part), "{part}: {w}");
         }
     }
@@ -547,5 +742,16 @@ mod tests {
         for part in ["MSG-7 \"fix the nav\"", "You said next: \"Next I'll rerun the tests.\"", "amux requests close", "end on the question"] {
             assert!(w.contains(part), "{part}: {w}");
         }
+        let w = open_words(&[], Some("Next I'll rerun the tests."));
+        assert!(w.contains("Every request of yours is live") && w.contains("rerun the tests") && !w.contains("not finished"), "{w}");
+    }
+
+    #[test]
+    fn a_step_named_before_the_request_was_closed_is_settled_with_it() {
+        let how = [("MSG-7".to_string(), "closed not wanted".to_string()), ("MSG-8".to_string(), "live".to_string())];
+        let closes = serde_json::json!({"7": {"reason": "not wanted", "at": 200}, "9": {"at": 900}});
+        assert!(closed_since(&closes, &how, 100.0));
+        assert!(!closed_since(&closes, &how, 300.0), "closed in the turn that then named another step");
+        assert!(!closed_since(&serde_json::json!({}), &how, 0.0), "what went live says nothing about the next step");
     }
 }
