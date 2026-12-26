@@ -687,7 +687,7 @@ def crate_pkgs(tree):
 # leaves them to CI unless the change edits the binary itself, and says so.
 SLOW_BINARIES = [b for b in os.environ.get(
     "AMUX_LAND_GATE_SLOW_BINARIES",
-    "diagnostic_contract,restart_persistence,dead_pub_api,move_bundle,public_links,board_api").split(",") if b]
+    "diagnostic_contract,restart_persistence,move_bundle,public_links,board_api").split(",") if b]
 
 
 def readers(tree, pkgs, crate_dir, sub):
@@ -946,7 +946,7 @@ def rust_filter(files, pkgs, tree=None):
 CONTRACT_BINARY = re.compile(os.environ.get(
     "AMUX_LAND_GATE_CONTRACT_BINARIES",
     r"guard|audit|contract|completeness|declared|exist|allowlist|route_table|legacy|dashboard_|schema_fixtures|inv_tags|"
-    r"public_identifiers|dockerfile|method_not_allowed|trailing_slash|health_alias|timestamp_units"))
+    r"public_identifiers|dead_pub|dockerfile|method_not_allowed|trailing_slash|health_alias|timestamp_units"))
 
 
 def integration_binaries(tree, crate_dir, stems):
