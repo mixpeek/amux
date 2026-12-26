@@ -3720,6 +3720,15 @@ pub(crate) fn since_last_start_banner(clean: &str) -> &str {
     }
 }
 
+/// How many of these lines are above Gemini's newest start banner, told from prose by
+/// the logo it is drawn beside. The "⠙ Resuming session..." shown while it starts stays
+/// there: read as work going on, it kept the first message after a model change in the
+/// input box for good (2026-12-26). Only spinners are ignored there; a question above
+/// the banner still counts.
+fn above_gemini_banner(lines: &[&str]) -> usize {
+    lines.iter().rposition(|l| l.trim_start().strip_prefix("▝▜▄").is_some_and(|r| r.trim_start().starts_with("Gemini CLI v"))).unwrap_or(0)
+}
+
 pub(crate) fn detect_claude_status(raw_output: &str) -> String {
     if raw_output.is_empty() {
         return String::new();
@@ -3777,7 +3786,7 @@ pub(crate) fn detect_claude_status(raw_output: &str) -> String {
     // started Codex worker was "active" until its logo scrolled away, and its
     // start prompt waited out the 10 minute steering deadline (amux Cloud
     // e2e, 2026-10-18).
-    let glyph_lines = if codex_state == Some(false) { &lines[n..] } else { &lines[n.saturating_sub(30)..] };
+    let glyph_lines = if codex_state == Some(false) { &lines[n..] } else { &lines[n.saturating_sub(30).max(above_gemini_banner(&lines))..] };
     for l in glyph_lines.iter().rev() {
         let s = l.trim();
         if is_prompt_line(s) {
@@ -21810,7 +21819,9 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     // config gave a Gemini worker Claude's 15 s (2026-12-17).
     let running = meta_str(&load_meta(name), "launched_provider");
     let running = if running.is_empty() { provider_of(&cfg) } else { running };
-    let tries = if running == "claude" { 30 } else { 8 };
+    // Codex runs its hooks before it goes (3 s each when this server is slow), so
+    // 4 s ended it in the middle of that (2026-12-26).
+    let tries = match running.as_str() { "claude" => 30, "codex" => 20, _ => 8 };
     for _ in 0..tries {
         sleep_ms(500).await;
         let out = tmux_capture(name, 10).await;
@@ -21820,6 +21831,21 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
         if at_shell_prompt(&strip_ansi(&out)) || pane_has_live_child(name).await == Some(false) {
             sleep_terminal(name).await;
             return (true, "stopped".into());
+        }
+    }
+    // Codex's own screens (the command center, "open in another app") take no /exit
+    // and leave on Ctrl-C; at its prompt two of them are the same as /exit.
+    if running == "codex" {
+        for _ in 0..2 {
+            send_key(name, "C-c").await;
+            sleep_ms(400).await;
+        }
+        for _ in 0..6 {
+            if pane_has_live_child(name).await == Some(false) {
+                sleep_terminal(name).await;
+                return (true, "stopped (Ctrl-C)".into());
+            }
+            sleep_ms(500).await;
         }
     }
     // The agent did not act on /exit. Say so before the hard kill: a stop that
@@ -21844,8 +21870,10 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            if !pid.is_empty() {
-                let _ = run_cmd("pkill", &["-9", "-P", &pid], OP_TIMEOUT).await;
+            if let Ok(pid) = pid.parse() {
+                let ended = kill_pane_jobs(pid).await;
+                tracing::info!(session = name, ended, measured = true, n_considered = ended, verdict = "stop_jobs_killed",
+                    "a worker's program was ended with everything it had started in its terminal");
             }
         }
     }
@@ -21856,6 +21884,25 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     }
     sleep_terminal(name).await;
     (true, "stopped (hard-kill)".into())
+}
+
+/// Ends what a pane's shell runs: each child AND the process group it leads. The
+/// agent is a grandchild (`sh -c "... codex ..."`), and killing the child alone left
+/// Codex running with no terminal and its conversation locked, so the next start
+/// said "This conversation is open in another app" (2026-12-26). Returns how many
+/// children there were.
+async fn kill_pane_jobs(shell: i32) -> usize {
+    let Some(out) = run_cmd("pgrep", &["-P", &shell.to_string()], OP_TIMEOUT).await else { return 0 };
+    let kids: Vec<i32> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).filter(|p| *p > 1).collect();
+    #[cfg(unix)]
+    for kid in &kids {
+        // SAFETY: plain signals. A child that leads no group has none by its number (ESRCH).
+        unsafe {
+            libc::kill(-*kid, libc::SIGKILL);
+            libc::kill(*kid, libc::SIGKILL);
+        }
+    }
+    kids.len()
 }
 
 /// A stopped worker's terminal needs no process: it writes the screen and
@@ -40680,8 +40727,12 @@ async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &s
     // A person chose this model or effort. Sent as amux's own it was refused by every
     // isolated worker, and so each switch in a Home terminal restarted it (2026-12-25).
     let (sent, msg) = send_text(state, name, cmd, true, SendOrigin::Owner).await;
-    tracing::info!(session = name, cmd, sent, result = %msg, "hot config: delivered");
-    if !sent {
+    // Claude Code can answer /model with a question of its own. Its dialog stands where
+    // the input box was, so the send could not see the command leave and said it had not:
+    // the switch became a restart, which closed the dialog with "Kept model" (2026-12-26).
+    let asked = !sent && config_switch_confirm_key(&tmux_capture(name, 40).await).is_some();
+    tracing::info!(session = name, cmd, sent, asked, result = %msg, "hot config: delivered");
+    if !sent && !asked {
         return HotOutcome::Failed(msg);
     }
     // send_text says exactly "sent" only when the keys landed and Enter was
@@ -40689,7 +40740,7 @@ async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &s
     // (steering) …", "sent (auto-woke)", "sent (waiting for in-flight boot)")
     // means delivery is deferred, so there is nothing to confirm yet — and
     // claiming a verdict we cannot see is what rule 4 forbids.
-    if msg != "sent" {
+    if msg != "sent" && !asked {
         spawn_switch_confirm_watcher(name);
         return HotOutcome::Queued;
     }
@@ -66203,5 +66254,49 @@ mod fast_start_and_send_tests {
         let short = PaneLook::parse("w", "7 1 2 1\nold\na\nb\n").unwrap();
         assert_eq!((short.dead, short.lines(15)), (true, "old\na\nb".to_string()));
         assert!(PaneLook::parse("w", "can't find pane").is_none());
+    }
+
+    #[test]
+    fn a_gemini_that_resumed_is_not_working_because_its_start_spinner_is_above_the_banner() {
+        let banner = " ▝▜▄     Gemini CLI v0.74.1\n   ▝▜▄\n  ▗▟▀    Authenticated with gemini-api-key /auth\n ▝▀\n";
+        let idle = " > Reply with only the number.\n✦ 729162\n Shift+Tab to accept edits\n >   Type your message or @path/to/file\n workspace (/directory)   sandbox\n ~/w   no sandbox\n";
+        let spin = "⠙ Resuming session...\n  Executing Hook: python3 native-status.py gemini\n";
+        assert_ne!(detect_claude_status(&format!("{spin}{banner}{idle}")), "active");
+        // Still starting, with nothing drawn under it, and a turn that runs now: both are work.
+        assert_eq!(detect_claude_status(&format!("{banner}{spin}")), "active");
+        assert_eq!(detect_claude_status(&format!("{banner}⠙ Thinking... (esc to cancel, 9s)\n{idle}")), "active");
+        // A reply that names the program is no banner.
+        assert_eq!(detect_claude_status("⠙ Thinking... (esc to cancel, 9s)\n✦ This is Gemini CLI v0.74.1\n"), "active");
+    }
+
+    /// The tree a Codex worker has: the pane's shell, `sh -c` as a job of its own, and
+    /// the agent under that. Killing the shell's child alone left the agent running.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hard_stop_ends_the_agent_under_the_shells_child_too() {
+        use std::io::{BufRead, BufReader};
+        let mut shell = std::process::Command::new("bash")
+            .args(["-c", "set -m; sh -c 'sleep 300 & echo $!; wait' & wait; echo gone; read _"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(shell.stdout.take().unwrap()).lines();
+        let agent: i32 = out.next().unwrap().unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(agent, 0) == 0 };
+        assert!(alive());
+        assert_eq!(kill_pane_jobs(shell.id() as i32).await, 1);
+        for _ in 0..100 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "the agent outlived the stop");
+        assert_eq!(out.next().unwrap().unwrap(), "gone", "the pane's own shell goes on");
+        let _ = shell.kill();
+        let _ = shell.wait();
     }
 }
