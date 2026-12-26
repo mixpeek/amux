@@ -5521,8 +5521,62 @@ pub(crate) fn transcript_evidence(name: &str) -> (Option<String>, Option<u64>) {
 /// takes its answer. A walk slower than 250 ms logs
 /// `transcript_conversation_scan_slow`.
 pub(crate) fn find_conversation_jsonl(projects: &Path, conv_id: &str) -> Option<PathBuf> {
+    find_conversation_jsonl_in(projects, conv_id, conversation_hits()).0
+}
+
+fn conversation_hits() -> &'static ConversationHits {
     static HITS: std::sync::OnceLock<ConversationHits> = std::sync::OnceLock::new();
-    find_conversation_jsonl_in(projects, conv_id, HITS.get_or_init(Default::default)).0
+    HITS.get_or_init(Default::default)
+}
+
+/// Where a conversation's transcript is, as far as is known without waiting.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Transcript {
+    At(PathBuf),
+    /// A walk in the last [`WALK_SPEAKS_FOR`] did not see it.
+    Gone,
+    /// A walk is running; ask again later.
+    Looking,
+}
+
+/// How long one walk answers for a conversation it did not see.
+const WALK_SPEAKS_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// [`find_conversation_jsonl`] for a caller with a page to draw. A walk of 17,011
+/// project dirs took 15 s here on 2026-12-26, and each conversation whose
+/// transcript is gone had one of its own, so one worker's Artifacts took 36 s.
+/// This one never walks: it starts a walk behind the caller, one at a time.
+pub(crate) fn conversation_jsonl_now(projects: &Path, conv_id: &str) -> Transcript {
+    conversation_jsonl_now_in(projects, conv_id, conversation_hits())
+}
+
+fn conversation_jsonl_now_in(projects: &Path, conv_id: &str, hits: &'static ConversationHits) -> Transcript {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if conv_id.is_empty() || conv_id.contains('/') || conv_id.contains("..") {
+        return Transcript::Gone;
+    }
+    if let Some(p) = hits.get(projects, conv_id) {
+        return Transcript::At(p);
+    }
+    if hits.seen.lock().is_ok_and(|s| s.get(projects).is_some_and(|w| w.started.elapsed() < WALK_SPEAKS_FOR)) {
+        return Transcript::Gone;
+    }
+    static BEHIND: AtomicBool = AtomicBool::new(false);
+    if !BEHIND.swap(true, Ordering::AcqRel) {
+        /// Cleared however the thread ends, so a panic cannot stop every later walk.
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                BEHIND.store(false, Ordering::Release);
+            }
+        }
+        let (projects, conv_id) = (projects.to_path_buf(), conv_id.to_string());
+        std::thread::spawn(move || {
+            let _done = Done;
+            find_conversation_jsonl_in(&projects, &conv_id, hits);
+        });
+    }
+    Transcript::Looking
 }
 
 /// What the last walk of each projects dir saw.
@@ -60525,6 +60579,30 @@ mod steer_freeze_tests {
         assert!(!find_conversation_jsonl_in(projects, "c19", &hits).1, "one nobody asked for is known too");
         std::fs::write(projects.join("-p1/late.jsonl"), "{}").unwrap();
         assert_eq!(find_conversation_jsonl_in(projects, "late", &hits), (Some(projects.join("-p1/late.jsonl")), true), "a new one is found");
+    }
+
+    /// 2026-12-26: one worker's Artifacts took 36 s, a walk of 17,011 dirs for
+    /// each conversation whose transcript was gone.
+    #[test]
+    fn a_page_never_waits_for_the_walk_and_one_walk_answers_for_every_gone_conversation() {
+        let d = tempfile::tempdir().unwrap();
+        let projects = d.path();
+        std::fs::create_dir_all(projects.join("-p")).unwrap();
+        std::fs::write(projects.join("-p/here.jsonl"), "{}").unwrap();
+        let hits: &'static ConversationHits = Box::leak(Box::default());
+        let held = hits.walking.lock().unwrap();
+        assert_eq!(conversation_jsonl_now_in(projects, "here", hits), Transcript::Looking, "it answers while a walk cannot even start");
+        drop(held);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while conversation_jsonl_now_in(projects, "here", hits) == Transcript::Looking && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(conversation_jsonl_now_in(projects, "here", hits), Transcript::At(projects.join("-p/here.jsonl")));
+        let walked = hits.seen.lock().unwrap()[projects].started;
+        for i in 0..50 {
+            assert_eq!(conversation_jsonl_now_in(projects, &format!("gone{i}"), hits), Transcript::Gone);
+        }
+        assert_eq!(hits.seen.lock().unwrap()[projects].started, walked, "fifty gone conversations, no other walk");
     }
 
     #[test]

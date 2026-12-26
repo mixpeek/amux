@@ -87744,7 +87744,7 @@ function _artRender(where) {
       && (!q || (a.name + ' ' + a.path + ' ' + (a.workers || []).join(' ')).toLowerCase().includes(q)));
     const partial = st.resp && st.resp.complete === false;
     count.textContent = (shown.length === base.length ? base.length + (base.length === 1 ? ' artifact' : ' artifacts') : shown.length + ' of ' + base.length)
-      + (partial ? ' · still looking' : '') + (st.resp?.truncated ? ' · newest ' + rows.length : '');
+      + (partial ? ' · still looking' : '') + (st.resp?.truncated ? ' · the newest from each worker' : '');
     count.title = partial ? (st.resp.incomplete_because || []).join('; ') : '';
     const list = shown.slice(0, _ART_RENDER_CAP);
     key = 'rows:' + where + ':' + list.map(a => a.address + '@' + a.modified).join('|');

@@ -299,6 +299,35 @@ fn collect(
     }
 }
 
+/// How many of each group's rows to keep when all of them do not fit: a group
+/// smaller than an even share keeps everything, and the rest split what it left.
+fn fair_shares(sizes: &[usize], room: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|&i| sizes[i]);
+    let (mut left, mut out) = (room, vec![0; sizes.len()]);
+    for (n, &i) in order.iter().enumerate() {
+        out[i] = sizes[i].min(left / (order.len() - n));
+        left -= out[i];
+    }
+    out
+}
+
+/// The newest rows of each worker, of Craft and of the built-in apps, at most
+/// `room` in all, keeping their order. On 2026-12-26 one worker's 2,000 rendered
+/// frames were the newest files on the Mac and nobody else had a row.
+fn keep_fairly(rows: &mut Vec<Value>, room: usize) {
+    let whose = |r: &Value| format!("{} {}", r["source"] == "app", r["workers"]);
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
+    for r in rows.iter() {
+        *groups.entry(whose(r)).or_default() += 1;
+    }
+    let shares = fair_shares(&groups.values().copied().collect::<Vec<_>>(), room);
+    for (n, share) in groups.values_mut().zip(shares) {
+        *n = share;
+    }
+    rows.retain(|r| groups.get_mut(&whose(r)).is_some_and(|n| if *n > 0 { *n -= 1; true } else { false }));
+}
+
 fn reply(scope: &str, days: u64, c: Collected, records: Vec<Value>, unread: Vec<&'static str>) -> Value {
     let mut out: Vec<Value> = Vec::new();
     for (path, row) in &c.rows {
@@ -326,7 +355,9 @@ fn reply(scope: &str, days: u64, c: Collected, records: Vec<Value>, unread: Vec<
     out.sort_by_key(|r| std::cmp::Reverse(r["modified"].as_u64().unwrap_or(0)));
     let total = out.len();
     let truncated = total > MAX_ROWS;
-    out.truncate(MAX_ROWS);
+    if truncated {
+        keep_fairly(&mut out, MAX_ROWS);
+    }
     let mut why: Vec<String> = Vec::new();
     if let Some(w) = c.folder_why {
         why.push(format!("folder walk stopped at its {}", w.replace('_', " ")));
@@ -421,6 +452,23 @@ pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_workers_newest_files_do_not_push_out_everybody_elses() {
+        assert_eq!(fair_shares(&[5000, 3, 900, 0], 1000), [499, 3, 498, 0]);
+        assert_eq!(fair_shares(&[2, 1], 10), [2, 1]);
+        assert_eq!(fair_shares(&[], 10), Vec::<usize>::new());
+        let row = |who: &[&str], source: &str, n: usize| json!({"workers": who, "source": source, "modified": n});
+        let mut rows: Vec<Value> = (0..50).map(|n| row(&["videos"], "folder", 1000 - n)).collect();
+        rows.extend((0..5).map(|n| row(&[], "folder", 500 - n)));
+        rows.push(row(&[], "app", 100));
+        keep_fairly(&mut rows, 12);
+        let of = |who: Value, source: &str| rows.iter().filter(|r| r["workers"] == who && r["source"] == source).map(|r| r["modified"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(of(json!(["videos"]), "folder"), [1000, 999, 998, 997, 996, 995], "its newest");
+        assert_eq!(of(json!([]), "folder").len(), 5, "every Craft file");
+        assert_eq!(of(json!([]), "app"), [100]);
+        assert!(rows.windows(2).all(|w| w[0]["modified"].as_u64() >= w[1]["modified"].as_u64()), "still newest first");
+    }
 
     #[test]
     fn a_workers_conversations_are_found_without_reading_every_turn() {

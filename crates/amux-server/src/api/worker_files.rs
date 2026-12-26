@@ -34,7 +34,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::session_verbs::{load_meta, meta_str, parse_env, project_name, session_jsonl_path};
+use super::session_verbs::{load_meta, meta_str, parse_env, project_name, session_jsonl_path, Transcript};
 use super::AppState;
 
 const EDIT_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit"];
@@ -663,15 +663,15 @@ fn read_from(path: &Path, offset: u64, files: &mut BTreeMap<String, FileRec>) ->
 }
 
 /// Where a conversation's transcript is: the worker's own project dirs first,
-/// then any project (the walk `find_conversation_jsonl` caches).
-fn locate(chome: &Path, bases: &[String], conv: &str) -> Option<PathBuf> {
+/// then any project, as far as is known without waiting for a walk of them all.
+fn locate(chome: &Path, bases: &[String], conv: &str) -> Transcript {
     for base in bases {
         let cand = chome.join("projects").join(project_name(base)).join(format!("{conv}.jsonl"));
         if cand.is_file() {
-            return Some(cand);
+            return Transcript::At(cand);
         }
     }
-    super::session_verbs::find_conversation_jsonl(&chome.join("projects"), conv)
+    super::session_verbs::conversation_jsonl_now(&chome.join("projects"), conv)
 }
 
 pub(crate) struct ScanResult {
@@ -719,17 +719,21 @@ pub(crate) fn scan_within(home: &Path, name: &str, conversations: BTreeSet<Strin
                     continue;
                 }
                 let found = if current.as_ref().and_then(|p| p.file_stem()).and_then(|s| s.to_str()) == Some(conv.as_str()) {
-                    current.clone()
+                    current.clone().map_or(Transcript::Gone, Transcript::At)
                 } else {
                     locate(&chome, &bases, conv)
                 };
                 match found {
-                    Some(p) => {
+                    Transcript::At(p) => {
                         idx.missing.remove(conv);
                         TranscriptRec { path: p.to_string_lossy().into_owned(), offset: 0 }
                     }
-                    None => {
+                    Transcript::Gone => {
                         idx.missing.insert(conv.clone(), now);
+                        continue;
+                    }
+                    Transcript::Looking => {
+                        complete = false;
                         continue;
                     }
                 }
