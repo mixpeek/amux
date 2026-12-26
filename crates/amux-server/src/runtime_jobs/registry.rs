@@ -113,6 +113,7 @@ pub mod ids {
     pub const COMMIT_MENTION_NOTES: &str = "commit-mention-notes";
     pub const SELF_ADOPT: &str = "self-adoption";
     pub const TUNNEL: &str = "tunnel-relay";
+    pub const MODEL_RELAY: &str = "model-relay";
     pub const BROWSER_REAPER: &str = "browser-idle-reaper";
     pub const IDLE_REAPER: &str = "idle-worker-reaper";
     pub const COMPUTER_REAPER: &str = "computer-sandbox-reaper";
@@ -201,6 +202,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::COMMIT_MENTION_NOTES,
     ids::SELF_ADOPT,
     ids::TUNNEL,
+    ids::MODEL_RELAY,
     ids::BROWSER_REAPER,
     ids::COMPUTER_REAPER,
     ids::IDLE_REAPER,
@@ -701,6 +703,25 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/browser/status"),
+    },
+    Doc {
+        id: ids::MODEL_RELAY,
+        name: "Model relay for sealed workers",
+        purpose: "Listens on a loopback port of its own and carries a sealed worker's model calls, adding the key the worker never sees. Without it no sealed worker has a model, so it starts again 5 seconds after it ends. Registered only where workers are sealed (AMUX_CUSTOMER_ISOLATION=enforce); counts are under customer_isolation in /api/contract/counters.",
+        env: &[
+            EnvControl {
+                var: "AMUX_MODEL_RELAY",
+                effect: "off hands sealed workers the model key itself, as before the relay",
+                off: Some("off"),
+            },
+            EnvControl {
+                var: "AMUX_MODEL_RELAY_PORT",
+                effect: "its port; the server's port + 100 when unset",
+                off: None,
+            },
+        ],
+        pref: None,
+        detail: Some("/api/contract/counters"),
     },
     Doc {
         id: ids::TUNNEL,
