@@ -1,40 +1,52 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  m:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 200
+    permissions: { contents: read }
+    strategy: { fail-fast: false, matrix: { kind: [deploy, libtest], machine: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true; sudo fallocate -l 12G /swap2; sudo chmod 600 /swap2; sudo mkswap /swap2 >/dev/null; sudo swapon /swap2
+          sudo apt-get install -yq lld >/dev/null
+          export CARGO_TARGET_DIR=$HOME/t K=${{ matrix.kind }}
+          lscpu | grep "Model name" | sed 's/^/CPU /'
+          # the linker x86-64 machines and Macs have an equal of; GNU ld takes 330 s on this test binary
+          printf '#!/bin/bash\nr=$1; shift\ncase " $* " in *" --crate-name amux_server "*) exec "$r" "$@" -Clink-arg=-fuse-ld=lld ;; esac\nexec "$r" "$@"\n' > $HOME/w; chmod +x $HOME/w; export RUSTC_WRAPPER=$HOME/w
+          if [ $K = deploy ]; then WHAT="build -p amux-server --profile deploy"; else WHAT="test --no-run -p amux-server --lib"; fi
+          S=crates/amux-server/src/api
+          run() { local n=$1 t=$(date +%s) rc=0; /usr/bin/time -f "%U %S" -o tm cargo $WHAT > b.log 2>&1 || rc=$?
+            echo "RESULT $K $n rc=$rc secs=$(( $(date +%s) - t )) cpu=$(awk 'END{printf "%d",$1+$2}' tm)"; [ $rc = 0 ] || { grep -E "^error" -A9 b.log | head -60; }; }
+          cat > /tmp/e.py <<'PY'
+          import re,sys,glob
+          S="crates/amux-server/src/api/"; what,n=sys.argv[1],sys.argv[2]
+          orig=open("scratch/orig.rs").read(); prod=orig[:orig.index("\nmod tests {")]
+          names=re.findall(r"(?m)^(?:async )?fn (\w+)[^\n]*\{$",prod); names=[x for x in names if names.count(x)==1]
+          name=names[int(what[1:])*97%len(names)]
+          for p in [S+"session_verbs.rs"]+sorted(glob.glob(S+"session_verbs/part_*.rs")):
+              s=open(p).read(); s=re.sub(r" std::hint::black_box\(\d+_u64\);","",s); m=re.search(r"(?m)^(?:pub\(super\) )?(?:async )?fn %s\b[^\n]*\{$"%name,s)
+              if not m: continue
+              if what[0]=="f": s=s[:m.end()]+" std::hint::black_box(%s_u64);"%n+s[m.end():]
+              else:
+                  i=m.start()
+                  while True:      # above the item's own comments and attributes
+                      j=s.rfind("\n",0,i-1)+1
+                      if s[j:i].startswith(("//","#[")): i=j
+                      else: break
+                  s=s[:i]+"// one more line %s\n"%n+s[i:]
+              open(p,"w").write(s); print("  ",what,name,p.split("/")[-1])
+          PY
+          N=0; e() { N=$((N+1)); python3 /tmp/e.py $1 $N; run $2-$1; }
+          mkdir -p /tmp/parts; mv $S/session_verbs/part_*.rs /tmp/parts/; cp $S/session_verbs.rs /tmp/parts/main.rs; cp scratch/orig.rs $S/session_verbs.rs
+          run whole-cold; for f in f1 f2 f3 f4 f5; do e $f whole; done; e c1 whole; e c3 whole
+          cp /tmp/parts/main.rs $S/session_verbs.rs; cp /tmp/parts/part_*.rs $S/session_verbs/
+          run parts-first; for f in f1 f2 f3 f4 f5; do e $f parts; done; e c1 parts; e c3 parts
+          if [ $K = libtest ]; then curl -fsSL https://get.nexte.st/latest/linux-arm | tar zxf - -C ~/.cargo/bin; sudo apt-get install -yq tmux >/dev/null
+            git checkout -q -- $S; cargo nextest run -p amux-server --lib --no-fail-fast -E 'test(/^api::session_verbs/) | test(/^api::account_switch/)' 2>&1 | grep -E "Summary|^ +FAIL" | sort -u | head -40
+          fi
