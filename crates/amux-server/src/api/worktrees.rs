@@ -102,6 +102,8 @@ fn report(state: &Value, repo: Option<&str>, worker: Option<&str>) -> Value {
         // the next, and the drives whose files could not be opened.
         "ended": state["last_ended"], "secs": state["last_secs"], "left_out": state["left_out"],
         "volumes_unreadable": state["volumes_unreadable"],
+        // Repositories nothing is removed from until this many more checkouts are judged.
+        "repos_unfinished": state["repos_unfinished"],
         "worktrees": rows, "removed": history, "saved": state["saved"],
     })
 }

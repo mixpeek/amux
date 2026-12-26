@@ -32,7 +32,7 @@ git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
 R="$T/repo"
 mkdir -p "$R/.git/hooks" && cp "$HOOK" "$R/.git/hooks/post-checkout"
 echo a > "$R/f"; g "$R" add f; g "$R" commit -m base; g "$R" push -q origin HEAD:main; g "$R" fetch -q origin
-W="$T/wts"; mkdir -p "$W"
+W="$T/amux/work/wts"; mkdir -p "$W"   # a folder amux manages: nothing is removed from any other
 mk() { git -C "$R" worktree add -q --detach "$W/$1" origin/main >/dev/null 2>&1; }
 
 # landed: a commit that went to main by its own sha
@@ -223,9 +223,9 @@ check "the server's land queue names its commit -> keep_land" keep_land "$(v tic
 echo '{"error":"x"}' > "$T/lands.json"; run --apply
 check "a land queue that cannot be read -> keep_unmeasured" keep_unmeasured "$(v served)"; kept served
 echo '{"items":[]}' > "$T/lands.json"
-mkdir -p "$T/land-gate"; git -C "$R" worktree add -q --detach "$T/land-gate/tree" origin/main >/dev/null 2>&1; age "$T/land-gate/tree"
+mkdir -p "$T/amux/tmp/land-gate"; git -C "$R" worktree add -q --detach "$T/amux/tmp/land-gate/tree" origin/main >/dev/null 2>&1; age "$T/amux/tmp/land-gate/tree"
 python3 -c 'import fcntl,sys,time
-f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(300)' "$T/land-gate/tree.lock" & P3=$!
+f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(300)' "$T/amux/tmp/land-gate/tree.lock" & P3=$!
 sleep 1; run
 check "a gate tree whose lock is held is kept" yes "$(v tree | grep -qE 'keep_land|keep_in_use' && echo yes || echo no)"
 kill $P3; wait $P3 2>/dev/null || true; run
@@ -303,10 +303,17 @@ echo "[17] saved commits: written, listed, restored"
 HEAD_LATER=$(git -C "$W/later" rev-parse HEAD)
 mk away; echo a1 > "$W/away/a1"; g "$W/away" add a1; g "$W/away" commit -m "left behind"; AWAY=$(git -C "$W/away" rev-parse HEAD)
 g "$W/away" checkout -q --detach origin/main; age "$W/away"
+# What a rebase left in ORIG_HEAD, with the log gone; and the same in a checkout whose folder is gone.
+mk orig; echo o1 > "$W/orig/o1"; g "$W/orig" add o1; g "$W/orig" commit -m "before a rebase"; ORIG=$(git -C "$W/orig" rev-parse HEAD)
+g "$W/orig" reset -q --hard origin/main; : > "$(gd "$W/orig")/logs/HEAD"; age "$W/orig"
+mk goneorig; echo o2 > "$W/goneorig/o2"; g "$W/goneorig" add o2; g "$W/goneorig" commit -m "before another"; ORIG2=$(git -C "$W/goneorig" rev-parse HEAD)
+g "$W/goneorig" reset -q --hard origin/main; : > "$(gd "$W/goneorig")/logs/HEAD"; rm -rf "${W:?}/goneorig"
 run --apply
 check "later removed" removed "$(v later)"
 check "its own commit is under refs/amux/retired" "$HEAD_LATER" "$(git -C "$R" rev-parse "refs/amux/retired/later-${HEAD_LATER:0:9}" 2>/dev/null)"
 check "a commit only its HEAD log named is saved too" "$AWAY" "$(git -C "$R" rev-parse "refs/amux/retired/away-${AWAY:0:9}" 2>/dev/null)"
+check "a commit only ORIG_HEAD named is saved too" "$ORIG" "$(git -C "$R" rev-parse "refs/amux/retired/orig-${ORIG:0:9}" 2>/dev/null)"
+check "and from a checkout whose folder is gone" "$ORIG2 0" "$(git -C "$R" rev-parse "refs/amux/retired/goneorig-${ORIG2:0:9}" 2>/dev/null) $(git -C "$R" worktree list | grep -c goneorig)"
 python3 "$REAPER" saved --repo "$R" --state "$T/state.json" > "$T/saved.txt"
 check "saved lists it" 1 "$(grep -c "^away-${AWAY:0:9} .*left behind" "$T/saved.txt")"
 python3 "$REAPER" restore "away-${AWAY:0:9}" --repo "$R" --to "$T/back" > "$T/restore.txt"
@@ -502,5 +509,47 @@ check "its worktree is kept, with the reason" keep_unmeasured "$(v cold)"
 check "the run names the volume" 1 "$(grep -c "verdict=volume_unresponsive mount=$B" "$T/log.txt")"
 check "and the summary carries it" 1 "$(grep -c "dead_volumes=$B" "$T/log.txt")"
 rm -f "$T/bulk/cold/.git"; rm -f "$W/cold"; rm -rf "$T/bulk"
+
+echo "[29] only folders amux manages, by where it is and where it leads"
+out() { git -C "$R" worktree add -q --detach "$1" origin/main >/dev/null 2>&1; age "$1"; }
+mkdir -p "$T/Documents/Codex" "$T/tier/other" "$R/.worktrees" "$R/.claude/worktrees" "$T/amux/tmp/lane"
+out "$T/Documents/Codex/theirs"; out "$R/.worktrees/iso"; out "$R/.claude/worktrees/agent"; out "$T/amux/tmp/lane/adhoc"
+out "$T/Documents/Codex/half"; echo mine > "$T/Documents/Codex/half/f"
+out "$T/amux/workother"                                                     # a name that only starts like one
+echo f > "$T/tier/other/f"
+out "$T/amux/tmp/lane/inlink"; mv "$T/amux/tmp/lane/inlink" "$T/tier/inlink"; ln -s "$T/tier/inlink" "$T/amux/tmp/lane/inlink"
+out "$T/amux/tmp/lane/outlink"; mv "$T/amux/tmp/lane/outlink" "$T/Documents/outlink"; ln -s "$T/Documents/outlink" "$T/amux/tmp/lane/outlink"
+out "$T/Documents/fromout"; mv "$T/Documents/fromout" "$T/amux/tmp/lane/target"; ln -s "$T/amux/tmp/lane/target" "$T/Documents/fromout"
+AMUX_REAPER_COLD_TIER="$T/tier" run
+for n in iso agent adhoc; do check "$n: a folder amux makes" would_remove "$(v $n)"; done
+check "a link in a managed folder into the cold tier" would_remove "$(v inlink)"
+for n in theirs workother outlink fromout; do check "$n: kept" keep_outside "$(v $n)"; done
+check "listed with why, and that it could go by hand" 1 "$(v theirs reason | grep -c '^outside the folders amux manages; otherwise: ')"
+check "whatever its state" keep_outside "$(v half)"
+check "and what that state is" yes "$(v half otherwise | grep -qE 'dirty|untracked' && echo yes || v half otherwise)"
+check "the same link, with the tier somewhere else" keep_outside "$(run; v inlink)"
+AMUX_REAPER_COLD_TIER="$T/tier" run --apply
+for n in "$T/Documents/Codex/theirs" "$T/Documents/Codex/half" "$T/amux/workother" "$T/Documents/outlink" "$T/amux/tmp/lane/target"; do check "still there: ${n##*/}" yes "$([ -d "$n" ] && echo yes || echo no)"; done
+check "a moved one went, with its link, and nothing beside it" "no no yes" "$([ -e "$T/tier/inlink" ] && echo yes || echo no) $([ -L "$T/amux/tmp/lane/inlink" ] && echo yes || echo no) $([ -f "$T/tier/other/f" ] && echo yes || echo no)"
+check "and git's record of it" 0 "$(git -C "$R" worktree list | grep -c inlink)"
+check "the managed ones went" "no no" "$([ -d "$R/.worktrees/iso" ] && echo yes || echo no) $([ -d "$T/amux/tmp/lane/adhoc" ] && echo yes || echo no)"
+
+echo "[30] nothing is removed from a repository that was not judged to the end"
+R3="$T/repo3"; git clone -q "$T/origin.git" "$R3" 2>/dev/null; mkdir -p "$R3/.git/hooks"; cp "$HOOK" "$R3/.git/hooks/post-checkout"
+for n in part1 part2; do git -C "$R3" worktree add -q --detach "$W/$n" origin/main >/dev/null 2>&1; age "$W/$n"; done
+git -C "$R3" worktree add -q --detach "$W/gone3" origin/main >/dev/null 2>&1; rm -rf "${W:?}/gone3"
+RUN3=(python3 "$REAPER" --apply --repo "$R3" --sessions-json "$T/none.json" --cwds-json "$T/none.json" --settings-json "$T/settings.json" --lands-json "$T/lands.json" --state "$T/state3.json" --json "$T/out.json" --grace-h 1)
+"${RUN3[@]}" --budget-s 0 > "$T/log.txt" 2>&1 || true
+check "nothing judged: it says how many are left" 1 "$(grep -c "verdict=repo_unfinished repo=.*repo3 not_judged=4" "$T/log.txt")"
+check "nothing went" "yes yes" "$([ -d "$W/part1" ] && echo yes || echo no) $([ -d "$W/part2" ] && echo yes || echo no)"
+# One that hangs holds the only thread, so the run ends with some of the four not reached.
+mv "$W/part1/.git" "$T/part1.git"; mkfifo "$W/part1/.git"
+AMUX_REAPER_STUCK_S=4 "${RUN3[@]}" --jobs 1 --budget-s 3 > "$T/log.txt" 2>&1 || true
+rm -f "$W/part1/.git"; cp "$T/part1.git" "$W/part1/.git"; age "$W/part1"
+if grep -q 'verdict=repo_unfinished' "$T/log.txt"; then check "some judged, some not: still nothing went" yes "$([ -d "$W/part2" ] && echo yes || echo no)"; else ok "the short run reached them all on this machine"; fi
+check "and git's record of the missing one stays while it is unfinished" 1 "$([ -d "$W/part2" ] && git -C "$R3" worktree list | grep -c gone3 || echo 1)"
+"${RUN3[@]}" > "$T/log.txt" 2>&1 || true
+check "judged to the end: they go" "no no" "$([ -d "$W/part1" ] && echo yes || echo no) $([ -d "$W/part2" ] && echo yes || echo no)"
+check "and the report has nothing unfinished" 0 "$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["repos_unfinished"]))' "$T/state3.json")"
 
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi
