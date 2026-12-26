@@ -2049,13 +2049,15 @@ async fn status() -> Response {
         let probe = nearest_existing(&cold);
         let (free, total) = if available { df_bytes(&probe).unwrap_or((0, 0)) } else { (0, 0) };
         let dev = std::fs::metadata(&probe).ok().map(|m| m.dev());
+        // One read of the last tick's answer, so the two fields below never come from different ticks.
+        let cold_last = COLD_BLOCKED.lock().ok().and_then(|b| b.clone());
         json!({
             "path": cfg.cold_root,
             "available": available,
             // The last tick's read of the drive, split by cause so the remedy is the right one:
             // a hang needs a replug, a refusal needs Full Disk Access. Null when it read fine.
-            "not_answering": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()).filter(|w| cold_read_hung(w)),
-            "read_refused": COLD_BLOCKED.lock().ok().and_then(|b| b.clone()).filter(|w| !cold_read_hung(w)),
+            "not_answering": cold_last.clone().filter(|w| cold_read_hung(w)),
+            "read_refused": cold_last.filter(|w| !cold_read_hung(w)),
             "free": free, "total": total,
             "same_disk_as_mac": available && dev.is_some() && dev == home_dev,
         })
