@@ -379,14 +379,18 @@ mod tests {
         write(&f("stale"), b"2\n").unwrap();
         std::fs::File::options().write(true).open(f("stale")).unwrap()
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(1200)).unwrap();
-        let waited = |w: &str| {
+        let named_by = |var: &str, w: &str| {
             let t = std::time::Instant::now();
-            let st = std::process::Command::new("sh").arg(d.path().join(HOOK_NAME)).env("AMUX_HOME", d.path()).env("AMUX_SESSION", w)
+            let st = std::process::Command::new("sh").arg(d.path().join(HOOK_NAME)).env("AMUX_HOME", d.path())
+                .env_remove("AMUX_SESSION").env_remove("AMUX_ISOLATED_WORKER").env(var, w)
                 .stdin(std::process::Stdio::null()).status().unwrap();
             assert!(st.success(), "{w}: the hook never fails a step");
             t.elapsed().as_secs_f64() >= 1.9
         };
+        let waited = |w: &str| named_by("AMUX_SESSION", w);
         assert!(waited("slow"));
+        // 2026-12-26: 45 of 93 slowed workers were isolated, whose launch sets only this name.
+        assert!(named_by("AMUX_ISOLATED_WORKER", "slow"), "an isolated worker waits too");
         for w in ["none", "odd", "stale", ""] {
             assert!(!waited(w), "{w:?} must not wait");
         }
