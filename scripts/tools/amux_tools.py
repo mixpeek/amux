@@ -435,9 +435,15 @@ def main(argv):
         return 0
     tools = load_registry()
     if argv[0] == "resolve":
-        for tid in argv[1:] or sorted(tools):
-            print(json.dumps({"id": tid, **resolve(tools[tid])}))
-        return 0
+        # With no names: every app amux builds. A vendor download (Blender) has no pin.
+        failed = 0
+        for tid in argv[1:] or sorted(t for t in tools if tools[t]["source"] == "build"):
+            try:
+                print(json.dumps({"id": tid, **resolve(tools[tid])}))
+            except LookupError as e:  # one without a pin does not hide the rest
+                failed = 1
+                print(json.dumps({"id": tid, "verdict": "tool_resolve_failed", "error": str(e)}))
+        return failed
     if argv[0] == "behind":
         for row in behind({k: v for k, v in tools.items() if not argv[1:] or k in argv[1:]}):
             print(json.dumps(row))

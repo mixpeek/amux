@@ -186,6 +186,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(rows["photocraft"]["verdict"], "tool_newest_failed")
         self.assertNotIn("blender", rows)
 
+    def test_resolve_prints_every_built_app_and_names_one_without_a_pin(self):
+        import contextlib
+        import io
+        def run(*names):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = self.at.main(["resolve", *names])
+            return rc, [json.loads(l) for l in out.getvalue().splitlines()]
+        rc, rows = run()
+        self.assertEqual((rc, [r["id"] for r in rows]), (0, sorted(t for t in self.tools if t != "blender")))
+        rc, rows = run("blender", "figcraft")
+        self.assertEqual((rc, rows[0]["verdict"], rows[1]["sha"]), (1, "tool_resolve_failed", self.tools["figcraft"]["pin"]["sha"]))
+
     def test_only_unbuilt_kinds_are_planned_and_one_unpinned_app_does_not_stop_the_rest(self):
         # Pinned here to a known commit; PhotoCraft has lost its pin.
         self.tools = {k: dict(t, pin=None if k == "photocraft" else {"sha": "a" * 40, "tag": "v1"}) for k, t in self.tools.items()}
