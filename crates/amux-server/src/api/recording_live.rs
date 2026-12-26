@@ -297,6 +297,16 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
     }
 }
 
+/// The one word these lines hold, without case or punctuation; None when they
+/// hold more, or nothing. Asked three times about the same 1.6 s of noise, one
+/// engine said "mixpeek", "<noise>" and "hacer" (2026-12-26).
+fn lone_word(segs: &[Segment]) -> Option<String> {
+    let mut words = segs.iter().flat_map(|s| s.text.split_whitespace())
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).filter(|w| !w.is_empty());
+    let one = words.next()?;
+    words.next().is_none().then_some(one)
+}
+
 /// The text names a sound and says nothing: `<noise>`, `[BLANK_AUDIO]`,
 /// `(music)`. Gemini's `<noise>` was filed as a line of a meeting (2026-12-26).
 /// A tag inside a sentence leaves the sentence alone.
@@ -729,6 +739,17 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
             // that one cannot answer, the first one's answer stands.
             if got.is_empty() && level.as_ref().is_some_and(|l| l.within(a, b) >= sound::OWED_MS) {
                 if let Some(Ok(more)) = second.as_ref().map(ask) { return Ok(more); }
+            }
+            // One word where the app's recognizer heard none is a guess until
+            // another engine hears it too.
+            if !again && lone_word(&got).is_some() {
+                if let Some(Ok(more)) = second.as_ref().map(ask) {
+                    if lone_word(&more) != lone_word(&got) {
+                        tracing::info!(from_ms = a, to_ms = b, measured = true, n_considered = 2, verdict = "recording_lone_word_dropped",
+                            "recordings: one engine heard a single word in a stretch and another did not; it is not a line");
+                        return Ok(vec![]);
+                    }
+                }
             }
             Ok(got)
         };
@@ -1580,6 +1601,17 @@ mod tests {
         assert!(!only_vocab("Mixpeek runs the batch on MVS for Kubernetes.", vocab), "a sentence about them");
         assert!(only_vocab("mixpeek", vocab), "one name alone is asked again too");
         assert!(!only_vocab("", vocab));
+    }
+
+    #[test]
+    fn a_lone_word_is_compared_without_case_or_punctuation() {
+        let said = |t: &str| vec![Segment { from_ms: 0, to_ms: 900, text: t.into() }];
+        assert_eq!(lone_word(&said("Yeah.")), lone_word(&said("yeah")));
+        assert_ne!(lone_word(&said("hacer")), lone_word(&said("mixpeek")));
+        assert_ne!(lone_word(&said("hacer")), lone_word(&[]), "the other engine heard nothing");
+        for t in ["", "...", "I get it"] {
+            assert_eq!(lone_word(&said(t)), None, "{t}");
+        }
     }
 
     #[test]
