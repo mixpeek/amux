@@ -23,6 +23,8 @@ async function open(page: Page, n: number) {
   await page.evaluate(() => { (window as any)._homeSimple(false); (window as any).switchView('sessions'); });   // the full workspace for this visit
   await page.evaluate(() => (window as any)._approvalsRefresh());
   await expect(page.locator('#email-approvals-banner')).toBeVisible();
+  // Until the server says which home to show, up to 12 s on a first visit, the header is hidden and Settings is in it.
+  await expect(page.locator('html')).not.toHaveClass(/boot-home-pending/, { timeout: 15_000 });
 }
 
 async function menuBox(page: Page) {
