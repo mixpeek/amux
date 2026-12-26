@@ -175,6 +175,13 @@ async fn relay_full(client: &reqwest::Client, scheme: &str, local: &str, port: u
         {
             continue;
         }
+        // A path can hold several apps: one may not run its service worker over
+        // the others' pages, nor clear what they keep (mixpeek-security, 2026-12-26).
+        if widens_reach(name) {
+            tracing::info!(port, header = name, measured = true, n_considered = 1, verdict = "app_relay_header_dropped",
+                "a relayed app sent a header that reaches past its own folder; dropped");
+            continue;
+        }
         // An app relayed on amux's origin must not set amux's own cookies: a
         // `Set-Cookie: amux_member=...` from it would replace the owner's sign-in
         // for the whole dashboard (session fixation through a dev server).
@@ -253,6 +260,11 @@ fn forward_request_header(k: &HeaderName) -> bool {
         VIEWER_HEADER | DOOR_PERSON_HEADER | "x-door-user" | "host" | "content-length" | "connection" | "keep-alive" | "transfer-encoding" | "upgrade"
             | "authorization" | "cookie" | "accept-encoding"
     )
+}
+
+/// Whether a response header gives an app a say past its own folder.
+fn widens_reach(name: &str) -> bool {
+    matches!(name, "service-worker-allowed" | "clear-site-data")
 }
 
 /// Whether a relayed `Set-Cookie` is dropped. Judged on its bytes: `to_str()`
@@ -425,6 +437,24 @@ mod tests {
         assert!(buffer_whole(StatusCode::OK, Some(10)));
         assert!(!buffer_whole(StatusCode::OK, None), "unknown-length streams keep streaming");
         assert!(!buffer_whole(StatusCode::PARTIAL_CONTENT, Some(50 << 20)), "large video ranges keep streaming");
+    }
+
+    #[tokio::test]
+    async fn a_relayed_app_cannot_run_its_worker_over_its_neighbours() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nService-Worker-Allowed: /\r\nClear-Site-Data: \"*\"\r\nX-Kept: yes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let r = relay("127.0.0.1", port, "/app/0123456789abcdef0123456789abcdef", "/sw.js", Method::GET, &HeaderMap::new(), Body::empty()).await;
+        assert_eq!((r.status(), r.headers().get("x-kept").is_some()), (StatusCode::OK, true));
+        assert!(r.headers().get("service-worker-allowed").is_none() && r.headers().get("clear-site-data").is_none(), "{:?}", r.headers());
     }
 
     /// What an app receives for one relayed request.

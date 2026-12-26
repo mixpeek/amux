@@ -113,9 +113,11 @@ pub(crate) fn port_for(id: &str) -> Option<u16> {
     // Ports of apps no longer in Apps are free again.
     ports.retain(|k, _| k == id || super::public_links::approved_internal(k).is_some());
     let mut tried = Vec::new();
+    // Craft's port is its own even while it is not listening.
+    let craft = super::apps_origin::craft_port(crate::config::canonical_port());
     let candidates: Vec<u16> = match ports.get(id) {
         Some(p) => vec![*p],
-        None => (lo..=hi).filter(|p| !ports.values().any(|q| q == p)).collect(),
+        None => (lo..=hi).filter(|p| Some(*p) != craft && !ports.values().any(|q| q == p)).collect(),
     };
     for p in candidates {
         match bind(ip, p) {
@@ -207,6 +209,7 @@ pub(crate) fn port_for_box(id: &str) -> Result<u16, String> {
     // An app's saved port is its own even while it is not listening.
     let mut taken: Vec<u16> = load(&crate::config::amux_home()).into_values().collect();
     taken.extend(boxes.values().map(|(p, _)| *p));
+    taken.extend(super::apps_origin::craft_port(crate::config::canonical_port()));
     let mut tried = 0usize;
     for p in (lo..=hi).filter(|p| !taken.contains(p)) {
         tried += 1;

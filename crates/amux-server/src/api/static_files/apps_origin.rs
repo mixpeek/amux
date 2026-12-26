@@ -5,8 +5,8 @@
 //! window it opens (red-team, 2026-10-25). So the server binds a second
 //! listener, `AMUX_APPS_PORT` (default: the amux port + 1), whose router serves
 //! nothing but `/app/<id>/...`: an app a person added to the Apps tab, relayed from its
-//! loopback port (app_relay.rs), and the Craft apps' browser builds under one fixed id
-//! (api/tools.rs). On an amux Cloud server Caddy exposes it as
+//! loopback port (app_relay.rs). The Craft apps' browser builds are on a third origin
+//! ([`craft_url`], api/tools.rs), which nothing here shares. On an amux Cloud server Caddy exposes it as
 //! `https://<domain>:8443`; `AMUX_APPS_URL` names that address.
 //!
 //! The dashboard's sign-in does not reach that origin. Opening an app from
@@ -70,14 +70,67 @@ pub(crate) fn apps_port(main_port: u16) -> Option<u16> {
 /// (a cloud server's `https://<domain>:8443`), else the host the dashboard was
 /// opened at on the apps port.
 pub(crate) fn apps_url(headers: &HeaderMap, uri: &Uri) -> Result<String, &'static str> {
-    let home = crate::config::amux_home();
-    if let Some(u) = crate::api::settings::effective_env(&home, "AMUX_APPS_URL") {
-        let u = u.trim().trim_end_matches('/');
-        if u.starts_with("https://") && !u[8..].contains('/') && u.len() > 8 {
-            return Ok(u.to_string());
-        }
+    if let Some(u) = named_origin("AMUX_APPS_URL") {
+        return Ok(u);
     }
     let port = apps_port(crate::config::canonical_port()).ok_or("AMUX_APPS_PORT=0 turns the apps origin off")?;
+    on_request_host(headers, uri, port)
+}
+
+/// An origin a setting names, or None when it names none.
+fn named_origin(key: &str) -> Option<String> {
+    let u = crate::api::settings::effective_env(&crate::config::amux_home(), key)?;
+    let u = u.trim().trim_end_matches('/');
+    (u.starts_with("https://") && !u[8..].contains('/') && u.len() > 8).then(|| u.to_ascii_lowercase())
+}
+
+/// How far the Craft listener's port is from the apps listener's: past the
+/// 32 ports apps get of their own (app_ports.rs).
+const CRAFT_PORT_AFTER_APPS: u16 = 100;
+
+/// The Craft listener's port, or None when it is off: `AMUX_CRAFT_PORT=0`, no
+/// apps listener, or a port another of amux's listeners has.
+pub(crate) fn craft_port(main_port: u16) -> Option<u16> {
+    craft_port_from(std::env::var("AMUX_CRAFT_PORT").ok().as_deref(), main_port, apps_port(main_port))
+}
+
+fn craft_port_from(raw: Option<&str>, main_port: u16, apps: Option<u16>) -> Option<u16> {
+    let apps = apps?;
+    let port = match raw.and_then(|v| v.trim().parse::<u16>().ok()) {
+        Some(p) => p,
+        None => apps.checked_add(CRAFT_PORT_AFTER_APPS)?,
+    };
+    (port != 0 && port != main_port && port != apps).then_some(port)
+}
+
+/// Set when the Craft listener could not bind or stopped, so no app is offered
+/// at an address where something else may answer.
+pub(crate) static CRAFT_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The origin the Craft apps' browser builds run on, shared with nothing else.
+/// On the apps origin, a page a worker made could read the file open in a Craft
+/// app: same origin, so through the dashboard's frames, a service worker or the
+/// storage (mixpeek-security, 2026-12-26). A server with one fixed apps address
+/// (amux Cloud) needs a second one, `AMUX_CRAFT_URL`; without it the apps do not
+/// open in the browser, and files open in the built-in viewer.
+pub(crate) fn craft_url(headers: &HeaderMap, uri: &Uri) -> Result<String, &'static str> {
+    let apps = named_origin("AMUX_APPS_URL");
+    if let Some(u) = named_origin("AMUX_CRAFT_URL") {
+        let taken = apps.as_deref() == Some(u.as_str()) || dashboard_origins(headers, uri).contains(&u);
+        return if taken { Err("AMUX_CRAFT_URL is an address amux already uses; Craft apps need one of their own") } else { Ok(u) };
+    }
+    if apps.is_some() {
+        return Err("this server's apps share one address; Craft apps need one of their own (AMUX_CRAFT_URL)");
+    }
+    if CRAFT_DOWN.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("the port for Craft apps could not be opened (AMUX_CRAFT_PORT names another)");
+    }
+    let port = craft_port(crate::config::canonical_port()).ok_or("the port for Craft apps is off (AMUX_CRAFT_PORT)")?;
+    on_request_host(headers, uri, port)
+}
+
+/// The host a request was made to, on another port.
+fn on_request_host(headers: &HeaderMap, uri: &Uri, port: u16) -> Result<String, &'static str> {
     // HTTP/2 carries the host as :authority, which reaches axum in the URI and
     // not as a Host header (the e2e browser's requests had no Host at all).
     let authority = uri.authority().map(|a| a.as_str().to_string());
@@ -219,8 +272,6 @@ pub(crate) fn router() -> Router {
         .route("/app/{id}", axum::routing::any(serve))
         .route("/app/{id}/", axum::routing::any(serve))
         .route("/app/{id}/{*rest}", axum::routing::any(serve))
-        // The Craft apps' browser builds (api/tools.rs), under one fixed id.
-        .merge(crate::api::tools::origin_routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "Not found.\n") })
         // A public app on a host of its own (public_origin.rs) is told apart
         // by its Host before any /app/ route is tried.
@@ -800,6 +851,16 @@ mod tests {
         // A door that names nobody (every host without the load balancer) compares nothing.
         h.insert(app_relay::DOOR_PERSON_HEADER, HeaderValue::from_static(""));
         assert!(has_session(&a, &h));
+    }
+
+    #[test]
+    fn the_craft_port_is_no_other_listeners() {
+        let at = |raw, apps| craft_port_from(raw, 8824, apps);
+        assert_eq!(at(None, Some(8825)), Some(8925));
+        assert_eq!(at(Some("9100"), Some(8825)), Some(9100));
+        for off in [at(Some("0"), Some(8825)), at(Some("8824"), Some(8825)), at(Some("8825"), Some(8825)), at(None, None)] {
+            assert_eq!(off, None);
+        }
     }
 
     #[test]

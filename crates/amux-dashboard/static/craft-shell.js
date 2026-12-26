@@ -1,4 +1,4 @@
-// The shell around a Craft app, on the apps origin (api/tools.rs, docs/design/
+// The shell around a Craft app, on Craft's own origin (api/tools.rs, docs/design/
 // external-tools.md "Where an app's page runs"). The dashboard frames this page
 // and this page frames the app, because an app talks only to a parent on its own
 // origin. Between them pass the craft-web-host messages named here and no others.
@@ -17,6 +17,9 @@
   if (!from) { try { from = new URL(document.referrer).origin; } catch (e) { from = ''; } }   // Firefox has no ancestorOrigins
   const home = dashboards.includes(from) ? from : dashboards[0];
   if (!home) return;
+  // The server refuses service workers here, so one in control is not amux's doing:
+  // no file goes past it (api/tools.rs `serve`).
+  const watched = () => !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const frame = document.createElement('iframe');
   frame.title = app;
   frame.allow = 'clipboard-read; clipboard-write; fullscreen';
@@ -40,7 +43,8 @@
     if (ev.source === frame.contentWindow) {
       if (ev.origin === location.origin && UP.includes(kind)) tell(kind, m, bytes);
     } else if (ev.origin === home) {   // by origin: the sender is the dashboard's page, two frames up
-      if (kind === 'run') run(m);
+      if (watched()) tell(kind === 'run' ? 'result' : 'failed', { id: m.id, ok: false, error: 'amux did not give this app your file: a service worker is running at its address. Clear that address\'s site data in the browser and reload.' });
+      else if (kind === 'run') run(m);
       else if (DOWN.includes(kind)) frame.contentWindow.postMessage(m, location.origin, bytes);
     }
   });

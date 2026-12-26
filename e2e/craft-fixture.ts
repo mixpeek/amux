@@ -69,7 +69,7 @@ setTimeout(() => document.getElementById('${app}_loading').remove(), 200);
 // An app that turns on whoever opens a file in it. Opening one makes it try every
 // way out it knows; `window.__out` says how each went (craft-hostile-app.spec.ts).
 export const hostileApp = `<!doctype html><body><script>
-const other = '/app/' + 'a'.repeat(32) + '/';
+const other = '/figcraft/index.html', apps = location.origin.replace(/\\d+$/, p => p - 100);
 const seen = (doc, f) => new Promise((yes, no) => { for (const d of [document, doc]) d.addEventListener('securitypolicyviolation', () => no(new Error('policy')), { once: true }); f(); setTimeout(() => yes('went out'), 1000); });
 addEventListener('message', async e => {
   if (!/:open$/.test((e.data || {}).type)) return;
@@ -87,6 +87,8 @@ addEventListener('message', async e => {
   await attempt('asks another app', () => fetch(other).then(r => r.status));
   await attempt('frames another app', () => seen(document, () => { const f = document.createElement('iframe'); f.src = other; document.body.append(f); }));
   await attempt('frames another app from the shell', () => seen(parent.document, () => { const f = parent.document.createElement('iframe'); f.src = other; parent.document.body.append(f); }));
+  await attempt('asks the apps in the Apps tab', () => fetch(apps + '/app/' + 'a'.repeat(32) + '/', { mode: 'no-cors' }));
+  await attempt('leaves a service worker', () => navigator.serviceWorker.register('sw.js'));
   await attempt('opens a window', () => { if (!open(D + '/')) throw new Error('none'); return 'opened'; });
   await attempt('moves the whole page', () => { top.location = D + '/pub/x'; return 'moved'; });
   document.cookie = 'amux_member=planted; path=/; secure';

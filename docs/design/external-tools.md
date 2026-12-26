@@ -59,9 +59,20 @@ LoopCraft cannot be bridged: its browser build has no open or save at all. Worke
 ## Where an app's page runs
 
 An app is code amux did not write. Beside the dashboard it could read the page and call the API as
-the signed-in person, and no text scan of its WebAssembly can rule that out. So its page runs on the
-**apps origin** (`static_files/apps_origin.rs`: port 8825, `:8443` on an amux Cloud server,
-`AMUX_APPS_URL` to name another), under `/app/<one fixed id>/<app>/`. `/tools/` answers 410.
+the signed-in person, and no text scan of its WebAssembly can rule that out. So its page runs on
+**Craft's own origin** (`craft_url`, `static_files/apps_origin.rs`): port 8925, or `AMUX_CRAFT_PORT`,
+at `/<app>/`. `/tools/` answers 410.
+
+- **Nothing else is on that origin.** For a day it was the apps origin (8825), which also serves
+  Apps-tab apps and pages workers wrote. One of those could have read the file open in a Craft app,
+  through the dashboard's frames or a service worker left for next time (`mixpeek-security`,
+  2026-12-26). The relay now also drops `Service-Worker-Allowed` and `Clear-Site-Data`, and Craft's
+  origin gives no service worker its script.
+- **A server with one fixed apps address has no Craft in the browser** until `AMUX_CRAFT_URL` names a
+  second one that reaches the Craft port. That is every amux Cloud server today: its files open in the
+  built-in viewer, and `GET /api/tools` says why in `web_off`.
+- **Craft apps share the origin among themselves**, and several keep recovery copies of open files in
+  the browser's storage there. One pinned app could read another's; pins are what guards that.
 
 - **Three frames.** The outer one is the dashboard's own and holds no script. It lets only the app's
   folder load inside it, so neither the app nor the shell can be sent to another site with the file
@@ -72,22 +83,21 @@ the signed-in person, and no text scan of its WebAssembly can rule that out. So 
   is in its own folder. The dashboard, other apps and the internet are out of reach, so FigCraft's
   online sharing, LightCraft's map and links to an app's website do nothing. The frame allows no
   new windows, forms or leaving the page.
-- **The dashboard checks each message** (`_toolMessage`, app.js): from the apps origin only, known
+- **The dashboard checks each message** (`_toolMessage`, app.js): from Craft's origin only, known
   kinds, each field's type, and a file name that is plain and not hidden.
 - **Sign-in cookies.** Cookies ignore ports, so an app can plant one. A request that carries a
-  sign-in cookie twice is refused (`cross_site.rs`, which already refused writes from the apps origin).
+  sign-in cookie twice is refused (`cross_site.rs`, which already refused writes from another port).
 
 What this does not cover. The two origins share a host, which `mixpeek-security` accepted on 2026-12-25
-for pinned Craft apps only; an app a user built, once public, needs a separate domain in
-`AMUX_APPS_URL`. An app can still send the file it was
+for pinned Craft apps only; an app a user built, once public, needs a separate domain. An app can still send the file it was
 given to another machine over a peer connection (WebRTC): no browser rule covers that, and Chrome 151
 ignores the policy's `webrtc` directive (tried 2026-12-25). The server takes
 peer connections out of each app's page before its code runs, which stops a careless app and not a
 determined one, so pins and reading what changed still matter. An app can also change the file it was given, or fill its folder with new ones. A
-device that reaches amux but not the apps origin gets the built-in viewer, or a note that names the
+device that reaches amux but not port 8925 gets the built-in viewer, or a note that names the
 address. Settings an app kept in the browser start fresh once.
 
-`e2e/craft-hostile-app.spec.ts` opens a file in an app that tries 16 ways out.
+`e2e/craft-hostile-app.spec.ts` opens a file in an app that tries 18 ways out.
 
 ## How an app's program is served
 

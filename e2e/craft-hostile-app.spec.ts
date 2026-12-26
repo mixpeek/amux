@@ -1,5 +1,5 @@
-// A Craft app is code amux did not write. It runs on the apps origin, not the
-// dashboard's, and may reach its own files and nothing else (api/tools.rs,
+// A Craft app is code amux did not write. It runs on an origin of its own, not the
+// dashboard's nor the Apps tab's, and may reach its own files and nothing else (api/tools.rs,
 // docs/design/external-tools.md "Where an app's page runs"; mixpeek-security,
 // 2026-12-25). This app tries every way out it knows from the real server.
 import { test, expect, allowUnusedRoute } from './fixtures';
@@ -29,10 +29,11 @@ test('a hostile app reaches neither the dashboard, another app nor the internet'
 
   const src = await appShell(page).getAttribute('src');
   expect(new URL(src!).origin, 'the app is not on the dashboard\'s origin').not.toBe(new URL(at).origin);
+  expect(new URL(src!).port, 'nor on the one worker-made apps share').not.toBe(String(Number(new URL(at).port) + 1));
   const app = inApp(page).locator('body');
   await expect.poll(() => app.evaluate(() => !!(window as any).__out), { timeout: 30_000 }).toBe(true);
   const out: Record<string, string> = await app.evaluate(() => (window as any).__out);
-  expect(Object.keys(out).length, 'every attempt was made').toBe(14);
+  expect(Object.keys(out).length, 'every attempt was made').toBe(16);
   expect(Object.entries(out).filter(([, v]) => !v.startsWith('blocked')), 'nothing got out').toEqual([]);
 
   // Nor by going there itself: neither the app nor the shell can leave its folder.

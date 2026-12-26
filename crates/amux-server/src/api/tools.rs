@@ -1,5 +1,5 @@
 //! Outside apps (docs/design/external-tools.md): what is installed, and each
-//! app's browser build, served on the apps origin (`origin_routes`) and framed
+//! app's browser build, served on an origin of its own (`origin_routes`) and framed
 //! by the Files view, which passes it files over `craft-web-host`.
 //!
 //! The installer (scripts/tools/sync.py) owns `~/.amux/tools`: it writes
@@ -281,11 +281,11 @@ fn dirs_home() -> PathBuf {
 
 async fn list(State(app): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let registry = read_registry();
-    // Where the browser builds are served: the apps origin, never this one.
-    let origin = apps_origin::apps_url(&headers, &uri);
+    // Where the browser builds are served: an origin of their own, never this one.
+    let origin = apps_origin::craft_url(&headers, &uri);
     if let Err(why) = &origin {
-        tracing::warn!(why, verdict = "tools_no_apps_origin", measured = true, n_considered = 1,
-            "Craft apps cannot open in the browser: this server has no apps origin");
+        tracing::warn!(why, verdict = "tools_no_craft_origin", measured = true, n_considered = 1,
+            "Craft apps cannot open in the browser: this server has no address for them");
     }
     let Some(mut state) = read_state().or_else(|| registry.as_ref().map(|_| json!({"measured": true, "tools": {}}))) else {
         return Json(json!({
@@ -348,8 +348,9 @@ async fn list(State(app): State<AppState>, headers: HeaderMap, uri: Uri) -> Resp
                 "native": exts(id, t, "native"),
                 "also": exts(id, t, "also"),
                 "bridge": t.get("bridge"),
-                "web": web_live,
-                "web_url": origin.as_ref().ok().filter(|_| web_live).map(|o| format!("{o}{CRAFT_PATH}/{id}/")),
+                // Openable here: a build, and an address to run it at (else `web_off` says why).
+                "web": web_live && origin.is_ok(),
+                "web_url": origin.as_ref().ok().filter(|_| web_live).map(|o| format!("{o}/{id}/")),
                 "web_off": origin.as_ref().err().filter(|_| web_live),
                 "web_tag": web.and_then(|w| w.get("tag")),
                 "cli": cli.is_some(),
@@ -445,24 +446,21 @@ fn content_type(path: &str) -> &'static str {
 
 // ---- Where an app's browser build runs ---------------------------------------
 //
-// On the apps origin (static_files/apps_origin.rs), never the dashboard's: an
+// On an origin of its own (static_files/apps_origin.rs `craft_url`), never the dashboard's: an
 // app served beside the dashboard could read its page and call the API as the
 // signed-in person (mixpeek-security, 2026-12-25). The dashboard frames
 // `<app>/amux-shell.html`, which frames the app and passes a short list of
 // messages between the two (static/craft-shell.js). An app answers only a parent
 // on its own origin, which the shell is.
 
-/// Every Craft app's place on the apps origin. A fixed id of the shape a cloud
-/// server's proxy already passes there (cloud/desktop/caddy-apps-origin.caddy).
-/// It is no secret: the builds under it are public.
-pub(crate) const CRAFT_PATH: &str = "/app/c4af7c4af7c4af7c4af7c4af7c4af7c4";
 const SHELL: &str = "amux-shell.html";
 const SHELL_JS: &str = "amux-shell.js";
 
-/// The apps listener's routes for the browser builds.
+/// The Craft listener's routes: the browser builds, each in its own folder.
 pub(crate) fn origin_routes() -> Router {
     Router::new()
-        .route(&format!("{CRAFT_PATH}/{{id}}/{{*rest}}"), get(serve))
+        .route("/{id}/{*rest}", get(serve))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "not found") })
         .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(may_compress)))
 }
 
@@ -471,14 +469,19 @@ async fn serve(Path((id, rest)): Path<(String, String)>, uri: Uri, headers: Head
     if !valid_id(&id) {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
-    let origin = match apps_origin::apps_url(&headers, &uri) {
+    // A service worker outlives the page and would see the next file opened.
+    // No app needs one here: amux keeps the builds.
+    if headers.contains_key("service-worker") {
+        return (StatusCode::FORBIDDEN, "Craft apps run without a service worker").into_response();
+    }
+    let origin = match apps_origin::craft_url(&headers, &uri) {
         Ok(o) => o,
         Err(why) => return (StatusCode::SERVICE_UNAVAILABLE, why).into_response(),
     };
     let dashboards = apps_origin::dashboard_origins(&headers, &uri);
     let mut resp = if rest == SHELL { shell(&id, &dashboards) } else { serve_file(&id, &rest, &uri, &headers).await };
     // On every response, a script's included: a worker takes the policy of its own file.
-    match HeaderValue::from_str(&policy(&format!("{origin}{CRAFT_PATH}/{id}/"), &origin, &dashboards, rest == SHELL)) {
+    match HeaderValue::from_str(&policy(&format!("{origin}/{id}/"), &origin, &dashboards, rest == SHELL)) {
         Ok(v) => { resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v); }
         Err(_) => return (StatusCode::BAD_REQUEST, "this address cannot be served").into_response(),
     }
@@ -487,7 +490,7 @@ async fn serve(Path((id, rest)): Path<(String, String)>, uri: Uri, headers: Head
 }
 
 /// What an app's page may reach: its own files and nothing else. Not the
-/// dashboard, not another app on the apps origin (`own` is one app's folder),
+/// dashboard, not another Craft app (`own` is one app's folder),
 /// not the internet, so FigCraft's online sharing is off. A peer connection
 /// (WebRTC) is the one way out no policy closes. It cannot frame, post a
 /// form or be framed by anything but the shell and the dashboard.
@@ -722,21 +725,21 @@ mod tests {
 
     #[test]
     fn an_apps_page_reaches_its_own_folder_and_nothing_else() {
-        let own = "https://mac:8825/app/x/figcraft/";
+        let own = "https://mac:8925/figcraft/";
         let dash = vec!["https://mac:8824".to_string()];
         let rule = |p: &str, name: &str| p.split(';').map(str::trim).find_map(|d| d.strip_prefix(name).map(|v| v.trim().to_string())).unwrap_or_else(|| panic!("no {name}: {p}"));
-        let app = policy(own, "https://mac:8825", &dash, false);
+        let app = policy(own, "https://mac:8925", &dash, false);
         assert_eq!(rule(&app, "connect-src"), format!("{own} data: blob:"));
         assert_eq!(rule(&app, "default-src"), "'none'");
         assert_eq!(rule(&app, "frame-src"), "'none'");
         assert_eq!(rule(&app, "form-action"), "'none'");
-        assert_eq!(rule(&app, "frame-ancestors"), "https://mac:8825 https://mac:8824");
+        assert_eq!(rule(&app, "frame-ancestors"), "https://mac:8925 https://mac:8824");
         // The dashboard is named only as what may frame the page.
         assert_eq!(app.matches("https://mac:8824").count(), 1, "{app}");
-        let shell = policy(own, "https://mac:8825", &dash, true);
+        let shell = policy(own, "https://mac:8925", &dash, true);
         assert_eq!(rule(&shell, "frame-src"), own);
         assert_eq!(rule(&shell, "frame-ancestors"), "https://mac:8824");
-        assert_eq!(rule(&policy(own, "https://mac:8825", &[], true), "frame-ancestors"), "'none'", "no known dashboard: nothing may frame it");
+        assert_eq!(rule(&policy(own, "https://mac:8925", &[], true), "frame-ancestors"), "'none'", "no known dashboard: nothing may frame it");
     }
 
     #[test]

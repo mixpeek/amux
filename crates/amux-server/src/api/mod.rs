@@ -412,6 +412,12 @@ pub fn apps_router() -> Router {
     static_files::apps_origin::router()
 }
 
+/// The Craft origin's router: the Craft apps' browser builds and nothing else
+/// (tools.rs). Served on its own listener.
+pub fn craft_router() -> Router {
+    tools::origin_routes()
+}
+
 pub fn router(state: AppState) -> Router {
     router_with_connector_transport(state, Arc::new(crate::integrations::email::ReqwestTransport::new()))
 }

@@ -1,10 +1,10 @@
 //! Outside apps (docs/design/external-tools.md): GET /api/tools reads the
-//! installer's state honestly, the apps origin serves the installed browser build
-//! and the dashboard's own origin does not, nothing
+//! installer's state honestly, Craft's own origin serves the installed browser build
+//! and neither the dashboard's nor the apps' origin does, nothing
 //! outside the build is reachable, and an installed app's file type may be
 //! saved as bytes through PUT /api/file.
 
-use amux_server::api::{apps_router, router, AppState};
+use amux_server::api::{apps_router, craft_router, router, AppState};
 use amux_server::db::Store;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -38,6 +38,8 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     std::env::remove_var("AMUX_REPO");
     // The dashboard address the requests below use. Unset, the port is 8823 and the
     // apps port after it is 8824, which reads as the dashboard's own.
+    std::env::remove_var("AMUX_CRAFT_PORT");
+    std::env::remove_var("AMUX_CRAFT_URL");
     std::env::set_var("AMUX_RS_PORT", "8824");
     std::env::remove_var("AMUX_APPS_PORT");
     std::env::remove_var("AMUX_APPS_URL");
@@ -78,8 +80,19 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     let fig = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap();
     assert_eq!(fig["web"], true);
     let web_url = fig["web_url"].as_str().expect("an installed browser build has an address").to_string();
-    assert!(web_url.starts_with("https://mac.example.ts.net:8825/") && web_url.ends_with("/figcraft/"), "{web_url}");
-    assert!(!web_url.starts_with("https://mac.example.ts.net:8824/"), "the dashboard's own origin: {web_url}");
+    assert_eq!(web_url, "https://mac.example.ts.net:8925/figcraft/", "an origin of its own, not the dashboard's 8824 nor the apps' 8825");
+    // One fixed apps address (amux Cloud): no Craft address until one is named, and never the same one.
+    for (craft_at, want) in [(None, Value::Null), (Some("https://amux.example.com:8443"), Value::Null), (Some("https://craft.example.com"), json!("https://craft.example.com/figcraft/"))] {
+        std::env::set_var("AMUX_APPS_URL", "https://amux.example.com:8443");
+        if let Some(u) = craft_at { std::env::set_var("AMUX_CRAFT_URL", u); }
+        let (_, _, body) = get(&app, "/api/tools").await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let fig = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap();
+        assert_eq!(fig["web_url"], want, "{craft_at:?}");
+        assert_eq!(fig["web_off"].is_string(), want.is_null(), "it says why: {fig}");
+    }
+    std::env::remove_var("AMUX_APPS_URL");
+    std::env::remove_var("AMUX_CRAFT_URL");
     let deck = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft").unwrap();
     assert_eq!(deck["web"], false);
 
@@ -100,12 +113,21 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     // Beside the dashboard an app could act as the signed-in person, so it is not there.
     let (st, _, body) = get(&app, "/tools/figcraft/index.html").await;
     assert_eq!(st, StatusCode::GONE, "{body}");
-    let app_at = web_url.trim_start_matches("https://mac.example.ts.net").split_once('/').map(|(_, p)| format!("/{p}")).unwrap();
-    let craft = app_at.trim_end_matches("/figcraft/").to_string();
     let dashboard = app;
-    let app = apps_router();
-    let on = |host: &str, rest: &str| format!("https://{host}{craft}/{rest}");
-    let mac = "mac.example.ts.net:8825";
+    // Nor beside the apps a person or a worker adds: one of those on Craft's
+    // origin could read the file open in a Craft app.
+    for uri in ["/figcraft/index.html", "/app/c4af7c4af7c4af7c4af7c4af7c4af7c4/figcraft/index.html"] {
+        let (st, _, body) = get(&apps_router(), &format!("https://mac.example.ts.net:8825{uri}")).await;
+        assert!(st != StatusCode::OK && !body.contains("<html>figcraft"), "{uri} -> {st}");
+    }
+    let app = craft_router();
+    let (st, _, _) = get(&app, "https://mac.example.ts.net:8925/app/0123456789abcdef0123456789abcdef/").await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "and no such app on Craft's");
+    let on = |host: &str, rest: &str| format!("https://{host}/{rest}");
+    let mac = "mac.example.ts.net:8925";
+    // A service worker would see every file opened after it: none is given its script.
+    let sw = Request::get(on(mac, "figcraft/index.html")).header("service-worker", "script").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(sw).await.unwrap().status(), StatusCode::FORBIDDEN);
     let (st, ct, body) = get(&app, &on(mac, "figcraft/index.html")).await;
     assert_eq!((st, body.as_str()), (StatusCode::OK, "<html>figcraft</html>"));
     assert!(ct.starts_with("text/html"));
@@ -146,10 +168,10 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     std::fs::write(build.join("fig_bg.wasm.br"), b"packed").unwrap();
     std::fs::write(build.join("fig-a270a93d6ad3629_bg.wasm"), &program).unwrap();
     let br = || ("accept-encoding", "gzip, br".to_string());
-    let (st, enc, cache, etag, b) = ask(on("localhost:8825", "figcraft/fig_bg.wasm"), vec![br()]).await;
+    let (st, enc, cache, etag, b) = ask(on("localhost:8925", "figcraft/fig_bg.wasm"), vec![br()]).await;
     assert_eq!((st, enc.as_str(), cache.as_str()), (StatusCode::OK, "", "no-cache"));
     assert_eq!(b.len(), program.len(), "sent as it is on this machine");
-    let (st, _, _, _, b) = ask(on("localhost:8825", "figcraft/fig_bg.wasm"), vec![("if-none-match", etag)]).await;
+    let (st, _, _, _, b) = ask(on("localhost:8925", "figcraft/fig_bg.wasm"), vec![("if-none-match", etag)]).await;
     assert_eq!((st, b.len()), (StatusCode::NOT_MODIFIED, 0));
     let (_, enc, _, _, b) = ask(on("mac.example.ts.net", "figcraft/fig_bg.wasm"), vec![br()]).await;
     assert_eq!((enc.as_str(), &b[..]), ("br", &b"packed"[..]), "another machine gets the packed copy");

@@ -44072,7 +44072,7 @@ function _craftTiles(kinds, q) {
     return '<section class="craft-group"><h2>' + esc(g) + '</h2><div class="craft-tiles">'
     + have.filter(k => k.group === g).map(k => {
       const n = (_craft.rows || []).filter(r => r.kind === k.id).length;
-      const note = k.app.installing ? esc(_craftTileProgress(k.app)) : !k.app.web ? 'Not ready yet' : n ? n + (n === 1 ? ' file' : ' files') : '';
+      const note = k.app.installing ? esc(_craftTileProgress(k.app)) : k.app.web_off ? 'Not on this server' : !k.app.web ? 'Not ready yet' : n ? n + (n === 1 ? ' file' : ' files') : '';
       return '<button type="button" class="craft-kind' + (k.app.web ? '' : ' craft-off') + '" data-kind="' + esc(k.id) + '" onclick="_craftGo(this.dataset.kind)">'
         + _craftIco(k.icon, k.tone) + '<span class="craft-kind-text"><b>' + esc(k.name) + '</b><span class="craft-dim">' + esc(k.about) + '</span></span>'
         + (note ? '<span class="craft-kind-n">' + note + '</span>' : '') + '</button>';

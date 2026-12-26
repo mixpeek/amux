@@ -1551,6 +1551,26 @@ async fn async_main() {
         // Each app also gets a port of its own, with the app at `/`
         // (static_files/app_ports.rs); apps that had one are served again now.
         api::static_files::app_ports::set_tls(addr.ip(), rustls_cfg.clone());
+        // The Craft apps' own origin, bound before any app takes a port.
+        if let Some(craft_port) = api::static_files::apps_origin::craft_port(cfg.port) {
+            let (craft_addr, craft_tls) = (std::net::SocketAddr::new(addr.ip(), craft_port), rustls_cfg.clone());
+            let down = move |error: std::io::Error| {
+                api::static_files::apps_origin::CRAFT_DOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!(%craft_addr, %error, measured = true, n_considered = 1, verdict = "craft_origin_down",
+                    "the Craft apps' port is not served; files open in the built-in viewer");
+            };
+            match std::net::TcpListener::bind(craft_addr).and_then(|l| l.set_nonblocking(true).map(|()| l)) {
+                Ok(l) => {
+                    tracing::info!(%craft_addr, measured = true, n_considered = 1, verdict = "craft_origin_listening", "Craft apps listening");
+                    tokio::spawn(async move {
+                        if let Err(error) = axum_server::from_tcp_rustls(l, craft_tls).serve(api::craft_router().into_make_service()).await {
+                            down(error);
+                        }
+                    });
+                }
+                Err(error) => down(error),
+            }
+        }
         api::static_files::app_ports::resume();
         tokio::spawn(async move {
             tracing::info!(%apps_addr, measured = true, n_considered = 1, verdict = "apps_origin_listening",
