@@ -9041,6 +9041,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux unreleased [W]            Commits not on main, what stopped them, what is next
   amux requests [W|--all] [--open] The owner's requests to a worker: open, on main, live, or closed
   amux review <verb>             Ask for, give and see reviews of an exact version: request, waiting, approve, changes, status
+  amux feature new|check|add <folder>  A feature from one feature.json: storage, actions, permissions; also ls and do
   amux overlap [paths...]        Who else has unlanded work on these files, in any checkout; run it before you start
   amux call <number> --stdin [--context-file F]  Phone a number with the goal on stdin; held for the owner unless allowlisted
   amux calls [ls [W]|show <id>]  Calls placed for workers: status, outcome, transcript
@@ -13832,6 +13833,68 @@ else:
     else:
         print("%d shown, of %d you can see.%s" % (len(rows), d["n_considered"], " More: --cursor %s" % d["next"] if d["next"] else ""))
 ' "$2" "$code"
+}
+
+# amux feature new|check|add <folder>, amux feature ls, amux feature do <feature> <action> [json]:
+# a feature from one declaration (docs/platform/building-a-feature.md, api/features.rs).
+cmd_feature() {
+  local verb="${1:-}" a="${2:-}" b="${3:-}" c="${4:-}" api me="${AMUX_WORKER:-${AMUX_SESSION:-}}" hdr=() url body
+  api="$(cmd_url)"
+  hdr=(-H 'Content-Type: application/json')
+  [[ -n "$me" ]] && hdr+=(-H "X-Amux-Session: $me")
+  [[ -n "${AMUX_WORKER_TOKEN:-}" ]] && hdr+=(-H "X-Amux-Worker-Token: ${AMUX_WORKER_TOKEN}")
+  case "$verb" in
+    new)
+      [[ -n "$a" && ! -e "$a/feature.json" ]] || die "usage: amux feature new <folder>, where the folder has no feature.json yet"
+      mkdir -p "$a" && cat > "$a/feature.json" <<'JSON'
+{
+  "name": "repairs",
+  "title": "Repairs",
+  "about": "What is broken, where, and whether it is done.",
+  "keeps": { "kind": "table", "fields": [["unit", "text"], ["cost", "number"], ["done", "yes-no"]] },
+  "actions": [
+    { "name": "report", "about": "Report something broken.", "does": "add", "effect": "write",
+      "input": { "unit": { "needed": true, "most": 40 }, "cost": { "least": 0 } }, "set": { "done": false } },
+    { "name": "finish", "about": "Mark one done.", "does": "change", "effect": "write", "set": { "done": true } },
+    { "name": "open", "about": "Those not done yet.", "does": "list", "effect": "read", "set": { "done": false } }
+  ],
+  "shows": { "title": "unit", "list": ["unit", "cost", "done"] }
+}
+JSON
+      echo "$a/feature.json is a working example. Change it, then: amux feature check $a" ; return ;;
+    check)
+      [[ -f "$a/feature.json" ]] || die "usage: amux feature check <folder>"
+      url="$api/api/features/check"; body="$(cat "$a/feature.json")" ;;
+    add)
+      [[ -f "$a/feature.json" ]] || die "usage: amux feature add <folder> [app]"
+      url="$api/api/features"
+      body="$(APP="${b:-~$me}" python3 -c 'import json,os,sys; print(json.dumps({"app": os.environ["APP"], "feature": json.load(open(sys.argv[1]))}))' "$a/feature.json")" || return 1 ;;
+    ls)
+      curl -sk --connect-timeout 5 --max-time 30 "${hdr[@]}" "$api/api/features" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"): sys.exit(d["error"])
+for x in d["features"]:
+    f = x.get("feature") or {}
+    print("%s  store %s  %s" % (x["alias"], x["store"], f.get("about", "")))
+    for a in x["actions"]:
+        print("    %-12s %-8s %s" % (a["name"], a["effect"], a["does"]))
+print("%d feature(s) you may use" % len(d["features"]))'
+      return ;;
+    do)
+      [[ -n "$a" && -n "$b" ]] || die "usage: amux feature do <app.feature> <action> ['{\"field\": \"value\"}']"
+      url="$api/api/features/$a/$b"; body="$c"; [[ -n "$body" ]] || body='{}' ;;
+    *) die "usage: amux feature new|check|add <folder> | ls | do <app.feature> <action> [json]" ;;
+  esac
+  curl -sk --connect-timeout 5 --max-time 30 "${hdr[@]}" -d "$body" "$url" | python3 -c '
+import json, sys
+t = sys.stdin.read()
+try: d = json.loads(t)
+except ValueError: sys.exit("no answer that could be read: " + t[:200])
+if d.get("error"):
+    for w in d.get("wrong") or [d["error"]]: print("  - " + w, file=sys.stderr)
+    sys.exit(1)
+print(json.dumps(d, indent=1))'
 }
 
 # amux overlap [--days N] [--json] [paths...]: who else has unlanded work on these files.
@@ -21326,6 +21389,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     requests)         shift; cmd_requests "$@" ;;
     unreleased)       shift; cmd_unreleased "$@" ;;
     overlap)          shift; cmd_overlap "$@" ;;
+    feature)          shift; cmd_feature "$@" ;;
     review)           shift; cmd_review "$@" ;;
     velocity)         shift; cmd_velocity "$@" ;;
     browser|br)      shift; cmd_browser "$@" ;;

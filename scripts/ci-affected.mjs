@@ -115,6 +115,7 @@ export const TREE_GUARDS = {
 export const RUST_ONLY_WALKERS = [
   'dead_pub_api', 'kill_on_drop_guard', 'no_ollama_cli', 'schema_fixtures', 'runtime_tick_bracketing',
   'raw_status_write_guard',
+  'access_guard',
   // Opens the store it made in its own temporary directory.
   'bulk_migrate_attribution',
   'tmux_target_audit',

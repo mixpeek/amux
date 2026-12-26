@@ -1301,6 +1301,24 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("bk_bookings", "updated_at", false),
     ("bk_links", "created_at", false),
     ("bk_polls", "updated_at", false),
+    // 20261226013000: artifacts, grants and access tokens (api/access.rs now()), epoch seconds.
+    ("_amux_artifacts", "created_at", false),
+    ("_amux_artifacts", "deleted_at", false),
+    ("_amux_artifact_grants", "created_at", false),
+    ("_amux_artifact_grants", "revoked_at", false),
+    ("_amux_access_tokens", "created_at", false),
+    // 20261226203000: what came from what (api/lineage.rs), epoch seconds.
+    ("_amux_lineage", "at", false),
+    // 20261226213000: features (api/features.rs), epoch seconds.
+    ("_amux_features", "changed_at", false),
+    ("_amux_feature_versions", "changed_at", false),
+    // 20261226200000: worker definitions (api/definitions.rs, access::now()), epoch seconds.
+    ("_amux_definition_versions", "created_at", false),
+    ("_amux_definition_versions", "moved_at", false),
+    ("_amux_definition_users", "agreed_at", false),
+    ("_amux_definition_learned", "created_at", false),
+    ("_amux_definition_runs", "started_at", false),
+    ("_amux_definition_marks", "created_at", false),
     // 20261225170000: App repositories and releases (api/app_release.rs now()), epoch seconds.
     ("app_repos", "linked_at", false),
     ("app_release_workers", "allowed_at", false),

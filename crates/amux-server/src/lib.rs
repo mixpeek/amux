@@ -995,6 +995,7 @@ async fn async_main() {
     drop(runtime_jobs::model_catalog_refresh::spawn());
     // Converse tab: delete voice conversations past AMUX_CONVERSE_RETENTION_DAYS.
     drop(runtime_jobs::converse_retention::spawn());
+    drop(runtime_jobs::stream_sweep::spawn(state.clone()));
     drop(runtime_jobs::versions_sweep::spawn());
     // Converse tab: stop the sidecars of a call nobody ended.
     drop(runtime_jobs::converse_sidecars::spawn());

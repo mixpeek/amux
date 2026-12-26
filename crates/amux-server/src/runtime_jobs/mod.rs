@@ -63,6 +63,7 @@ pub mod commit_mention_notes;
 pub mod context_health;
 pub mod subscription_relaunch;
 pub mod converse_retention;
+pub mod stream_sweep;
 pub mod versions_sweep;
 pub mod converse_sidecars;
 pub mod contract_watch;

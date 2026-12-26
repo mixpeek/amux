@@ -116,6 +116,16 @@ where
     }
 }
 
+/// Run blocking work off this task with the task's trace. `spawn_blocking` moves to another thread, where
+/// `current()` finds nothing, and what the work records would keep no way back to the message behind it.
+pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> tokio::task::JoinHandle<T> {
+    let ctx = current();
+    tokio::task::spawn_blocking(move || match ctx {
+        Some(c) => CURRENT.sync_scope(c, f),
+        None => f(),
+    })
+}
+
 fn hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     if getrandom::fill(&mut b).is_err() {

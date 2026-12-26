@@ -129,6 +129,8 @@ async fn route_table_matches_the_real_router_both_directions() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join("sessions")).unwrap();
     std::env::set_var("AMUX_HOME", home.path());
+    // Switched off, these routes answer 404 to everything, which reads here as not mounted.
+    std::env::set_var("AMUX_WORKER_DEFINITIONS", "1");
     // HERMETIC TMUX AND HOME TOO (AF-1051). AMUX_HOME alone left the sessions
     // build reading the LIVE fleet: inside a pane `$TMUX` names the shared
     // server, so GET /api/metrics/telemetry listed every worker's tmux session

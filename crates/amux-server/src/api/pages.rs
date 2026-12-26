@@ -131,6 +131,15 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The worker an app belongs to, as its folder names it. None when there is no such app.
+/// A hint and not a check where workers run as the server's own user: they can write that folder. The
+/// server's own record of who published the app has to replace this before an app on a shared server
+/// relies on it (mixpeek-security, 2026-12-26).
+pub(crate) fn worker_of(name: &str) -> Option<String> {
+    let dir = page_dir(name).filter(|d| d.join("index.html").is_file())?;
+    meta(&dir)["worker"].as_str().filter(|w| !w.is_empty()).map(String::from)
+}
+
 fn page_dir(name: &str) -> Option<PathBuf> {
     valid_name(name).then(|| root().join(name))
 }

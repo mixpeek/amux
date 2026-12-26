@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feature</title>
+<style nonce="NONCE">
+:root { color-scheme: light dark; --bg: light-dark(#fff, #0f1115); --up: light-dark(#f5f6f8, #171a20); --line: light-dark(#dfe2e8, #2a2f38); --text: light-dark(#1c2128, #e6e8ec); --dim: light-dark(#5b6472, #9aa3b0); --accent: light-dark(#2563c9, #6ea0f0); --bad: light-dark(#b3261e, #f2867e) }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 Inter, system-ui, sans-serif }
+main { max-width: 1000px; margin: 0 auto; padding: 20px 16px 48px }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between }
+h1 { font-size: 20px; margin: 0 } p { margin: 2px 0 0; color: var(--dim) }
+button, input, select { font: inherit; color: inherit; background: var(--up); border: 1px solid var(--line); border-radius: 7px; padding: 7px 12px; min-height: 36px }
+button { cursor: pointer } button:disabled { opacity: .55; cursor: default } :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+button.main { background: var(--accent); border-color: var(--accent); color: light-dark(#fff, #0f1115) }
+button.bad { color: var(--bad) }
+nav { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0 10px } nav button[aria-pressed=true] { border-color: var(--accent); color: var(--accent) }
+.wide { overflow-x: auto } table { width: 100%; border-collapse: collapse } th { color: var(--dim); font-weight: 500; text-align: left }
+th, td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere } td.do { text-align: right; white-space: nowrap } td.do button { margin-left: 6px }
+@media (max-width: 640px) {
+  thead { display: none } table, tbody { display: block }
+  tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line) }
+  td { display: flex; gap: 12px; padding: 3px 0; border: 0 } td[data-name]::before { content: attr(data-name); color: var(--dim); flex: 0 0 34% }
+  td.do { flex-wrap: wrap; gap: 8px; padding-top: 8px } td.do button { margin: 0; min-height: 44px; flex: 1 } header button, nav button { min-height: 44px }
+}
+#said { min-height: 22px; color: var(--dim) } #said.bad { color: var(--bad) }
+dialog { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); padding: 18px } dialog::backdrop { background: #0006 }
+dialog h2 { font-size: 17px; margin: 0 0 4px } label { display: block; margin: 12px 0 0 } label > span { display: block; color: var(--dim); margin-bottom: 4px } label input:not([type=checkbox]), label select { width: 100% }
+.ends { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px }
+</style>
+</head>
+<body>
+<main>
+<header><div><h1 id="title"></h1><p id="about"></p></div><div id="adds"></div></header>
+<nav id="lists" aria-label="Lists"></nav>
+<div id="said" role="status"></div>
+<div class="wide"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+</main>
+<dialog id="ask"><form method="dialog"><h2></h2><p></p><div class="in"></div><div class="wrong" role="alert"></div><div class="ends"><button value="no" formnovalidate>Cancel</button><button class="main" value="yes">Save</button></div></form></dialog>
+<script nonce="NONCE">
+'use strict';
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, more) => Object.assign(document.createElement(tag), text === undefined ? {} : { textContent: text }, more);
+const words = (s) => (s[0].toUpperCase() + s.slice(1)).replace(/_/g, ' ');
+const here = location.pathname.replace(/\/page$/, '');
+let F, store, kinds, lists, now, stop = false;
+
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const v = await r.json().catch(() => ({ error: 'the answer could not be read' }));
+  if (!r.ok) throw Object.assign(new Error(v.error || 'that did not work'), { status: r.status });
+  return v;
+}
+function say(text, bad) { $('said').textContent = text; $('said').classList.toggle('bad', !!bad); }
+const shown = (v) => v === undefined || v === null ? '' : v === true ? 'Yes' : v === false ? 'No' : String(v);
+const stream = () => F.keeps.kind === 'stream';
+
+/* What an action writes by itself, so nobody presses a button without knowing. */
+const sets = (a) => { const s = Object.entries(a.set || {}); return a.about + (a.does !== 'list' && s.length ? ' Sets ' + s.map(([f, v]) => words(f).toLowerCase() + ' to ' + shown(v)).join(', ') + '.' : ''); };
+
+const cell = (name, text) => { const td = el('td', text); td.dataset.name = words(name); return td; };
+/* A button that would change nothing about this one is not shown on it. */
+const idle = (a, row) => a.does === 'change' && !Object.keys(a.input || {}).length && Object.entries(a.set || {}).every(([f, v]) => row.values[f] === v);
+
+async function load() {
+  const v = await call(here + '/' + now.name, {});
+  const rows = stream() ? v.events.map((e) => ({ values: e, at: e.at })).reverse() : v.rows;
+  const each = F.actions.filter((a) => a.does === 'change' || a.does === 'remove');
+  $('head').replaceChildren(el('tr'));
+  for (const f of F.shows.list) $('head').firstChild.append(el('th', words(f), { scope: 'col' }));
+  if (stream()) $('head').firstChild.append(el('th', 'When', { scope: 'col' }));
+  if (each.length) $('head').firstChild.append(el('th', ''));
+  $('rows').replaceChildren(...rows.map((row) => {
+    const tr = el('tr');
+    for (const f of F.shows.list) tr.append(cell(f, shown(row.values[f])));
+    if (stream()) tr.append(cell('when', new Date(row.at).toLocaleString()));
+    if (each.length) {
+      const td = el('td', undefined, { className: 'do' });
+      for (const a of each.filter((x) => !idle(x, row))) td.append(el('button', words(a.name), { title: sets(a), className: a.does === 'remove' ? 'bad' : '', onclick: (e) => act(a, row, e.currentTarget) }));
+      tr.append(td);
+    }
+    return tr;
+  }));
+  say(rows.length ? (stream() ? 'Newest ' + rows.length : (v.count > rows.length ? rows.length + ' of ' + v.count : rows.length === 1 ? '1 thing' : rows.length + ' things')) : 'Nothing here yet.');
+}
+
+/* A form for the fields an action takes. Resolves to what was filled in, or null. */
+function form(a, row) {
+  const d = $('ask'), box = d.querySelector('.in');
+  d.querySelector('h2').textContent = words(a.name);
+  d.querySelector('p').textContent = sets(a);
+  d.querySelector('.wrong').textContent = '';
+  d.querySelector('.main').textContent = a.does === 'remove' ? 'Remove' : 'Save';
+  box.replaceChildren(...Object.entries(a.input || {}).map(([f, i]) => {
+    const l = el('label'), kind = kinds[f], had = row ? row.values[f] : undefined;
+    let x;
+    if (i.one_of && i.one_of.length) {
+      x = el('select');
+      x.append(el('option', '', { value: '' }), ...i.one_of.map((v) => el('option', shown(v), { value: JSON.stringify(v) })));
+      x.value = had === undefined || had === null ? '' : JSON.stringify(had);
+    } else {
+      x = el('input', undefined, { type: { 'yes-no': 'checkbox', number: 'number', whole: 'number', date: 'date' }[kind] || 'text' });
+      if (kind === 'yes-no') x.checked = had === true;
+      else x.value = shown(had);
+      if (x.type === 'number') { x.step = kind === 'whole' ? '1' : 'any'; if (i.least != null) x.min = i.least; if (i.most != null) x.max = i.most; }
+      else if (x.type === 'text' && i.most != null) x.maxLength = i.most;
+    }
+    x.name = f;
+    if (kind !== 'yes-no') x.required = !!i.needed;
+    l.append(el('span', words(f) + (i.needed ? '' : ' (optional)')), x);
+    return l;
+  }));
+  const read = () => {
+    const out = {};
+    for (const [f, i] of Object.entries(a.input || {})) {
+      const x = box.querySelector('[name="' + f + '"]'), k = kinds[f];
+      if (k === 'yes-no' && x.type === 'checkbox') out[f] = x.checked;
+      else if (x.value === '') continue;
+      else out[f] = i.one_of && i.one_of.length ? JSON.parse(x.value) : k === 'number' || k === 'whole' ? Number(x.value) : x.value;
+    }
+    return out;
+  };
+  return new Promise((done) => {
+    d.returnValue = '';
+    d.onclose = () => done(d.returnValue === 'yes' ? read() : null);
+    d.showModal();
+  });
+}
+
+async function act(a, row, button) {
+  const fields = Object.keys(a.input || {}).length;
+  const more = fields || a.does === 'remove' ? await form(a, row) : {};
+  if (!more) return;
+  button.disabled = true;
+  try {
+    await call(here + '/' + a.name, row ? { ...more, key: row.key, version: row.version } : more);
+    await load();
+    say(words(a.name) + ': done');
+  } catch (e) {
+    if (e.status === 409) await load().catch(() => {});
+    say(e.status === 409 ? 'Somebody changed that first. This is how it is now.' : e.message, true);
+  } finally { button.disabled = false; }
+}
+
+/* Something changed: look again, and not more than twice a second. */
+let due = 0;
+function soon() { if (!due) due = setTimeout(() => { due = 0; load().catch(ended); }, 500); }
+function ended(e) {
+  if (e.status !== 404 && e.status !== 403) return say(e.message, true);
+  stop = true;
+  $('rows').replaceChildren(); $('adds').replaceChildren(); $('lists').replaceChildren();
+  say('You can no longer open this.', true);
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function live() {
+  if (!stream()) {
+    let open = false;
+    const s = new EventSource('/api/tables/' + store + '/feed');
+    s.onopen = () => { open = true; };
+    s.onerror = () => { open = false; };
+    for (const name of ['row', 'reload']) s.addEventListener(name, soon);
+    /* The feed ends now and then, and may not reach here at all. */
+    while (!stop) { await pause(open ? 60000 : 10000); if (!document.hidden) soon(); }
+    return s.close();
+  }
+  let after = null;
+  while (!stop) {
+    try {
+      const v = await call('/api/streams/' + store + '/events?limit=1' + (after === null ? '' : '&wait=25&after=' + after));
+      if (after !== null && v.events.length) soon();
+      after = v.more ? (await call('/api/streams/' + store + '/events?limit=1')).next : v.next;
+    } catch (e) { if (e.status === 404 || e.status === 403) return ended(e); await pause(5000); }
+  }
+}
+
+(async () => {
+  try {
+    const v = await call(here);
+    F = v.feature; store = v.store; kinds = Object.fromEntries(F.keeps.fields);
+    document.title = F.title; $('title').textContent = F.title; $('about').textContent = F.about;
+    lists = F.actions.filter((a) => a.does === 'list');
+    for (const a of F.actions.filter((x) => x.does === 'add')) $('adds').append(el('button', words(a.name), { className: 'main', title: sets(a), onclick: (e) => act(a, null, e.currentTarget) }));
+    if (!lists.length) return say('This feature has no list to show.');
+    const pick = (a) => { now = a; for (const b of $('lists').children) b.setAttribute('aria-pressed', b.textContent === words(a.name)); return load().catch(ended); };
+    if (lists.length > 1) for (const a of lists) $('lists').append(el('button', words(a.name), { title: a.about, onclick: () => pick(a) }));
+    await pick(lists[0]);
+    live();
+  } catch (e) { say(e.status === 404 ? 'There is no such feature, or you may not open it.' : e.message, true); }
+})();
+</script>
+</body>
+</html>

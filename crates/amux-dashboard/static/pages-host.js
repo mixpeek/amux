@@ -3,8 +3,8 @@
 // Mounts one amux page in a sandboxed iframe and is its only way out. The
 // page's HTML runs with an opaque origin (no allow-same-origin), so its
 // scripts can read neither this document, amux's bearer, nor any amux API.
-// What it can do is post a message to this host, which relays five calls for
-// THIS page only: sql, batch, ask, file and artifact. Change detection polls the page's
+// What it can do is post a message to this host, which relays six calls for
+// THIS page only: sql, batch, ask, file, artifact and worker. Change detection polls the page's
 // file signature, because the worker writes page.db with the sqlite3 CLI and
 // the server never sees those writes.
 //
@@ -43,6 +43,9 @@
       batch: function (sql) { return call('batch', { batch: sql }); },
       ask: function (text, data, kind) { return call('ask', { text: text, data: data == null ? null : data, kind: kind || 'ask' }); },
       file: function (path) { return call('file', { path: path }); },
+      // One question to a worker by its name (api/definitions.rs). The person looking and this app each
+      // need leave to run it. Resolves to { answer, version, ... }.
+      worker: function (name) { return { run: function (input) { return call('worker', { name: name, input: input }); } }; },
       // Show something made in amux, read-only, in `el` (docs/design/artifact-embeds.md).
       // The viewer is amux's own artifact.js, loaded the first time it is used.
       artifact: function (el, address, o) {
@@ -174,6 +177,14 @@
         if (m.op === 'sql') reply(await api('/sql', { method: 'POST', body: JSON.stringify({ sql: a.sql, params: a.params }) }));
         else if (m.op === 'batch') reply(await api('/sql', { method: 'POST', body: JSON.stringify({ batch: a.batch }) }));
         else if (m.op === 'ask') reply(await api('/ask', { method: 'POST', body: JSON.stringify({ text: a.text, data: a.data, kind: a.kind }) }));
+        else if (m.op === 'worker') {
+          // This page's own name goes with it, so the app is one of those asked and cannot pass as the person alone.
+          const r = await fetch('/api/definitions/' + encodeURIComponent(String(a.name || '')) + '/run',
+            { method: 'POST', headers: headers(), body: JSON.stringify({ input: String(a.input == null ? '' : a.input), as_user: 'app:' + name }) });
+          const d = await r.json().catch(() => null);
+          if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+          reply(d);
+        }
         else if (m.op === 'artifact_code') {
           const r = await fetch('/artifact.js', { headers: headers() });
           if (!r.ok) throw new Error('the viewer did not load (HTTP ' + r.status + ')');

@@ -178,6 +178,7 @@ pub mod ids {
     pub const CONTRACT_WATCH: &str = "contract-watch";
     pub const LAND_QUEUE: &str = "land-queue";
     pub const CONVERSE_RETENTION: &str = "converse-retention";
+    pub const STREAM_SWEEP: &str = "stream-sweep";
     pub const CONVERSE_SIDECARS: &str = "converse-sidecars";
     pub const MEMORY_DREAM: &str = "memory-dream";
     pub const VERSIONS_SWEEP: &str = "versions-sweep";
@@ -276,6 +277,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CONTRACT_WATCH,
     ids::LAND_QUEUE,
     ids::CONVERSE_RETENTION,
+    ids::STREAM_SWEEP,
     ids::CONVERSE_SIDECARS,
     ids::WORKER_RESOURCES,
     ids::MEMORY_DREAM,
@@ -1304,6 +1306,18 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/converse/config"),
+    },
+    Doc {
+        id: ids::STREAM_SWEEP,
+        name: "Stream sweep",
+        purpose: "Hourly: deletes events past their stream's time limit, for streams nobody writes to any more. Reads never show such events and a write trims its own stream, so without it only disk is held.",
+        env: &[EnvControl {
+            var: "AMUX_STREAM_SWEEP_SECS",
+            effect: "tick seconds (default 3600); 0 disables the job",
+            off: Some("0"),
+        }],
+        pref: None,
+        detail: None,
     },
     Doc {
         id: ids::VERSIONS_SWEEP,

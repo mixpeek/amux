@@ -1,0 +1,503 @@
+{
+ "_": "The finish line of docs/design/platform-plan.md, read by scripts/goals/platform.sh. A row names its evidence and never claims a result. A target changes only with the measurement that moved it, in the plan.",
+ "rows": [
+  {
+   "id": "story-1",
+   "kind": "lifecycle",
+   "n": 1
+  },
+  {
+   "id": "story-2",
+   "kind": "lifecycle",
+   "n": 2
+  },
+  {
+   "id": "story-3",
+   "kind": "lifecycle",
+   "n": 3
+  },
+  {
+   "id": "story-4",
+   "kind": "lifecycle",
+   "n": 4
+  },
+  {
+   "id": "story-5",
+   "kind": "lifecycle",
+   "n": 5
+  },
+  {
+   "id": "story-6",
+   "kind": "lifecycle",
+   "n": 6
+  },
+  {
+   "id": "story-7",
+   "kind": "lifecycle",
+   "n": 7
+  },
+  {
+   "id": "story-8",
+   "kind": "lifecycle",
+   "n": 8
+  },
+  {
+   "id": "story-9",
+   "kind": "lifecycle",
+   "n": 9
+  },
+  {
+   "id": "story-10",
+   "kind": "lifecycle",
+   "n": 10
+  },
+  {
+   "id": "story-11",
+   "kind": "lifecycle",
+   "n": 11
+  },
+  {
+   "id": "story-12",
+   "kind": "lifecycle",
+   "n": 12
+  },
+  {
+   "id": "story-13",
+   "kind": "lifecycle",
+   "n": 13
+  },
+  {
+   "id": "story-14",
+   "kind": "lifecycle",
+   "n": 14
+  },
+  {
+   "id": "story-15",
+   "kind": "lifecycle",
+   "n": 15
+  },
+  {
+   "id": "0-run-minutes",
+   "kind": "measure",
+   "score": "lifecycle_minutes",
+   "max": 10
+  },
+  {
+   "id": "1-identity-ms",
+   "kind": "measure",
+   "score": "identity_added_ms_p95",
+   "max": 1
+  },
+  {
+   "id": "1-verify-s",
+   "kind": "measure",
+   "score": "ledger_verify_since_checkpoint_s",
+   "max": 1
+  },
+  {
+   "id": "1-ledger-bytes",
+   "kind": "measure",
+   "score": "ledger_bytes_per_write",
+   "max": 1024
+  },
+  {
+   "id": "2-decide-us",
+   "kind": "measure",
+   "score": "authorize_us_p99_at_10k_grants",
+   "max": 50
+  },
+  {
+   "id": "2-grants-mb",
+   "kind": "measure",
+   "score": "authorize_mb_at_1m_grants",
+   "max": 64
+  },
+  {
+   "id": "2-model-cases",
+   "kind": "measure",
+   "score": "authorize_model_cases_agreed",
+   "min": 1000000
+  },
+  {
+   "id": "3-read-ms",
+   "kind": "measure",
+   "score": "table_read_100_ms_p95",
+   "max": 10
+  },
+  {
+   "id": "3-write-ms",
+   "kind": "measure",
+   "score": "table_write_ms_p95",
+   "max": 20
+  },
+  {
+   "id": "3-other-screen-ms",
+   "kind": "measure",
+   "score": "table_change_seen_ms_p95",
+   "max": 250
+  },
+  {
+   "id": "3-open-kb",
+   "kind": "measure",
+   "score": "table_open_kb",
+   "max": 256
+  },
+  {
+   "id": "3-crashes",
+   "kind": "measure",
+   "score": "table_crashes_no_loss",
+   "min": 1000
+  },
+  {
+   "id": "3-event-ms",
+   "kind": "measure",
+   "score": "event_to_handler_ms_p95",
+   "max": 250
+  },
+  {
+   "id": "3-event-once",
+   "kind": "measure",
+   "score": "event_crashes_exactly_once",
+   "min": 1000
+  },
+  {
+   "id": "4-keystroke-ms",
+   "kind": "measure",
+   "score": "craft_other_screen_ms_p95",
+   "max": 150
+  },
+  {
+   "id": "4-open-100k-s",
+   "kind": "measure",
+   "score": "craft_open_100k_rows_s",
+   "max": 1
+  },
+  {
+   "id": "4-browser-mb",
+   "kind": "measure",
+   "score": "craft_100k_rows_mb",
+   "max": 300
+  },
+  {
+   "id": "5-sandbox-ms",
+   "kind": "measure",
+   "score": "sandbox_start_ms_p95",
+   "max": 300
+  },
+  {
+   "id": "5-embed-s",
+   "kind": "measure",
+   "score": "embed_ready_s",
+   "max": 1
+  },
+  {
+   "id": "5-escapes",
+   "kind": "measure",
+   "score": "escape_suite_successes",
+   "max": 0
+  },
+  {
+   "id": "6-push-live-min",
+   "kind": "measure",
+   "score": "push_to_live_min_p50",
+   "max": 3
+  },
+  {
+   "id": "6-undo-s",
+   "kind": "measure",
+   "score": "bad_release_undone_s",
+   "max": 60
+  },
+  {
+   "id": "6-bad-caught",
+   "kind": "measure",
+   "score": "seeded_bad_releases_caught_of_50",
+   "min": 48
+  },
+  {
+   "id": "6-good-undone",
+   "kind": "measure",
+   "score": "good_releases_undone_of_50",
+   "max": 1
+  },
+  {
+   "id": "7-latency-ratio",
+   "kind": "measure",
+   "score": "p95_ratio_10k_to_100",
+   "max": 2
+  },
+  {
+   "id": "8-history-ms",
+   "kind": "measure",
+   "score": "lineage_10_steps_ms_p95",
+   "max": 100
+  },
+  {
+   "id": "8-storage-pct",
+   "kind": "measure",
+   "score": "lineage_extra_storage_pct",
+   "max": 10
+  },
+  {
+   "id": "8-chains",
+   "kind": "measure",
+   "score": "lineage_known_chains_exact",
+   "min": 200
+  },
+  {
+   "id": "9-proposal-min",
+   "kind": "measure",
+   "score": "learning_cycle_min",
+   "max": 30
+  },
+  {
+   "id": "calls-reply-s",
+   "kind": "measure",
+   "score": "call_reply_delay_s_p95",
+   "max": 1
+  },
+  {
+   "id": "feature-files-outside",
+   "kind": "measure",
+   "score": "feature_files_changed_outside_folder",
+   "max": 0
+  },
+  {
+   "id": "gone-caller-header",
+   "kind": "gone",
+   "pattern": "x-amux-session",
+   "paths": [
+    "crates/amux-server/src"
+   ],
+   "keep": [
+    "crates/amux-server/src/api/front_door.rs"
+   ]
+  },
+  {
+   "id": "gone-access-families",
+   "kind": "gone",
+   "pattern": "fn (owner_only|is_owner|caller_scope|may_read|may_send|may_move|may_create_server|member_sees|member_in_scope|local_member_scope|scope_write_allowed|scoped_board_forbidden|permits|membership_patch_refusal|owner_only_refusal)\\(",
+   "paths": [
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-global-revision",
+   "kind": "gone",
+   "pattern": "bump_rev|global_rev",
+   "paths": [
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-static-truth",
+   "kind": "gone",
+   "pattern": "static [A-Z_]+: *(OnceLock|Lazy|LazyLock)?<? *(Mutex|RwLock)",
+   "paths": [
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-folder-scans",
+   "kind": "gone",
+   "pattern": "read_dir\\(",
+   "paths": [
+    "crates/amux-server/src/api"
+   ],
+   "keep": [
+    "crates/amux-server/src/api/registry_scan.rs"
+   ]
+  },
+  {
+   "id": "gone-screen-reading",
+   "kind": "gone",
+   "pattern": "capture.pane|capture_pane",
+   "paths": [
+    "crates/amux-server/src"
+   ],
+   "keep": [
+    "crates/amux-server/src/api/terminal_view.rs"
+   ]
+  },
+  {
+   "id": "gone-page-private-sql",
+   "kind": "gone",
+   "pattern": "\"/\\{name\\}/sql\"",
+   "paths": [
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-craft-whole-file",
+   "kind": "gone",
+   "pattern": "craft-web-host",
+   "paths": [
+    "crates/amux-dashboard/static"
+   ]
+  },
+  {
+   "id": "gone-box-second-server",
+   "kind": "gone",
+   "pattern": "AMUX_PRIVATE|box_ui",
+   "paths": [
+    "crates/amux-server/src",
+    "scripts/amux-box.py",
+    "cloud"
+   ]
+  },
+  {
+   "id": "gone-one-script-dashboard",
+   "kind": "gone",
+   "pattern": "static/app\\.js|\\\"/app\\.js\\\"",
+   "paths": [
+    "crates/amux-dashboard",
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-calls-own-approval",
+   "kind": "gone",
+   "pattern": "\"/api/calls/\\{id\\}/approve\"",
+   "paths": [
+    "crates/amux-server/src"
+   ]
+  },
+  {
+   "id": "gone-feature-model-calls",
+   "kind": "gone",
+   "pattern": "AMUX_HELPER_MODEL|helper_model|api\\.anthropic\\.com|/v1/messages|\"claude\", *\"-p\"|arg\\(\"-p\"\\)",
+   "paths": [
+    "crates/amux-server/src"
+   ],
+   "keep": [
+    "crates/amux-server/src/api/meta_call.rs"
+   ]
+  },
+  {
+   "id": "test-door-strips-identity-headers",
+   "kind": "test",
+   "test": "door_strips_identity_headers"
+  },
+  {
+   "id": "test-header-reads-may-only-fall",
+   "kind": "test",
+   "test": "header_reads_may_only_fall"
+  },
+  {
+   "id": "test-never-move-store-has-no-grant-type",
+   "kind": "test",
+   "test": "never_move_store_has_no_grant_type"
+  },
+  {
+   "id": "test-app-table-migration-keeps-exact-access",
+   "kind": "test",
+   "test": "app_table_migration_keeps_exact_access"
+  },
+  {
+   "id": "test-fork-reads-through-both",
+   "kind": "test",
+   "test": "fork_reads_through_both"
+  },
+  {
+   "id": "test-shadow-send-leaves-no-outbound",
+   "kind": "test",
+   "test": "shadow_send_leaves_no_outbound"
+  },
+  {
+   "id": "test-replay-covers-every-family-pair",
+   "kind": "test",
+   "test": "replay_covers_every_family_pair"
+  },
+  {
+   "id": "test-blind-access",
+   "kind": "test",
+   "test": "blind_access"
+  },
+  {
+   "id": "test-access-guard",
+   "kind": "test",
+   "test": "access_guard"
+  },
+  {
+   "id": "test-proxy-binds-credential-to-host",
+   "kind": "test",
+   "test": "proxy_binds_credential_to_host"
+  },
+  {
+   "id": "test-runner-listens-on-nothing",
+   "kind": "test",
+   "test": "runner_listens_on_nothing"
+  },
+  {
+   "id": "test-box-holds-no-planted-secret",
+   "kind": "test",
+   "test": "box_holds_no_planted_secret"
+  },
+  {
+   "id": "test-stale-lease-changes-nothing",
+   "kind": "test",
+   "test": "stale_lease_changes_nothing"
+  },
+  {
+   "id": "test-untrusted-cause-cannot-send",
+   "kind": "test",
+   "test": "untrusted_cause_cannot_send"
+  },
+  {
+   "id": "test-chain-hidden-from-reader",
+   "kind": "test",
+   "test": "chain_hidden_from_reader"
+  },
+  {
+   "id": "test-webhook-replay-stale-unsigned-refused",
+   "kind": "test",
+   "test": "webhook_replay_stale_unsigned_refused"
+  },
+  {
+   "id": "test-call-approval-binds-exact-call",
+   "kind": "test",
+   "test": "call_approval_binds_exact_call"
+  },
+  {
+   "id": "test-call-transfer-only-saved-number",
+   "kind": "test",
+   "test": "call_transfer_only_saved_number"
+  },
+  {
+   "id": "test-learned-fact-follows-grant",
+   "kind": "test",
+   "test": "learned_fact_follows_grant"
+  },
+  {
+   "id": "test-wider-version-waits-for-owner",
+   "kind": "test",
+   "test": "wider_version_waits_for_owner"
+  },
+  {
+   "id": "test-switched-off-reaches-nothing",
+   "kind": "test",
+   "test": "switched_off_reaches_nothing"
+  },
+  {
+   "id": "test-keys-unreadable-from-worker",
+   "kind": "test",
+   "test": "keys_unreadable_from_worker"
+  },
+  {
+   "id": "test-sheet-round-trip",
+   "kind": "test",
+   "test": "sheet_round_trip"
+  },
+  {
+   "id": "test-newcomer-table-feature",
+   "kind": "test",
+   "test": "newcomer_table_feature"
+  },
+  {
+   "id": "test-newcomer-stream-feature",
+   "kind": "test",
+   "test": "newcomer_stream_feature"
+  }
+ ],
+ "since": "883b4f08304470ac8e20acbbbf82f1198fa62475"
+}

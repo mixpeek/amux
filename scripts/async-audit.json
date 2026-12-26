@@ -155,6 +155,10 @@
   "class": "awaited",
   "why": "the voice call waits for it"
  },
+ "api/definitions.rs run_once": {
+  "class": "awaited",
+  "why": "the request waits for the answer; one that stopped waiting has its cost on the run's row"
+ },
  "api/dictation.rs dictate": {
   "class": "awaited",
   "why": "the reply carries the take"
@@ -182,6 +186,10 @@
  "api/event_subs.rs refresh_catalog": {
   "class": "housekeeping",
   "why": "refreshes a cached list"
+ },
+ "api/features.rs act": {
+  "class": "housekeeping",
+  "why": "tells the event dispatcher a row changed now; its own look every second does it anyway"
  },
  "api/file_viewer.rs do_prepare": {
   "class": "awaited",
@@ -498,6 +506,14 @@
  "api/static_files/endpoint_links.rs schedule_delivery": {
   "class": "own-record",
   "why": "undelivered asks stay in the page's folder until one goes"
+ },
+ "api/tables.rs feed": {
+  "class": "awaited",
+  "why": "the live view itself; it ends when the listener goes, their grant does, or after ten minutes"
+ },
+ "api/tables.rs with": {
+  "class": "housekeeping",
+  "why": "tells the event dispatcher a row changed now; its own look every second does it anyway"
  },
  "api/terminal.rs create_attached": {
   "class": "housekeeping",

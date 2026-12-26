@@ -1,0 +1,61 @@
+name: platform
+# The platform's lifecycle test (docs/design/platform-plan.md): one story in fifteen steps, with a video
+# and a results page. scripts/goals/platform.sh reads what this uploads for the live commit.
+on:
+  push:
+    branches: [main]
+    paths: ['crates/**', 'e2e/platform/**', 'e2e/platform-lifecycle.spec.ts', 'docs/platform/**', '.github/workflows/platform.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # The newest main is the one worth scoring; a run already going finishes.
+  group: platform
+  cancel-in-progress: false
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust-input key
+        id: key
+        run: if key=$(node scripts/ci-rust-key.mjs); then echo "key=$key" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/restore@v4
+        id: bin
+        if: ${{ steps.key.outputs.key != '' }}
+        with:
+          path: target/debug/amux-server
+          key: server-bin-${{ steps.key.outputs.key }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ steps.bin.outputs.cache-hit != 'true' }}
+        with: { save-if: false, shared-key: server-bin }
+      - name: Build the server
+        if: ${{ steps.bin.outputs.cache-hit != 'true' }}
+        run: cargo build -p amux-server
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.23.5' }
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      - name: Tell the story
+        env:
+          AMUX_PLATFORM_RESULTS: ${{ github.workspace }}/platform-results
+        run: |
+          sudo apt-get install -y --no-install-recommends tmux >/dev/null
+          export AMUX_E2E_SERVER_BIN="$PWD/target/debug/amux-server" AMUX_DASHBOARD_DIR="$PWD/crates/amux-dashboard/static"
+          npx playwright test -c e2e/playwright.config.ts platform-lifecycle --project=desktop
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: platform-lifecycle-results
+          path: platform-results
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep the video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: platform-lifecycle-video
+          path: test-results/**/*.webm
+          retention-days: 30

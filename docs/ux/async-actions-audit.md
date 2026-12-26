@@ -37,6 +37,7 @@ The request, or the work above it, waits for this and carries its result.
 | `api/chat_worker/git_facts.rs refresh` | reads a checkout's git state for a chat turn, which waits a moment for it and else uses the last answer |
 | `api/contract.rs launch_review` | reaps the reviewer when it exits; its verdict is read from files |
 | `api/converse_tools.rs run_once` | the voice call waits for it |
+| `api/definitions.rs run_once` | the request waits for the answer; one that stopped waiting has its cost on the run's row |
 | `api/dictation.rs dictate` | the reply carries the take |
 | `api/dictation.rs final_pass` | the take waits for it |
 | `api/dictation.rs spawn_worker` | drains the speech helper's log |
@@ -53,6 +54,7 @@ The request, or the work above it, waits for this and carries its result.
 | `api/session_verbs.rs send_text_inner_bound_body` | a check the send waits for |
 | `api/sessions_legacy.rs build_array` | joined by its caller |
 | `api/sessions_legacy.rs capture_panes` | joined by its caller |
+| `api/tables.rs feed` | the live view itself; it ends when the listener goes, their grant does, or after ten minutes |
 
 ## own-record
 
@@ -134,6 +136,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/dictation_clean.rs model_gate` | refreshes a cached check |
 | `api/doc_edits.rs record` | writes the edit history |
 | `api/event_subs.rs refresh_catalog` | refreshes a cached list |
+| `api/features.rs act` | tells the event dispatcher a row changed now; its own look every second does it anyway |
 | `api/file_visits.rs spawn_seed` | seeds a ranking once |
 | `api/goal_loop.rs watch_goal_registration` | watches that a goal registered; logs a verdict |
 | `api/healthkit.rs export_soon` | rewrites the health files; the next upload does it again |
@@ -168,6 +171,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/skill_examples.rs prewarm` | warms a cache |
 | `api/skill_examples.rs spawn_warmer` | warms a cache |
 | `api/static_files/domains.rs release` | gives back a removed app's hostnames; a failure is logged |
+| `api/tables.rs with` | tells the event dispatcher a row changed now; its own look every second does it anyway |
 | `api/terminal.rs create_attached` | closes a terminal nobody is watching |
 | `api/tiering.rs cold_read_blocked` | raises an alert |
 | `api/tiering.rs spawn` | the first pass of a registered runtime job |

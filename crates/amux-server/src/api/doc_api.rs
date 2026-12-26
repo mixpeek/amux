@@ -99,7 +99,7 @@ impl Who {
 
 /// The person whose message a worker is working on, as its commits already say
 /// (agent_commit.rs).
-fn working_for(home: &Path, lane: &str) -> Option<String> {
+pub(crate) fn working_for(home: &Path, lane: &str) -> Option<String> {
     let who = std::fs::read_to_string(super::agent_commit::on_behalf_file(home, lane)?).ok()?;
     let who = who.trim();
     (who == "owner" || who.starts_with("member:")).then(|| who.to_string())

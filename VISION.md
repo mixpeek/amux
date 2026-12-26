@@ -314,7 +314,8 @@ with no private door.
 The worker is the unit of intelligence (owner, 2026-12-26: "as workers improve everything that
 integrates them should also improve"). A feature that needs judgment asks a worker. It carries no
 model, prompt or memory of its own. The same holds for the other parts: artifacts hold state,
-`authorize` decides access, the pipeline ships change, analytics measures it, and Craft edits.
+`authorize` decides access, events and schedules start work, the pipeline ships change, analytics
+measures it, and Craft edits.
 Each is built once and used by reference, never copied, so work on one part pays out everywhere.
 
 - What a worker knows and can do is kept apart from a running copy of it. That definition is an
@@ -328,6 +329,20 @@ Each is built once and used by reference, never copied, so work on one part pays
 - **Meta calls are the exception** (owner, 2026-12-26), such as Lookup on highlighted text: one quick
   question and answer that helps a person use amux, with no tools, no memory and no action taken.
   They share one helper call and one model setting, so they improve together too.
+
+### A25. Everything new is built on the primitives
+
+A new feature uses the eight primitives (A1) before it writes anything of its own (owner, 2026-12-26: "so
+were always leveraging the platform"). It keeps its things as artifacts, asks workers for judgment, acts
+through schedules and events, speaks through messages, shares through groups, and reads its settings from
+the environment. It declares what it is, and permissions, attribution, history, an API, worker tools and
+sharing come with that.
+
+- When a primitive falls short, the primitive is extended for everyone. A private copy inside one feature is
+  the wrong fix (A8).
+- A kind one feature adds works in all the others at once.
+- A feature that needs special wiring in shared files shows a gap in the platform. The gap is fixed.
+- The test: a worker new to amux builds one from a single page of docs, touching nothing outside its folder.
 
 ## How a change keeps this
 
@@ -346,6 +361,7 @@ write (A14).
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
+| A25 | none yet; the new-worker test in `docs/design/platform-plan.md`, and a count of files changed outside a feature's folder |
 | A24 | none yet; the plan has CI count model calls that are neither a worker's nor a listed meta call, and the count may only fall |
 | A23 | none yet; the plan's scorecards are to count old paths still present |
 | A18, A19, A20, A21, A22 | none yet; the five journeys are the acceptance tests to write first. Page apps refuse `ATTACH` (`api/pages.rs`) and keep refusing it: tables are shared through the decision function A19 names |

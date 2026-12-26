@@ -455,6 +455,15 @@ pub const SPECS: &[SweepSpec] = &[
         env: "AMUX_POLICY_RECEIPTS_RETAIN_DAYS",
         default_days: 30.0,
     },
+    // One row per use of a worker by name (api/definitions.rs), about 200 B and at most 1,000 a day:
+    // under 80 MB a year. Who used what, at what cost. Never what was said.
+    SweepSpec {
+        table: "_amux_definition_runs",
+        ts_col: "started_at",
+        unit: TsUnit::Secs,
+        env: "AMUX_DEFINITION_RUNS_RETAIN_DAYS",
+        default_days: 365.0,
+    },
 ];
 
 /// `<ENV>`: process env wins, then `server.env`, then the spec default — the
@@ -1551,6 +1560,12 @@ pub async fn storage_tick(state: &AppState, home: &Path) -> StorageReport {
         rep.tables.push((spec.table.to_string(), outcome));
         tokio::task::yield_now().await;
     }
+    // Kept a day and no longer, even when that empties the table, which the sweeps above refuse to do.
+    let marks = state.store.write_async(|conn| {
+        crate::api::definitions::forget(conn)?;
+        Ok(crate::db::WriteOutcome { applied: false, events: vec![] })
+    }).await;
+    rep.tables.push(("_amux_definition_marks".into(), marks.map_or_else(|e| format!("Error({e})"), |_| "Forgotten".into())));
 
     let logs = home.join("logs");
     rep.rotated_bytes = rotate_server_log(&logs).unwrap_or(0);

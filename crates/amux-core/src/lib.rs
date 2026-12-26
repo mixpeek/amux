@@ -30,6 +30,7 @@
 //! cheaper than carrying 1,100 dead lines every build. `stall` looked like
 //! the same case and is NOT: board.rs and orchestrator.rs import it.
 
+pub mod access;
 pub mod board;
 pub mod circuit;
 pub mod criteria;
@@ -56,3 +57,6 @@ pub mod verification;
 pub mod worker;
 pub mod worker_type;
 pub mod workflow;
+pub mod definition;
+pub mod feature;
+pub mod lineage;

@@ -244,6 +244,17 @@ pub(crate) mod people;
 pub mod page_api;
 mod page_files;
 mod page_parts;
+mod access;
+#[cfg(test)]
+mod access_blind_tests;
+mod table_sheet;
+mod features;
+mod lineage;
+mod stream_store;
+pub(crate) mod streams;
+mod table_store;
+pub(crate) mod definitions;
+mod tables;
 pub mod photos;
 mod photos_import;
 mod photos_places;
@@ -730,6 +741,12 @@ pub fn router_with_connector_transport(
         .nest("/api/pages", pages::api_routes())
         .nest("/api/page-api", page_api::routes())
         .nest("/api/app-cicd", app_cicd::routes())
+        .nest("/api/access", access::routes())
+        .nest("/api/tables", tables::routes())
+        .nest("/api/streams", streams::routes())
+        .nest("/api/features", features::routes())
+        // Workers others use by name. Off unless AMUX_WORKER_DEFINITIONS=1 (definitions.rs).
+        .nest("/api/definitions", definitions::routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).
