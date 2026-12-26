@@ -454,6 +454,19 @@ test('Pipelines finds anything by what is remembered of it, and every step has a
     expect(groups.reduce((a, b) => a + b, 0), 'the groups add up').toBe(total);
     await shot('search-worker');
 
+    // What the words matched is on each result and counted above them, and a count lists exactly those.
+    await expect(body.locator('.pipe-hit-why:visible').first()).toContainText('Matched the');
+    const ways = body.locator('.pipe-ways:visible');
+    await ask(s.mine);
+    const one = ways.getByRole('button', { name: /^Worker / });
+    if (await one.count()) {
+      const n = Number((await one.locator('.pol-count').textContent())!.replace(/\D/g, ''));
+      await one.click();
+      await expect(title).toHaveText(new RegExp(`^${n} results?$`), { timeout: 30_000 });
+      await expect(ways.getByRole('button', { name: /^Worker / })).toHaveAttribute('aria-pressed', 'true');
+      await shot('search-ways');
+    }
+
     // Nothing found says what was looked through, and what is closest.
     await ask(`start the next zebra ${s.mine}`);
     await expect(body.locator('.pol-empty:visible')).toContainText('No change found.');

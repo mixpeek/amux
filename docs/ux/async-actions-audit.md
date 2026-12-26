@@ -42,6 +42,7 @@ The request, or the work above it, waits for this and carries its result.
 | `api/dictation_clean.rs ask_model` | the take waits for it, up to its budget |
 | `api/file_viewer.rs do_prepare` | reads the encoder's error text for media.prepare |
 | `api/mdai.rs complete_measured` | the model call the run waits for |
+| `api/pipelines_snapshot.rs answer_within` | works out the page's answer; a reader waits a moment for it, else gets the last one with its age |
 | `api/reclaim.rs measure_folder` | reads the folder's sizes for the answer, inside its time budget |
 | `api/reclaim.rs spawn` | the scan reads directories through it |
 | `api/recording_ask.rs post_ask` | the reply carries the answer; it is saved if the page left |
@@ -140,6 +141,9 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/page_api.rs log_central` | writes the call log |
 | `api/pipelines_data.rs github` | reads GitHub's checks again behind a reader |
 | `api/pipelines_data.rs history` | reads the landed history again behind a reader |
+| `api/pipelines_data.rs refresh_history` | works out patch ids for new commits, for later answers |
+| `api/pipelines_priority.rs put` | moves lands in line now instead of at the next 10 s sweep; the setting itself is saved and answered first |
+| `api/pipelines_search.rs get` | reads the search index again behind a reader; until the first one is built the answer says so |
 | `api/request_log.rs middleware` | writes the request log |
 | `api/request_log.rs spawn_with` | writes the request log |
 | `api/session_verbs.rs apply_live_config_change` | restores a config file |

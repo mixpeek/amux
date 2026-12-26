@@ -271,6 +271,22 @@
   "class": "housekeeping",
   "why": "reads the landed history again behind a reader"
  },
+ "api/pipelines_data.rs refresh_history": {
+  "class": "housekeeping",
+  "why": "works out patch ids for new commits, for later answers"
+ },
+ "api/pipelines_priority.rs put": {
+  "class": "housekeeping",
+  "why": "moves lands in line now instead of at the next 10 s sweep; the setting itself is saved and answered first"
+ },
+ "api/pipelines_search.rs get": {
+  "class": "housekeeping",
+  "why": "reads the search index again behind a reader; until the first one is built the answer says so"
+ },
+ "api/pipelines_snapshot.rs answer_within": {
+  "class": "awaited",
+  "why": "works out the page's answer; a reader waits a moment for it, else gets the last one with its age"
+ },
  "api/reclaim.rs begin_scan": {
   "class": "operation",
   "why": "storage.scan"
