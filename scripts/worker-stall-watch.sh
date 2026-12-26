@@ -164,7 +164,7 @@ if "what do you want to do?" in tail and "stop and wait for limit to reset" in t
 c=clean.replace("’","'"'"'")
 if (re.search(r"(?m)^\s*(?:[❯>]\s*)?1\.\s+resume from summary",c)
         and re.search(r"(?m)^\s*(?:[❯>]\s*)?2\.\s+resume full session",c)
-        and "don'"'"'t ask me again" in c):
+        and re.search(r"(?m)^\s*(?:[❯>]\s*)?3\.\s+don'"'"'t ask (?:me )?again",c)):
     print("resume_mode"); sys.exit()
 print("none")' "$body"
 }

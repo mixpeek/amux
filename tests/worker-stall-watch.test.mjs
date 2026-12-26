@@ -158,6 +158,8 @@ const blocked = (extra = {}) => ({ name: 'w1', last_progress_at: NOW - 25 * 60, 
 const recovered = (at) => ({ name: 'w1', last_progress_at: at, turn_state: 'completed', steering_queue: [], isolated: false });
 const RATE_MENU = 'Claude usage limit reached.\nWhat do you want to do?\n❯ 1. Stop and wait for limit to reset\n  2. Switch to usage credits\n  3. Upgrade your plan';
 const RESUME_MENU = 'How do you want to resume?\n❯ 1. Resume from summary\n  2. Resume full session\n  3. Don’t ask me again';
+// As Claude Code words it since 2026-12: a worker sat at it for five hours because only the old words were known.
+const RESUME_MENU_NOW = '  This session is 1h 57m old and 331.2k tokens.\n\n  ❯ 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n    3. Don\'t ask again\n\n  enter to confirm · esc to cancel';
 const keyPosts = (calls) => [...calls.matchAll(/\/keys (\{.*\})/g)].map((m) => JSON.parse(m[1]).keys);
 const verdicts = (log) => [...log.matchAll(/verdict=(ladder_\w+)(?: rung=(\w+))?(?: result=(\w+))?/g)].map((m) => m.slice(1).filter(Boolean).join(':'));
 
@@ -211,9 +213,11 @@ test('answer rung: a rate-limit menu gets the server policy key (Enter), verifie
 });
 
 test('answer rung: the resume-mode selector gets the digit 1, never Enter', () => {
-  const r = run({ session: blocked(), inbound, peek: [RESUME_MENU, 'working...'] });
-  assert.deepEqual(keyPosts(r.calls), ['1']);
-  assert.match(r.log, /verdict=ladder_answered result=fired prompt=resume_mode key=1/);
+  for (const menu of [RESUME_MENU, RESUME_MENU_NOW]) {
+    const r = run({ session: blocked(), inbound, peek: [menu, 'working...'] });
+    assert.deepEqual(keyPosts(r.calls), ['1'], menu);
+    assert.match(r.log, /verdict=ladder_answered result=fired prompt=resume_mode key=1/);
+  }
 });
 
 test('answer rung: policy off is respected, and the ladder moves to interrupt', () => {
@@ -333,7 +337,7 @@ test('subagent age: only fresh subagents is subagent_ok with its count; no trans
 test('the prompt phrases and policy defaults this script mirrors are still in the server', () => {
   const rs = readFileSync(join(dirname(SCRIPT), '..', 'crates', 'amux-server', 'src', 'api', 'session_verbs.rs'), 'utf8');
   for (const needle of ['"what do you want to do?"', '"stop and wait for limit to reset"', '"switch to usage credits"',
-    '1\\.\\s+resume from summary', '2\\.\\s+resume full session', '"don\'t ask me again"',
+    '1\\.\\s+resume from summary', '2\\.\\s+resume full session', '3\\.\\s+don\'t ask (?:me )?again',
     '"AMUX_RATE_LIMIT_ACTION"', '"AMUX_RESUME_MODE_ACTION"', '.unwrap_or_else(|| "wait".into())', '.unwrap_or_else(|| "summary".into())',
     'send_keys_op(name, "Enter")', 'send_keys_op(name, "1")']) {
     assert.ok(rs.includes(needle), `session_verbs.rs no longer contains ${needle}`);
