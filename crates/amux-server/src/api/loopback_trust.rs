@@ -110,6 +110,35 @@ fn with_front_door<R>(f: impl FnOnce(&mut FrontDoor) -> R) -> R {
     }
 }
 
+/// Whether this server has an owner token (`AMUX_AUTH_TOKEN` set, or the token
+/// file). Every sign-in door runs with `AMUX_AUTH_TOKEN=none`
+/// (cloud/desktop/bootstrap.sh, which the AWS servers run too), and the CLI
+/// presents the door secret only when it finds no owner token. So on a token
+/// host nothing legitimate presents the front-door proof. Honouring it there
+/// made the minted file a second owner credential that never rotates, usable
+/// through any local relay, and its first use wrote `.seen`, which also turns
+/// off the relay rule for later requests (Mythos 12-26 unit 7, finding 3).
+#[cfg(not(test))]
+static OWNER_TOKEN_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_owner_token_host(on: bool) {
+    #[cfg(test)]
+    test_state::TOKEN_HOST.with(|c| c.set(on));
+    #[cfg(not(test))]
+    OWNER_TOKEN_HOST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn owner_token_host() -> bool {
+    #[cfg(test)]
+    {
+        test_state::TOKEN_HOST.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        OWNER_TOKEN_HOST.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 fn seen_flag() -> bool {
     #[cfg(test)]
     {
@@ -141,6 +170,7 @@ pub(crate) mod test_state {
         pub static MODE: Cell<Option<Mode>> = const { Cell::new(None) };
         pub static SEEN: Cell<bool> = const { Cell::new(false) };
         pub static TRUST_RELAYED: Cell<Option<bool>> = const { Cell::new(None) };
+        pub static TOKEN_HOST: Cell<bool> = const { Cell::new(false) };
         pub static DOOR: RefCell<FrontDoor> = const { RefCell::new(FrontDoor { secret: None, home: None }) };
     }
     pub fn set_mode(m: Option<Mode>) {
@@ -189,7 +219,7 @@ fn load_or_mint(path: &Path) -> Option<String> {
 
 /// Whether a front door has ever proven the owner to this server.
 pub fn front_door_active() -> bool {
-    seen_flag()
+    !owner_token_host() && seen_flag()
 }
 
 /// Remove any `X-Amux-Front-Door-Owner` from the request and say whether it
@@ -210,6 +240,15 @@ pub fn take_front_door_proof(headers: &mut HeaderMap, peer: Option<std::net::IpA
         tracing::warn!(target: "amux::auth", peer = ?peer, matched, measured = true, n_considered = 1,
             verdict = "front_door_owner_proof_remote_ignored",
             "a front-door owner proof came from a peer that is not this machine's sign-in proxy; ignored");
+        return false;
+    }
+    if owner_token_host() {
+        counters::bump(&counters::FRONT_DOOR_TOKEN_HOST);
+        if first_time("front_door_token_host") {
+            tracing::warn!(target: "amux::auth", measured = true, n_considered = 1,
+                verdict = "front_door_owner_proof_ignored_token_host",
+                "a front-door owner proof reached a server that has an owner token; no sign-in door runs here, so it is ignored and the door is not armed");
+        }
         return false;
     }
     let (ok, home) = with_front_door(|fd| {
@@ -249,6 +288,7 @@ pub(crate) mod counters {
     pub static REFUSED: AtomicU64 = AtomicU64::new(0);
     pub static FRONT_DOOR_VALID: AtomicU64 = AtomicU64::new(0);
     pub static FRONT_DOOR_INVALID: AtomicU64 = AtomicU64::new(0);
+    pub static FRONT_DOOR_TOKEN_HOST: AtomicU64 = AtomicU64::new(0);
     pub static RELAYED_AS_REMOTE: AtomicU64 = AtomicU64::new(0);
     pub fn bump(c: &AtomicU64) {
         c.fetch_add(1, Ordering::Relaxed);
@@ -488,6 +528,7 @@ pub fn report(owner_token_configured: bool) -> Value {
             "refused": get(&REFUSED),
             "front_door_owner_proofs": get(&FRONT_DOOR_VALID),
             "front_door_invalid_proofs": get(&FRONT_DOOR_INVALID),
+            "front_door_proofs_ignored_token_host": get(&FRONT_DOOR_TOKEN_HOST),
             "relayed_treated_as_remote": get(&RELAYED_AS_REMOTE),
         },
         "trust_relayed": trust_relayed(),
@@ -541,6 +582,32 @@ mod tests {
         let r = report(true);
         let callers = r["uncredentialed_callers"].as_array().unwrap();
         assert!(callers.iter().any(|c| c["caller"].as_str().unwrap().starts_with("curl /api/board lane=- peer=loopback")), "{r}");
+    }
+
+    /// Mythos 12-26 unit 7, finding 3: on a server with an owner token no
+    /// sign-in door runs, so the minted door secret proves nothing, even from
+    /// loopback (a local tunnel connects from loopback too), and it never arms
+    /// the door, which would also switch off the relay rule.
+    #[test]
+    fn a_token_host_ignores_the_front_door_proof_and_is_never_armed() {
+        let home = tempfile::tempdir().unwrap();
+        init(home.path(), Some("door-secret-2"));
+        let lo = Some(std::net::IpAddr::from([127, 0, 0, 1]));
+        set_owner_token_host(true);
+        let mut hdr = h(&[(FRONT_DOOR_HEADER, "door-secret-2")]);
+        assert!(!take_front_door_proof(&mut hdr, lo), "the right secret is not the owner on a token host");
+        assert!(!hdr.contains_key(FRONT_DOOR_HEADER), "and it is still taken off the request");
+        assert!(!front_door_active(), "it does not arm the door");
+        assert!(!home.path().join(FRONT_DOOR_SEEN_FILE).exists(), "nor write the seen file");
+        set_seen(true);
+        assert!(!front_door_active(), "an old seen file does not count on a token host either");
+        set_seen(false);
+        // A door host (no owner token) keeps today's behaviour.
+        set_owner_token_host(false);
+        let mut hdr = h(&[(FRONT_DOOR_HEADER, "door-secret-2")]);
+        assert!(take_front_door_proof(&mut hdr, lo));
+        assert!(front_door_active());
+        set_seen(false);
     }
 
     #[test]
