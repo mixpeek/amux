@@ -185,8 +185,11 @@ class Light(unittest.TestCase):
 class Check(unittest.TestCase):
     """light_check against a GitHub made of dicts, on a clock that only sleep moves."""
 
-    def run_check(self, jobs, answer=None, ends_at=100, dispatch=0, push=True, listed_at=2):
+    def run_check(self, jobs, answer=None, ends_at=100, dispatch=0, push=True, listed_at=2, critical=lambda t: False):
         now, calls = [0.0], []
+        self.addCleanup(setattr, g, "host_critical", g.host_critical)
+        self.addCleanup(g._host_read.clear)
+        g.host_critical = lambda: ("load 6.10 per core over 5 min", 6.1) if critical(now[0]) else ("", 0.5)
         good = dict(verdict(whole()), **(answer if isinstance(answer, dict) else {}))
 
         def gh(args):
@@ -235,6 +238,19 @@ class Check(unittest.TestCase):
         got, _, _ = self.run_check([], listed_at=9999)
         self.assertEqual(got["verdict"], "pool_fallback", "a run GitHub never listed")
 
+    def test_on_a_critical_host_it_waits_for_its_machines(self):
+        late = [("in_progress", 5), ("in_progress", 1200)]
+        got, t, cancelled = self.run_check(late, ends_at=1300, critical=lambda t: True)
+        self.assertEqual((got["verdict"], t, cancelled), ("pool_pass", 1300, []))
+        got, t, _ = self.run_check(late, ends_at=2050, critical=lambda t: True)
+        self.assertEqual((got["verdict"], t), ("pool_pass", 2050), "the wait for a machine is not the check's own time")
+        got, t, cancelled = self.run_check([], critical=lambda t: True, ends_at=10**6)
+        self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_CRITICAL_START_S, 1), "and has an end")
+        got, t, _ = self.run_check([], critical=lambda t: t < 300, ends_at=10**6)
+        self.assertEqual((got["verdict"], t), ("pool_fallback", 300), "a host that recovers takes it back")
+        with open(g.LOG) as f:
+            self.assertRegex(f.read(), r"verdict=land_light_waits_host_critical where=hosted load5_per_core=6\.10 ")
+
     def test_no_answer_is_never_a_pass(self):
         for answer in ("lost", {"verdict": "land_unmeasured"}, {"head": BASE}, {"base": HEAD}, {"legs": {}}, {"verdict": None}):
             got, _, _ = self.run_check(self.BOTH, answer)
@@ -243,6 +259,75 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_check(self.BOTH, push=False)[0]["verdict"], "pool_fallback")
         got, t, cancelled = self.run_check(self.BOTH, ends_at=10**6)
         self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_WAIT_S, 1))
+
+
+class Critical(unittest.TestCase):
+    """Where a light gate goes when it may not test here, and what counts as critical."""
+
+    def fake(self, **kw):
+        for k, v in kw.items():
+            self.addCleanup(setattr, g, k, getattr(g, k))
+            setattr(g, k, v)
+
+    def route(self, critical, light=True, hosted="pool_fallback", bar="", owner=False):
+        went, legs = [], {}
+        g._host_read.clear()
+        self.addCleanup(g._host_read.clear)
+        self.addCleanup(g._owner_waits.__setitem__, "files", False)
+        g._owner_waits["files"] = owner
+        self.fake(host_critical=lambda: ("load 6.10 per core over 5 min", 6.1) if critical else ("", 0.5), pool_bar=lambda r: bar,
+                  light_check=lambda *a: went.append("hosted") or {"verdict": hosted, "why": "a job had not started after 1500s"},
+                  pool_wait=lambda *a: went.append("pool") or {"verdict": "pool_pass"})
+        return g.light_route(".", BASE, HEAD, light, legs), went, legs
+
+    def test_a_calm_host_tests_here_as_before(self):
+        v, went, legs = self.route(False)
+        self.assertEqual((v["verdict"], went, legs["light"]["verdict"]), ("pool_fallback", ["hosted"], "light_no_answer"))
+        self.assertEqual(self.route(False, light=False)[:2][1], [])
+
+    def test_a_critical_host_sends_it_to_the_pool(self):
+        self.assertEqual(self.route(True)[1], ["hosted", "pool"])
+        self.assertEqual(self.route(True, light=False)[1], ["pool"], "no server, or the hosted route turned off")
+        with open(g.LOG) as f:
+            self.assertRegex(f.read(), r"verdict=land_light_waits_host_critical where=pool load5_per_core=6\.10 ")
+
+    def test_an_answer_from_github_stands_whatever_the_host(self):
+        for hosted in ("pool_pass", "pool_fail"):
+            v, went, _ = self.route(True, hosted=hosted)
+            self.assertEqual((v["verdict"], went), (hosted, ["hosted"]))
+
+    def test_with_nowhere_to_go_it_is_unmeasured_and_says_why(self):
+        for kw, word in (({"bar": "no_workflow"}, "no_workflow"), ({"owner": True}, "owner approves")):
+            v, went, _ = self.route(True, **kw)
+            self.assertEqual((v["verdict"], went), ("pool_unmeasured", ["hosted"]))
+            self.assertIn(v["verdict"], g.BLOCKING)
+            for w in ("load 6.10", "not started", word):
+                self.assertIn(w, v["why"])
+
+    def test_load_alone_makes_a_host_critical(self):
+        cores, asked = os.cpu_count() or 1, []
+        real = os.getloadavg
+        self.addCleanup(setattr, os, "getloadavg", real)
+        self.addCleanup(g._host_read.clear)
+        for k in ("AMUX_LAND_GATE_PRESSURE", "AMUX_HOST_LOAD_CRITICAL"):
+            was = os.environ.pop(k, None)
+            self.addCleanup(lambda k=k, was=was: os.environ.pop(k, None) if was is None else os.environ.__setitem__(k, was))
+
+        def read(per, level):
+            g._host_read.clear()
+            os.getloadavg = lambda: (0.0, per * cores, 0.0)
+            self.fake(memory_level=lambda: asked.append(1) or level)
+            return bool(g.host_critical()[0])
+        self.assertTrue(read(2.6, "ok"))
+        self.assertEqual(asked, [], "the command that hangs on a busy host is not needed")
+        self.assertTrue(read(0.5, "critical"))
+        self.assertFalse(read(2.4, "strained"))
+        self.assertFalse(read(0.5, "unmeasured"))
+        self.assertEqual(len(asked), 3)
+        g.host_critical()
+        self.assertEqual(len(asked), 3, "one reading serves a minute")
+        os.environ["AMUX_LAND_GATE_PRESSURE"] = "ok"
+        self.assertFalse(read(9, "critical"), "a pinned reading")
 
 
 class Server(unittest.TestCase):
@@ -391,7 +476,7 @@ class Server(unittest.TestCase):
         self.assertIn("not known", g.light_server(".", "b"), "an unreadable file")
 
     def test_a_slow_lookup_is_not_waited_for(self):
-        self.lookup(self.kept(1), took=1.5)
+        self.lookup(self.kept(1), took=1.5)   # wait_s=0.1 leaves git its one second
         g._write_json(g.light_server_file(), self.kept(2, 1000))
         t = time.time()
         g.light_server_start(".")
@@ -399,6 +484,18 @@ class Server(unittest.TestCase):
         self.assertLess(time.time() - t, 1.2)
         g._light_lookup["thread"].join()
         self.assertLessEqual(g.LIGHT_SERVER_WAIT_S, 10)
+
+    def test_the_bound_covers_git_too(self):
+        self.lookup()
+        g._write_json(g.light_server_file(), self.kept(1))
+        given = []
+
+        def slow(*a, timeout=120, **k):
+            given.append(timeout)
+            raise subprocess.TimeoutExpired("git", timeout)
+        g.git = slow
+        self.assertIn("in time", g.light_server(".", "b"))
+        self.assertLessEqual(given[0], g.LIGHT_SERVER_WAIT_S)
 
     def test_github_not_answering_is_not_none(self):
         self.lookup(rc=1)
