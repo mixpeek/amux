@@ -18,10 +18,10 @@ jobs:
           set +e
           for f in test-land-light test-land-gate-rust-classify test-land-gate-rust-select test-land-gate-opportunity test-land-gate-e2e-errors test-land-hosted test-land-cloud-door test-land-gate-own-tree test-land-gate-revert-first test-land-gate-one-build test-land-gate-checks-leg test-land-gate-push-hooks-leg test-land-gate-memory test-land-gate-e2e-server; do t python3 scripts/$f.py; done
           t python3 scripts/git-hooks/test_land_gate.py
-          m() { cp scripts/land_gate.py "$RUNNER_TEMP/k"; O="$2" N="$3" python3 -c 'import os;p="scripts/land_gate.py";s=open(p).read();o=os.environ["O"];assert s.count(o)==1,s.count(o);open(p,"w").write(s.replace(o,os.environ["N"]))' || bad=1; python3 scripts/test-land-light.py > "$RUNNER_TEMP/o" 2>&1; rc=$?; echo "BREAK $1 rc=$rc $(grep -cE '^(FAIL|ERROR)' "$RUNNER_TEMP/o") red: $(grep -E '^(FAIL|ERROR)' "$RUNNER_TEMP/o" | cut -d' ' -f2 | tr '\n' ' ')"; [ $rc != 0 ] || bad=1; cp "$RUNNER_TEMP/k" scripts/land_gate.py; }
+          m() { cp scripts/land_gate.py "$RUNNER_TEMP/k"; O="$2" N="$3" python3 -c 'import os;p="scripts/land_gate.py";s=open(p).read();o=os.environ["O"];assert s.count(o)==1,s.count(o);open(p,"w").write(s.replace(o,os.environ["N"]))' || bad=1; timeout 100 python3 scripts/test-land-light.py > "$RUNNER_TEMP/o" 2>&1; rc=$?; echo "BREAK $1 rc=$rc $(grep -cE '^(FAIL|ERROR)' "$RUNNER_TEMP/o") red: $(grep -E '^(FAIL|ERROR)' "$RUNNER_TEMP/o" | cut -d' ' -f2 | tr '\n' ' ')"; [ $rc != 0 ] || bad=1; cp "$RUNNER_TEMP/k" scripts/land_gate.py; }
           t bash scripts/test-land-gate-capped.sh
           m one-try 'over = secs >= ARTIFACT_WAIT_S or' 'over = True or'
-          m never-ends 'over = secs >= ARTIFACT_WAIT_S or' 'over = False or'
+          m never-ends 'over = secs >= ARTIFACT_WAIT_S or' 'over = secs >= 5 * ARTIFACT_WAIT_S or'
           m missing-waits-long 'now - seen["missing_since"] >= ARTIFACT_MISSING_S' 'False'
           m timeout-unnamed 'if "timed out" in err:' 'if False:'
           m poller-forgets 'if same else (None, {})' 'if False else (None, {})'
