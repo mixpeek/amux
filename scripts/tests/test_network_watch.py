@@ -108,6 +108,44 @@ class LsofBudget(unittest.TestCase):
         self.assertEqual([w["port"] for w in snap["wide"]], ["8824"])
 
 
+class TailnetProbeFails(unittest.TestCase):
+    """On 2026-12-26 the tailscale CLI hung on its local API while the tailnet served normally,
+    and the whole watch exited 2 with nothing checked."""
+
+    def setUp(self):
+        self.real_run = nw.run
+
+        def fake(cmd, timeout=30):
+            if cmd[0] == "lsof" and "-sTCP:LISTEN" in cmd:
+                return "p40063\ncamux-server-rs\nn*:8824\n"
+            if cmd[0] == "lsof":
+                return "p40063\ncamux-server-rs\nn127.0.0.1:8824->127.0.0.1:50000\n"
+            if cmd[0] == nw.TAILSCALE:
+                raise nw.CouldNotRun("tailscale: timed out after 30 seconds")
+            return "Firewall is disabled. (State = 0)"
+
+        nw.run = fake
+
+    def tearDown(self):
+        nw.run = self.real_run
+
+    def test_the_other_checks_still_run_and_the_gap_is_named(self):
+        snap = nw.collect()
+        self.assertEqual([w["port"] for w in snap["wide"]], ["8824"])
+        self.assertIn("timed out", snap["tailnet_error"])
+        self.assertEqual(snap["peers"], {})
+        self.assertFalse(snap["serving"])
+        # This host's own tailnet address must not read as an unknown client.
+        reqs = {"clients": [("100.64.0.1", 50, 0, None)], "peer_ips": set(), "newest": 0, "db": "x"}
+        kinds = [r["kind"] for r in nw.evaluate(snap, {"peers": [], "egress": [], "listeners": []}, reqs)]
+        self.assertNotIn("UNKNOWN-CLIENT", kinds)
+
+    def test_a_rebaseline_during_the_gap_keeps_the_accepted_peers(self):
+        snap = nw.collect()
+        new = nw.rebaselined({"peers": ["n1", "n2"], "listeners": [], "egress": []}, snap)
+        self.assertEqual(new["peers"], ["n1", "n2"])
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)

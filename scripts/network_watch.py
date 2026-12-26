@@ -315,14 +315,20 @@ def collect() -> dict:
             if is_app_bundle(paths[r["pid"]]):
                 continue
             egress.setdefault(r["command"], set()).add(host)
+    # The tailnet probe alone may fail. On 2026-12-26 the tailscale CLI hung on
+    # its local API for minutes while the tailnet itself served normally, and
+    # one hung command took the listener, egress and request checks down with
+    # it. Now the rest still runs and the gap is reported (main exits 2).
+    tailnet_error = ""
     try:
         ts = json.loads(run([TAILSCALE, "status", "--json"]))
         serve = run([TAILSCALE, "serve", "status", "--json"]).strip()
-    except ValueError as exc:
-        raise CouldNotRun(f"tailscale status: {exc}") from exc
+    except (CouldNotRun, ValueError) as exc:
+        tailnet_error = " ".join(str(exc).split())[:200]
+        ts, serve = {}, ""
     me = ts.get("Self") or {}
     peers = {}
-    for p in [me, *(ts.get("Peer") or {}).values()]:
+    for p in ([me, *(ts.get("Peer") or {}).values()] if ts else []):
         ips = p.get("TailscaleIPs") or []
         peers[p.get("ID") or p.get("PublicKey") or p.get("HostName")] = {
             "host": p.get("DNSName") or p.get("HostName") or "?",
@@ -340,6 +346,7 @@ def collect() -> dict:
         "self_user": me.get("UserID"),
         "serving": serving,
         "firewall": "on" if "enabled" in fw.lower() else "off" if "disabled" in fw.lower() else fw[:40],
+        "tailnet_error": tailnet_error,
     }
 
 
@@ -427,7 +434,9 @@ def evaluate(snap: dict, base: dict, reqs: dict) -> list[dict]:
         # An empty client_ip is a request with no socket: the server calling its own
         # router in-process (the event dispatcher running a schedule, 12-09). It never
         # crossed the network, so it is no client; its refusals still count below.
-        if ip and not is_loopback(ip) and ip not in reqs["peer_ips"]:
+        # Without the tailnet probe the peer list is unknown, so every tailnet
+        # client would read as unknown; the summary names the gap instead.
+        if ip and not is_loopback(ip) and not snap.get("tailnet_error") and ip not in reqs["peer_ips"]:
             out.append({"key": f"client:{ip}", "kind": "UNKNOWN-CLIENT", "ip": ip, "n": n, "fails": fails})
         if (fails or 0) >= AUTH_FAIL_BURST:
             # Keyed by hour so a continuing burst reports again, at most hourly.
@@ -501,6 +510,10 @@ def rebaselined(old: dict | None, snap: dict) -> dict:
         new["listeners"] = sorted({tuple(x) for x in old.get("listeners", [])}
                                   | set(new["listeners"]))
         new["egress"] = sorted(set(old.get("egress", [])) | set(new["egress"]))
+        # A rebaseline taken while the tailnet probe failed saw no peers; keep
+        # the accepted ones rather than recording an empty tailnet.
+        if snap.get("tailnet_error"):
+            new["peers"] = sorted(old.get("peers", []))
         # Keep any GitHub blocks already cached, so a rebaseline whose meta
         # fetch failed does not drop them back to the static set.
         new["github_nets"] = sorted(set(old.get("github_nets", [])) | set(new["github_nets"]))
@@ -548,8 +561,10 @@ def main() -> int:
     if do_fix and not dry:
         fix(fresh)
     print(
-        f"{len(snap['wide'])} wide listeners, {len(snap['peers'])} tailnet nodes, "
-        f"{len(snap['egress'])} processes with public egress (lsof {snap.get('lsof_s', 0):.0f}s), firewall {snap['firewall']}, "
+        f"{len(snap['wide'])} wide listeners, "
+        + (f"tailnet NOT MEASURED ({snap['tailnet_error']}), " if snap.get("tailnet_error")
+           else f"{len(snap['peers'])} tailnet nodes, ")
+        + f"{len(snap['egress'])} processes with public egress (lsof {snap.get('lsof_s', 0):.0f}s), firewall {snap['firewall']}, "
         f"{len(reqs['clients'])} clients in the request window ({reqs['db']}), "
         f"{len(rows)} anomalies, {len(fresh)} unseen" + (" (baseline recorded)" if first else "")
     )
@@ -579,6 +594,9 @@ def main() -> int:
             save("baseline.json", base)
         save("seen.json", remember(seen, [r["key"] for r in rows], time.time()))
         save("cursor.json", {"ts": reqs["newest"]})
+    if snap.get("tailnet_error"):
+        print(f"network watch ran without the tailnet probe: {snap['tailnet_error']}", file=sys.stderr)
+        return 2
     return 0
 
 
