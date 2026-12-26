@@ -14,12 +14,24 @@ here; each folder's `CLAUDE.md` says what is true of that folder. Neither restat
 
 ## North star
 
-**amux lets one person run a company with AI workers.**
+**amux is where people and AI workers do their work together, at any scale.**
 
-The owner sets direction and makes the calls only they can make. Workers do the rest: they
-build the product, run go-to-market and support, and handle the owner's admin. amux is where
-the owner and the workers meet. It shows the owner what every worker is doing, carries the
-owner's intent to them, and holds them to the owner's rules, from a desk or a phone.
+It started as one person running a company with AI workers, and that stays the first case. The
+goal is multiplayer (owner, 2026-12-25): hundreds, thousands and eventually millions of agents
+working with people, across teams and companies, on shared state that every one of them can see,
+trust and build on. People set direction and make the calls only they can make. Workers do the
+rest. amux shows each person what every worker is doing, carries their intent to them, and holds
+them to their rules, from a desk or a phone.
+
+**Every artifact is usable anywhere** (owner, 2026-12-25). A table, a document, a sheet, a
+video project, an app, an API or a CRM list is made once and opened by any app, worker or API
+that holds a grant to it, with its permissions, attribution, lineage, version history and forks
+attached. One store serves both the flexible apps people build for themselves and the
+opinionated apps amux offers (Craft, the CRM), so a person on one and a teammate on the other
+share the same state, and either can open, change or fork what the other uses. The customer owns
+the outcome because they can see and change how it works. The aim is a fluid application
+experience for every knowledge worker, whatever app they use, that learns and improves as they
+use it. Design and plan: `docs/design/platform.md`.
 
 **Everything lives in one system, so anything can improve itself.** Messages, logs,
 conversations, steering, chat, the board, schedules, memories, files, email, the CRM, the
@@ -59,7 +71,15 @@ is built from the eight primitives (A1).
 - **Multiplayer.** People and workers use the same primitives. The owner and invited members
   act in Messages, channels and the dashboard; workers message within their groups, hand work
   to each other, and unblock each other. A request handed from one to the next keeps its chain
-  to the commit that finished it (`amux requests`) (A15).
+  to the commit that finished it (`amux requests`) (A15). **Direction:** identity across
+  workspaces, artifacts shared across them by grant, and workers and live rooms that run on
+  more than one machine (A21).
+- **Apps on shared artifacts.** Page apps with a worker backend and their own APIs, sixteen
+  Craft apps that open amux files, live Yjs rooms, and analytics for the owner's sites.
+  **Direction:** an app's tables become artifacts other apps, Grid and the CRM open by grant;
+  Craft apps bind to tables and join rooms; a fork configures an app and keeps its data (A18 to
+  A20). Users' apps, local repos and connected outside sites get amux's own pipeline and
+  analytics (A22).
 - **A human in the loop, with everything in view.** A worker asks the owner one question, with
   what unblocks it, and only on what is the owner's (A3). The owner answers from a desk, a
   phone or by voice (Converse). Browser and desktop use runs off the owner's screen and logs
@@ -82,9 +102,11 @@ is built from the eight primitives (A1).
 
 ### A1. Eight primitives, no ninth
 
-amux is built from workers, board, messages, schedules, files, groups, memories and
+amux is built from workers, board, messages, schedules, artifacts, groups, memories and
 environment. A new feature is configuration of these plus the surface that shows it. A request
-that seems to need a ninth primitive means the design is wrong.
+that seems to need a ninth primitive means the design is wrong. Artifacts are what files grew
+into (owner, 2026-12-25): a file, a table, a document, an app or an API, each with one
+permanent id (A18). An app, a dashboard or a Craft editor is a view over artifacts, never a new primitive.
 
 ### A2. Get out of the model's way
 
@@ -113,9 +135,10 @@ to be torn out?
   and reads its lists from their source. Owner, 2026-12-22: "Amux should be getting out of the
   way". Ethos rule 10 is the check.
 
-### A3. The owner's attention is the scarce resource
+### A3. A person's attention is the scarce resource
 
-amux spends it only on what is the owner's to decide: money, anyone outside the company,
+The owner of a workspace, and each person who owns an artifact in it, decides what is theirs;
+amux spends their attention only on that. For the workspace owner that is money, anyone outside the company,
 production data, direction, and the `[owner]` paths in `scripts/review-tiers.txt`. Everything
 else gets done without asking. A gate the owner set is never bypassed.
 
@@ -204,6 +227,50 @@ A claim of done carries the evidence for it and names how far it got: inspected,
 verified end to end, deployed, or verified live. A result nobody checked is reported as
 unchecked.
 
+### A18. Every artifact has one id and is usable anywhere
+
+Anything a person or worker makes has one permanent, opaque id that names it in the store where
+it already lives. A path such as `table:acme/repairs.jobs` is an alias that resolves to it, so a
+rename or move never breaks a grant, a lineage link or a ledger row. Any surface (an app, a Craft editor, a worker, the CLI, an API
+caller) reads and writes it by that id. A feature that hides its data where no other surface can
+open it, or copies data from one artifact into another to share it, is a defect: share by grant,
+copy only by fork.
+
+### A19. An artifact carries its grants, attribution, lineage, versions and forks
+
+Who may read, write, fork, share, run or call an artifact is a grant, decided by one function
+for every surface (A14), for the whole chain acting: (person, worker, app), with the effective
+right the intersection of all of them. Every change names its actor (A13). Its lineage names what it was made
+from, the request behind it and the parent it was forked from. Every write keeps the earlier
+version (`docs/design/universal-versioning.md`). A fork is a new artifact with its own owner and
+a link to its parent.
+
+### A20. Flexible and opinionated apps share one state
+
+The apps people build for themselves and the apps amux ships read the same artifacts. A person
+configures an app by forking it, and the fork keeps the data it was mounted on unless they choose
+otherwise. Every opinionated app shows its tables, queries and worker contract to whoever holds
+the grant, so a customer can understand, change and own what they run. Usage of the flexible apps
+is the record that proposes the next opinionated one.
+
+### A21. Built for a million principals
+
+No design assumes one owner, one machine, one terminal server or one database file. A person has one
+identity across workspaces; a workspace is the unit of data and policy; an artifact crosses
+workspaces only by grant. Each new table, log or index states how it stays coherent at 100 times
+today's volume (ethos rule 5).
+
+### A22. Users' apps are secure, and get amux's own pipeline
+
+An app's code holds no ambient authority. It runs outside the server, on its own origin or in a
+box with its own uid, and every call is decided for the pair (person, app): the intersection of
+the app's grant and the person's rights, denied by default. Apps never send SQL to a shared
+store; row policy is a predicate the server builds. Secrets never reach app code. Content from an
+app is hostile wherever amux renders it or a worker reads it. Every app has a kill switch, and
+going public is the owner's decision. A user's app, local repo or connected outside site gets the paradigm amux uses for
+itself (A8): a gate before live, deploy, a check that it works live, rollback, and analytics on
+by default. A security change to this model is reviewed by a security lane before it ships.
+
 ## How a change keeps this
 
 Every change names the invariants it serves in its commit body (`Vision: A12, A17`). Each
@@ -221,6 +288,7 @@ write (A14).
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
+| A18, A19, A20, A21, A22 | none yet; page apps today refuse `ATTACH` (`api/pages.rs`), which keeps app data sealed and is the first rule A18 changes, through the decision function A19 names |
 
 `amux land` refuses a commit whose body has no `Vision:` line. After a land, a fresh model
 judges each commit against this file (`ci/vision-review/`, `scripts/vision_review.py`) and
@@ -236,6 +304,11 @@ sends any violation to the lane that wrote it. That review blocks nothing.
 - **Workers that improve the harness.** Workers find their own friction (`frustrations.md`),
   fix it at the root, and get faster and cheaper over time.
 - **The same thing for anyone.** Cloud amux gives another founder this without running a Mac.
+- **From one owner to multiplayer.** Teams, then companies, then networks of them, working with
+  agents on artifacts they share by grant, with one identity per person (A21).
+- **Every app composable.** Whatever app a knowledge worker uses, it reads and writes the same
+  artifacts, so work moves between apps and people without export, and each app improves from how
+  it is used (A18 to A20).
 
 ## Values
 
