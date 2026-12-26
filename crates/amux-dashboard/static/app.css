@@ -13409,13 +13409,18 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-rl-k, .pipe-rl-w, .pipe-rl-m { grid-column:1 / -1; min-width:0; } .pipe-rl-n, .pipe-rl-e { font-variant-numeric:tabular-nums; } .pipe-rl-e { text-align:right; }
 .pipe-lbl { color:var(--dim); }
 .pipe-who { display:inline-flex; align-items:center; gap:var(--space-1-5); min-height:44px; color:var(--accent); text-decoration:none; } .pipe-who .cv-av { flex:0 0 auto; width:20px; height:20px; font-size:var(--fs-xs); }
-.pipe-rl-k, .pipe-track-full { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:var(--space-0-5); }
+.pipe-rl-k, .pipe-track-full { display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); gap:var(--space-0-5); }
 .pipe-st { position:relative; display:flex; flex-direction:column; align-items:center; gap:var(--space-0-5); min-width:0; padding-top:var(--space-1-5); font-size:var(--fs-xs); color:var(--dim); text-align:center; overflow-wrap:normal; }
 .pipe-st i { position:absolute; top:0; left:0; right:0; height:3px; border-radius:var(--radius-xs); background:var(--border); }
 .pipe-st em { max-width:100%; overflow:hidden; white-space:nowrap; font-style:normal; font-size:var(--fs-4xs); }
 .pipe-st b { font-weight:600; font-variant-numeric:tabular-nums; color:var(--text); }
 .pipe-st.done i { background:var(--green); } .pipe-st.active i { background:var(--accent); } .pipe-st.failed i { background:var(--red); } .pipe-st.failed b { color:var(--red); } .pipe-st.active b { color:var(--accent); }
-.pipe-st:is(.unmeasured, .skipped, .todo) b { color:var(--dim); font-weight:400; }
+.pipe-st:is(.gap, .inferred) i { background:repeating-linear-gradient(90deg, var(--dim) 0 3px, transparent 3px 6px); }
+.pipe-trail { list-style:none; margin:0; padding:0; } .pipe-trail li { display:grid; grid-template-columns:5rem minmax(0, 1fr); gap:var(--space-1) var(--space-3); padding:var(--space-2) 0 var(--space-2) var(--space-3); border-left:3px solid var(--border); }
+.pipe-trail li.done { border-left-color:var(--green); } .pipe-trail li.active { border-left-color:var(--accent); } .pipe-trail li.failed { border-left-color:var(--red); } .pipe-trail li.gap { border-left-style:dashed; border-left-color:var(--dim); }
+.pipe-trail :is(.gap, .todo, .skipped) .pipe-step-t { color:var(--dim); } .pipe-trail-in { grid-column:2; min-width:0; overflow-wrap:anywhere; }
+.pipe-task { display:flex; flex-direction:column; min-width:0; } .pipe-made { display:flex; flex-direction:column; align-items:flex-start; }
+.pipe-st:is(.gap, .skipped, .todo) b { color:var(--dim); font-weight:400; }
 .pipe-msg { font-size:var(--fs-md); } .pipe-msg summary { display:block; min-height:44px; padding:var(--space-1) 0; line-height:1.45; cursor:pointer; } .pipe-msg i { color:var(--yellow); font-style:normal; }
 .pipe-msg-t { white-space:pre-wrap; overflow-wrap:anywhere; padding:var(--space-2); border-radius:var(--radius-md); background:var(--bg-inset); }
 .pipe-crumbs { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1); font-size:var(--fs-md); } .pipe-crumbs .nav-crumb-cur { overflow-wrap:anywhere; }
@@ -13425,7 +13430,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-commit { max-height:20rem; overflow:auto; padding:var(--space-2); border-radius:var(--radius-md); background:var(--bg-inset); font-family:var(--font-mono); font-size:var(--fs-sm); white-space:pre-wrap; overflow-wrap:anywhere; }
 @container (min-width: 1000px) {
   .pipe-rel { gap:0; border:1px solid var(--border); border-radius:var(--radius-lg); }
-  .pipe-rl { grid-template-columns:minmax(10.5rem, 1fr) 6.4rem 20rem 3.4rem 5.4rem 7.5rem minmax(6.5rem, 13rem); align-items:start; gap:var(--space-2); border:0; border-top:1px solid var(--border); border-radius:0; background:none; }
+  .pipe-rl { grid-template-columns:minmax(9.5rem, 1fr) 6.4rem 22rem 3.4rem 5.4rem 7.5rem minmax(5.5rem, 13rem); align-items:start; gap:var(--space-2); border:0; border-top:1px solid var(--border); border-radius:0; background:none; }
   .pipe-rl.stuck { box-shadow:inset 3px 0 0 var(--yellow); }
   .pipe-rl-head { display:grid; position:sticky; top:0; z-index:2; border-top:0; background:var(--bg); color:var(--dim); font-weight:600; font-size:var(--fs-sm); } .pipe-rl-head .pipe-rl-k span { text-align:center; white-space:nowrap; font-size:var(--fs-4xs); }
   .pipe-rl > div { grid-column:auto; grid-row:auto; } .pipe-lbl, .pipe-rl:not(.pipe-rl-head) .pipe-st em { display:none; }

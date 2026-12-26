@@ -30,7 +30,7 @@
 //! grant sees those workers' lands; a worker does not see isolated workers; an isolated
 //! worker sees its own. Where a wait or a release names somebody the viewer may not see, it
 //! says "another worker".
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -41,12 +41,12 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::pipelines_data::{self as data, Active, Commit, Deploy, InFlight, Live, LogRow, Logs, Receipt, Repo, Workers};
-use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_releases as releases_view, pipelines_spend as spend, AppState};
+use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, AppState};
 
 const STAGES: [&str; 7] = ["queued", "gate", "pool", "review", "push", "build", "live"];
 /// Where a stage can have run. `local` is the machine this server is on.
 const PLACES: [&str; 5] = ["local", "gke", "github", "hetzner", "unknown"];
-const PARTS: [&str; 10] = ["bottleneck", "overview", "lands", "calendar", "capacity", "workflows", "reconciliation", "releases", "audit", "spend"];
+const PARTS: [&str; 11] = ["asked", "bottleneck", "overview", "lands", "calendar", "capacity", "workflows", "reconciliation", "releases", "audit", "spend"];
 /// A land this long in one stage is called out as stuck.
 const STUCK_S: i64 = 1800;
 /// The owner's target for a land, from its start to live.
@@ -311,6 +311,7 @@ fn active_row(cx: &Ctx, a: &Active, repo: Option<&Repo>, commit: Option<&Commit>
         // A composed land's commit is not on GitHub, so it links nowhere until it lands.
         "commit_url": Value::Null, "worker": cx.worker_json(&a.worker), "author": commit.map(|c| c.author.as_str()),
         "groups": cx.workers.groups(&a.worker), "requests": commit.map(|c| c.requests.clone()).unwrap_or_default(),
+        "trace": commit.map(|c| c.trace.as_str()), "conversation": commit.map(|c| c.conversation.as_str()),
         "dir": a.dir, "idle": a.wait.idle(), "committed_at": commit.map(|c| c.ts),
         "since": a.since, "started": a.started, "elapsed_s": (cx.now - a.since).max(0), "total_s": (cx.now - a.started).max(0),
         "waiting_for": a.wait.say(&|w| cx.who(w)),
@@ -408,7 +409,7 @@ fn landed_row(cx: &Ctx, j: &Joins, repo: &Repo, c: &Commit, live: Option<Live>) 
         // The receipt is for this very change: the version its review saw is the one that landed.
         "reviews": receipt.and_then(|r| changes::automatic_review(r, true)).into_iter().collect::<Vec<_>>(), "reviews_recorded": false, "repo": repo.name, "sha": c.sha, "subject": c.subject,
         "commit_url": commit_url(Some(repo), &c.sha), "worker": cx.worker_json(&c.worker), "author": c.author,
-        "groups": cx.workers.groups(&c.worker), "requests": c.requests, "since": since,
+        "groups": cx.workers.groups(&c.worker), "requests": c.requests, "trace": c.trace, "conversation": c.conversation, "since": since,
         "started": secs("total_s").map(|s| t.map(|r| r.ts).unwrap_or(c.ts) - s), "elapsed_s": (cx.now - since).max(0),
         "total_s": live_at.map(|t| (t - c.ts).max(0) + secs("total_s").unwrap_or(0)).or(secs("total_s")),
         "waiting_for": waiting,
@@ -456,7 +457,7 @@ fn failed_row(cx: &Ctx, j: &Joins, f: &Failure, commit: Option<&Commit>, tries: 
         "reviews": f.receipt.and_then(|r| changes::automatic_review(r, true)).into_iter().collect::<Vec<_>>(), "reviews_recorded": false, "repo": f.repo.name,
         "sha": f.sha, "subject": subject, "commit_url": Value::Null, "worker": cx.worker_json(&f.row.worker),
         "author": commit.map(|c| c.author.as_str()), "groups": cx.workers.groups(&f.row.worker),
-        "requests": commit.map(|c| c.requests.clone()).unwrap_or_default(), "since": f.row.ts,
+        "requests": commit.map(|c| c.requests.clone()).unwrap_or_default(), "trace": commit.map(|c| c.trace.as_str()), "conversation": commit.map(|c| c.conversation.as_str()), "since": f.row.ts,
         "started": secs.map(|s| f.row.ts - s), "elapsed_s": (cx.now - f.row.ts).max(0), "total_s": secs, "waiting_for": why,
         "stages": locate(stages, &Ran { pool_runner: j.runner(f.receipt), pool_work: f.receipt.and_then(|r| r.pool_work_secs), tests_on_ci: f.receipt.is_some_and(|r| r.tests_on_ci), deploy: None }),
         "run_url": f.receipt.and_then(|r| r.run_url.clone()), "receipt": f.receipt.map(receipt_json),
@@ -792,16 +793,29 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
         Ok(f) => f,
         Err(e) => return (axum::http::StatusCode::BAD_REQUEST, Json(json!({"ok": false, "code": "bad_filter", "error": e}))).into_response(),
     };
+    let viewer = Viewer::of(&headers);
+    // A member's view follows their grant, which can change, so it is read each time.
+    if viewer.scope.is_some() {
+        return read(state, viewer, filter).await.map_or_else(|e| *e, |v| Json(v).into_response());
+    }
+    let mut asked: Vec<(&String, &String)> = q.iter().collect();
+    asked.sort();
+    let key = format!("{}|{}|{asked:?}", viewer.peer.as_deref().unwrap_or(""), viewer.isolated);
+    let on_disk = viewer.peer.is_none() && filter.compact && filter.offset == 0 && !["land", "worker", "group", "repo", "day", "where", "phase", "waiting_on"].iter().any(|k| q.contains_key(*k));
+    super::pipelines_snapshot::answer(&crate::config::amux_home(), key, on_disk, read(state, viewer, filter)).await.map_or_else(|e| *e, |v| Json(v).into_response())
+}
+
+/// What the endpoint says, read now.
+async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, Box<Response>> {
     let home = crate::config::amux_home();
     let h = home.clone();
     let files = match tokio::task::spawn_blocking(move || read_files(&h)).await {
         Ok(f) => f,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_read_failed", "the land records could not be read");
-            return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "measured": false, "n_considered": 0, "error": "the land records could not be read"}))).into_response();
+            return Err(Box::new((axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "measured": false, "n_considered": 0, "error": "the land records could not be read"}))).into_response()));
         }
     };
-    let viewer = Viewer::of(&headers);
     let now = crate::config::now_f64() as i64;
     let cx = Ctx { workers: &files.workers, viewer: &viewer, filter: &filter, now };
     let history = data::history(&home, &files.workers, files.logs.keys()).await.unwrap_or_default();
@@ -968,6 +982,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
         "landed_today": rows.iter().filter(|r| r["landed_at"].as_i64().is_some_and(|t| t >= today_from)).count(),
         "failed_today": rows.iter().filter(|r| r["state"] == json!("failed") && r["since"].as_i64().is_some_and(|t| t >= today_from)).count(),
     });
+    let asked = if filter.part("asked") { asked_report(&cx, &state, &rows).await } else { Value::Null };
     // The first screen's numbers are of everything in view; only the list is narrowed.
     rows.retain(|r| filter.wants_state(r) && filter.wants_place(r) && filter.wants_change(r));
     let found = rows.len();
@@ -998,6 +1013,10 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
         let tries: Vec<&Receipt> = receipts.iter()
             .filter(|x| cx.workers.current(&x.worker) == worker && ((!subject.is_empty() && x.subject == subject) || (!sha.is_empty() && x.head == sha))).collect();
         r["detail"] = releases_view::detail(r, repo, tries, related).await;
+        own_tasks(r).await;
+    }
+    for r in &mut rows {
+        r["trail"] = json!(trail::of_release(r));
     }
 
     // Who made the commits GitHub ran.
@@ -1071,10 +1090,13 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
     if filter.part("audit") {
         out["audit"] = if viewer.whole() { audit } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "outside your access"}) };
     }
+    if filter.part("asked") {
+        out["asked"] = asked;
+    }
     if filter.part("spend") {
         out["spend"] = money;
     }
-    Json(out).into_response()
+    Ok(out)
 }
 
 /// The workspace's spend. Receipts name no repository, so theirs is the one with the land gate.
@@ -1118,6 +1140,78 @@ fn runners_taken(claims: usize, gh: &Value, gated: &[&str]) -> usize {
     let runs = github_rows(gh, "runs").into_iter().filter(|(slug, _)| gated.contains(slug))
         .map(|(_, v)| v["rows"].as_array().into_iter().flatten().filter(|r| r["workflow"] == json!("land") && r["status"] == json!("in_progress")).count()).max();
     claims.max(runs.unwrap_or(0))
+}
+
+/// Every message the owner sent in the last days, each with what it produced.
+async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
+    let from = cx.now - trail::ASKED_DAYS * 86400;
+    let mut asks = match trail::asked(state, from, 1500).await {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_asked_unread", "the owner's messages could not be read");
+            return json!({"measured": false, "n_considered": 0, "why_unmeasured": "the message history could not be read"});
+        }
+    };
+    asks.retain(|a| cx.wants(&a.worker));
+    let workers: HashSet<String> = asks.iter().map(|a| a.worker.clone()).collect();
+    // The ledger the worker cards already read: cached, and computed behind the reply.
+    let mut said: HashMap<String, (String, String)> = HashMap::new();
+    let mut pending = 0;
+    for w in &workers {
+        let v = super::sessions_legacy::owner_requests_one(state, w.clone(), 7.0);
+        pending += usize::from(v["computing"] == json!(true));
+        said.extend(v["requests"].as_array().into_iter().flatten().filter_map(|r| {
+            let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
+            Some((r["id"].as_str()?.to_string(), (s("status"), s("evidence"))))
+        }));
+    }
+    let metas: HashMap<String, serde_json::Map<String, Value>> = tokio::task::spawn_blocking(move || workers.into_iter().map(|w| { let m = super::session_verbs::load_meta(&w); (w, m) }).collect())
+        .await.unwrap_or_default();
+    for a in &mut asks {
+        a.ledger = said.remove(&format!("MSG-{}", a.id));
+    }
+    let made = trail::products(&asks, rows);
+    let none = Vec::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let out: Vec<Value> = asks.iter().map(|a| {
+        let tasks: Vec<Value> = a.card.clone().or_else(|| trail::title_task(metas.get(&a.worker)?, a.at, a.newest)).into_iter().collect();
+        let row = trail::message_row(a, tasks, made.get(&a.id).unwrap_or(&none), cx.workers.groups(&a.worker));
+        if let Some(s) = trail::STANDINGS.iter().find(|s| row["state"] == json!(s)) {
+            *counts.entry(*s).or_default() += 1;
+        }
+        row
+    }).collect();
+    json!({
+        "measured": true, "n_considered": out.len(), "window_days": trail::ASKED_DAYS, "counts": counts, "rows": out.into_iter().take(300).collect::<Vec<_>>(),
+        "computing": pending, "why_partial": (pending > 0).then(|| format!("whether a message was answered is still being worked out for {pending} worker(s)")),
+    })
+}
+
+/// The tasks the worker wrote in its own conversation, for the page of one release.
+async fn own_tasks(row: &mut Value) {
+    let Some(conversation) = row["conversation"].as_str().filter(|c| !c.is_empty()).map(str::to_string) else {
+        row["own_tasks_why"] = json!("the commit names no conversation, so the worker's own task list cannot be found");
+        return;
+    };
+    // Between the message and the commit: with no recorded message there is no telling whose tasks they are.
+    let Some(from) = row["messages"].as_array().into_iter().flatten().filter(|m| m["how"] != json!("inferred")).filter_map(|m| m["at"].as_i64()).min() else {
+        row["own_tasks_why"] = json!("no message is recorded for this change, so the worker's own task list cannot be matched to it");
+        return;
+    };
+    let to = row["committed_at"].as_i64().unwrap_or(i64::MAX);
+    let read = tokio::task::spawn_blocking(move || {
+        let path = super::sessions_legacy::transcript_for(&conversation).ok_or("its conversation is not on this machine")?;
+        trail::tail(&path, 24 << 20).map(|t| trail::own_tasks(&t, from, to)).map_err(|_| "its conversation could not be read")
+    }).await.unwrap_or(Err("its conversation could not be read"));
+    match read {
+        Ok(found) => {
+            row["own_tasks_why"] = if found.is_empty() { json!("the worker wrote no task list for this") } else { Value::Null };
+            if let Some(t) = row["tasks"].as_array_mut() {
+                t.extend(found);
+            }
+        }
+        Err(why) => row["own_tasks_why"] = json!(why),
+    }
 }
 
 /// The evidence for a bottleneck, from what this request already read.
@@ -1203,11 +1297,12 @@ mod tests {
     #[test]
     fn a_commit_names_its_worker_and_its_requests() {
         let sha = "a".repeat(40);
-        let log = format!("{sha}\u{1f}100\u{1f}Ethan\u{1f}desktop\u{1f}MSG-7, MSG-8,MSG-7\u{1f}fix: a thing\n\
-                           {sha}\u{1f}90\u{1f}w2 (amux)\u{1f}\u{1f}\u{1f}no trailer\n\
-                           {sha}\u{1f}80\u{1f}Ethan\u{1f}(human)\u{1f}\u{1f}by hand");
+        let log = format!("{sha}\u{1f}100\u{1f}Ethan\u{1f}desktop\u{1f}MSG-7, MSG-8,MSG-7\u{1f}t1, t2\u{1f}c1\u{1f}fix: a thing\n\
+                           {sha}\u{1f}90\u{1f}w2 (amux)\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}no trailer\n\
+                           {sha}\u{1f}80\u{1f}Ethan\u{1f}(human)\u{1f}\u{1f}\u{1f}\u{1f}by hand");
         let c = parse_log(&log);
         assert_eq!((c[0].worker.as_str(), c[0].requests.clone(), c[0].subject.as_str()), ("desktop", vec!["MSG-7".to_string(), "MSG-8".into()], "fix: a thing"));
+        assert_eq!((c[0].trace.as_str(), c[0].conversation.as_str(), c[2].subject.as_str()), ("t1", "c1", "by hand"));
         assert_eq!(c[1].worker, "w2", "an author stamped by amux is the worker");
         assert_eq!(c[2].worker, "", "a person is not a worker");
         assert!(request_ids("MSG- none MSG-x").is_empty());

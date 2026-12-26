@@ -29,10 +29,13 @@ function seed(home: string, tag: string) {
   };
   const old = land(now - 40 * DAY, 'chore: an old one', mine);
   for (let i = 0; i < 6; i++) land(now - 10 * DAY + i, `feat: busy day ${i}`, other);
-  const live = land(now - 7200, 'fix: this one is live', mine, 'MSG-11, MSG-12');
+  const live = land(now - 7200, 'fix: this one is live', mine, 'MSG-900011, MSG-900012');
   const building = land(now - 300, 'feat: this one is building', mine);
   git(now, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
 
+  // What the owner asked, as the message history keeps it. MSG-900012 is cited and was never kept.
+  const ask = [[900011, 'make this one live', now - 7400], [900013, 'start the next thing', now - 60]].map(([id, text, at]) => [id, text, mine, Number(at) * 1000]);
+  execFileSync('python3', ['-c', "import sqlite3,json,sys; c=sqlite3.connect(sys.argv[1],timeout=30); c.executemany(\"INSERT OR REPLACE INTO cmd_history (id,text,type,session,ts,origin) VALUES (?,?,'user',?,?,'')\",json.loads(sys.argv[2])); c.commit()", path.join(home, 'amux.db'), JSON.stringify(ask)]);
   put(`sessions/${mine}.env`, `CC_DIR="${repo}"\nCC_TAGS=${group}\n`);
   put(`sessions/${other}.env`, `CC_DIR="${repo}"\n`);
   const key = crypto.createHash('sha1').update(`${url} main`).digest('hex').slice(0, 16);
@@ -102,19 +105,24 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     const up = rel('feat: this one is building');
     await expect(up.locator('.pipe-rl-s')).toHaveText('Going live', { timeout: 30_000 });
     await expect(body.locator('.pipe-rl:not(.pipe-rl-head)').first(), 'nearest to live leads').toContainText('feat: this one is building');
-    await expect(up.locator('.pipe-st')).toHaveCount(6);
-    await expect(up.locator('.pipe-st.active')).toHaveAttribute('title', /^Deploying: .* so far$/);
+    await expect(up.locator('.pipe-st')).toHaveCount(8);
+    await expect(up.locator('.pipe-st.active')).toHaveAttribute('title', /^Deploy: .* so far$/);
+    await expect(up.locator('.pipe-st').first(), 'nothing recorded is a gap, never a tick').toHaveAttribute('title', /^Asked: not recorded/);
+    await expect(body.locator('[data-part="pend"] h3')).toContainText('Asked, no change yet', { timeout: 30_000 });
+    const waits = body.locator('.pipe-ask', { hasText: 'start the next thing' });
+    await expect(waits.locator('.pipe-rl-s'), 'work shows from the moment it is asked for').toHaveText('Not started');
     await expect(up).toContainText(s.mine);
     await expect(up).toContainText('No message cited');
     await expect(up).toContainText('no estimate');
-    await expect(rel('fix: this one is live'), 'what is live is on the next tab').toHaveCount(0);
+    await expect(body.locator('[data-part="rel"]'), 'what is live is on the next tab').not.toContainText('fix: this one is live');
     await expect(body.locator('.pipe-neck')).toContainText(/\S/);
     await shot('releases-upcoming');
     await tabTo('Released');
     const out = rel('fix: this one is live');
     await expect(out.locator('.pipe-rl-s')).toHaveText('Released', { timeout: 30_000 });
-    await expect(out).toContainText('MSG-11');
-    await expect(out).toContainText('this message is no longer in the history');
+    await expect(out).toContainText('MSG-900011');
+    await expect(out).toContainText('make this one live');
+    await expect(out, 'MSG-900012 was never recorded here').toContainText('this message is no longer in the history');
     await shot('releases-released');
 
     // A release is a page: an address, the app's own crumbs, and Back to the same list and place.
@@ -123,6 +131,13 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await expect(pg.locator('h2')).toHaveText('fix: this one is live');
     await expect(pg.locator('.pipe-crumbs')).toContainText('Released');
     await expect(pg.locator('.pipe-crumbs')).toContainText(s.slug);
+    const trail = (name: string) => pg.locator('.pipe-trail > li', { has: page.locator('.pipe-step-n', { hasText: name }) });
+    await expect(pg.locator('.pipe-trail > li')).toHaveCount(8);
+    await expect(trail('Asked')).toContainText('The commit names it.');
+    await expect(trail('Task')).toContainText('not recorded');
+    await expect(trail('Commit').getByRole('link', { name: s.live.slice(0, 9) })).toHaveAttribute('href', `https://github.com/${s.slug}/commit/${s.live}`);
+    await expect(trail('Deploy')).toContainText('3 min 20 s');
+    await shot('release-trail');
     const step = (name: string) => pg.locator('.pipe-steps li', { has: page.locator('.pipe-step-n', { hasText: name }) });
     await expect(step('Queue'), 'no gate log: said, not drawn as zero').toContainText('Not measured');
     await expect(step('Merge and push')).toContainText('39 s');
@@ -139,7 +154,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await expect(send.locator('#pipe-s-worker')).toHaveValue(s.mine);
     const text = await send.locator('#pipe-s-text').inputValue();
     expect(text).toContain('Change: "fix: this one is live"');
-    expect(text).toContain('Owner messages: MSG-11, MSG-12');
+    expect(text).toContain('Owner messages: MSG-900011, MSG-900012');
     expect(text).toContain('#view=pipelines&at=');
     await shot('pipelines-send');
     let sent = 0;
@@ -165,6 +180,15 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await page.waitForTimeout(900);
     await page.goBack();
     await expect(out, 'one Back, not two').toBeVisible({ timeout: 10_000 });
+    // From the message: one row for each thing asked, with what it made.
+    await tabTo('By message');
+    const asked = body.locator('[data-part="asked"] .pipe-ask', { hasText: 'make this one live' });
+    await expect(asked.locator('.pipe-rl-s')).toHaveText('Live', { timeout: 30_000 });
+    await shot('pipelines-by-message');
+    await asked.getByRole('link', { name: 'fix: this one is live' }).click();
+    await expect(pg.locator('h2')).toHaveText('fix: this one is live', { timeout: 30_000 });
+    await page.goBack();
+    await expect(asked).toBeVisible({ timeout: 10_000 });
     await tabTo('Overview');
 
     // The first screen says what is live and what is moving, with nothing to scroll past.
@@ -260,7 +284,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
       expect(fit.body, `${w}x${h}`).toBeLessThanOrEqual(1);
       if (phone) { expect(fit.small, `${w}x${h}: 44 px targets`).toEqual([]); expect(fit.gap, `${w}x${h}: the sections are under the thumb`).toBeLessThanOrEqual(1); }
       if (w <= 600) expect(fit.issues).toEqual([]);
-      for (const view of ['Upcoming', 'Released', 'Overview', 'Changes', 'Spend']) {
+      for (const view of ['Upcoming', 'Released', 'By message', 'Overview', 'Changes', 'Spend']) {
         await tabTo(view);
         const over = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, (b => b.scrollWidth - b.clientWidth)(document.getElementById('pipelines-body')!)]);
         expect(Math.max(...over), `${view} at ${w}x${h}`).toBeLessThanOrEqual(1);
