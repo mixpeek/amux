@@ -60,6 +60,11 @@ fn record_text(r: &Value) -> Option<(&'static str, String)> {
     Some((who, text.to_string()))
 }
 
+/// The first thing the person typed in a transcript, if anything yet.
+pub(crate) fn first_user_text(records: &[Value]) -> Option<String> {
+    records.iter().filter_map(record_text).find(|(who, _)| *who == "user").map(|(_, t)| t)
+}
+
 /// The newest human and model text in a transcript, oldest first, capped.
 pub(crate) fn recent_activity(records: &[Value], max_chars: usize) -> String {
     let mut picked: Vec<String> = Vec::new();
@@ -137,6 +142,19 @@ async fn tick(app: crate::api::AppState) {
             no_transcript += 1;
             continue;
         };
+        // A blank Home Work terminal typed into directly (opened in iTerm from the Mac app's
+        // Scratch > in iTerm, or attached by hand) never had a first message through amux, so
+        // it stayed "Terminal" (owner, 2026-12-26: "make sure when i open a scratch worker via
+        // iterm ... it names it properly"). Its first typed prompt names it, as a sent one does.
+        if crate::api::work::is_blank_work(&name) {
+            let p = path.clone();
+            let first = tokio::task::spawn_blocking(move || first_user_text(&sv::iter_jsonl_tail(&p, 400_000))).await.ok().flatten();
+            if let Some(text) = first {
+                crate::api::work::title_if_blank(&name, &text);
+                tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_named_from_typed_prompt",
+                    "a blank Work terminal was named from the first prompt typed into it");
+            }
+        }
         let Some(mtime) = std::fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
@@ -209,6 +227,22 @@ mod tests {
         assert!(!title_due(1000, title_stamp(&m(json!({"task_summary":"Hand label","task_summary_ts":990}))), 995, 900));
         // An attempt that produced no title still spaces the retries.
         assert_eq!(title_stamp(&m(json!({"task_summary":"Old","task_summary_ts":100,"task_title_attempt_ts":800}))), 800);
+    }
+
+    /// What names a blank Work terminal typed into from iTerm: the first prompt, past hook
+    /// wrappers, meta records and tool results.
+    #[test]
+    fn the_first_typed_prompt_is_found_past_wrappers() {
+        let recs = vec![
+            json!({"type":"user","message":{"content":"<system-reminder>hook</system-reminder>"}}),
+            json!({"type":"user","isMeta":true,"message":{"content":"meta"}}),
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":"ready"}]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}),
+            json!({"type":"user","message":{"content":"convert the launch video to gif"}}),
+            json!({"type":"user","message":{"content":"and make it smaller"}}),
+        ];
+        assert_eq!(first_user_text(&recs).as_deref(), Some("convert the launch video to gif"));
+        assert_eq!(first_user_text(&recs[..3]), None, "nothing typed yet");
     }
 
     #[test]

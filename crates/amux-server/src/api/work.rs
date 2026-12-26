@@ -188,6 +188,11 @@ fn started_by_request(request: &str) -> Option<(String, String)> {
 
 const BLANK_TITLE: &str = "Terminal";
 
+/// A Work terminal still waiting for the message that names it.
+pub(crate) fn is_blank_work(name: &str) -> bool {
+    is_work(name) && sv::parse_env(name).get(TITLE_KEY) == Some(BLANK_TITLE)
+}
+
 /// The first message into a blank terminal is what it is about.
 pub(crate) fn title_if_blank(name: &str, text: &str) {
     if is_work(name) && sv::parse_env(name).get(TITLE_KEY) == Some(BLANK_TITLE) {
