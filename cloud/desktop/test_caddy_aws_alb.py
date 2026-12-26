@@ -129,6 +129,10 @@ try:
     s, b, _ = ask(app, "/api/sessions", owner); check("the apps port serves apps only", s == 404, (s, b))
     s, b, _ = ask(web, "/pub/%s/" % LINK, owner, FORGED); h = json.loads(b)["h"]
     check("a public path takes no identity from the client", s == 200 and "forged" not in b and "cookie" not in h and not any(k.startswith(("x-amzn-oidc", "x-door")) for k in h) and "x-amux-viewer" not in h, h)
+    for path, sent, kept in (("/pub/%s/api/auth/me" % LINK, "Bearer app-token", True), ("/pub/%s/api/auth/me" % LINK, "Basic b3duZXI6eA==", False),
+                             ("/pub/%s/" % LINK, "Bearer app-token", False), ("/pub/%s/x/api/y" % LINK, "Bearer app-token", False), ("/pub/sign/api/open", "Bearer app-token", False)):
+        s, b, _ = ask(web, path, None, {**FORGED, "Authorization": sent}); h = json.loads(b)["h"]
+        check("only an app's API gets a token, and only a bearer one: %s %s" % (path, sent), h.get("authorization") == (sent if kept else None) and "forged" not in b and "cookie" not in h, h)
     for path in ("/pub/", "/pub/x", "/pub/sign-in", "/pub/..%2fapi/sessions", "/pub//api/sessions", "/%70ub/sign"):
         s, b, _ = ask(web, path); check("public by exact path only: %s" % path, s in (401, 400, 404) or json.loads(b)["path"].startswith("/pub/sign"), (s, b))
     s, b, _ = ask(web, "/_door/health", host="10.0.1.5"); check("the health check asks by address", s == 200, (s, b))

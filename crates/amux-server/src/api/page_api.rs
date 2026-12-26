@@ -724,11 +724,13 @@ async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query:
         let html = format!(
             "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Sign in with amux</title>\
              <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui;max-width:400px;margin:15vh auto;padding:0 20px;display:grid;gap:16px}}\
-             a{{display:block;padding:10px;min-height:44px;border:1px solid;border-radius:8px;text-align:center;color:inherit;text-decoration:none;overflow-wrap:anywhere}}</style>\
+             a{{display:block;box-sizing:border-box;padding:10px;min-height:44px;border:1px solid;border-radius:8px;text-align:center;color:inherit;text-decoration:none;overflow-wrap:anywhere}}</style>\
              <h1 style=\"font-size:22px;margin:0\">Sign in to {app}?</h1><div>It will see your email address, {who}.</div>\
              <a href=\"{here}&amp;go={go}\">Continue as {who}</a><a href=\"{base}\">Cancel</a>",
             app = esc(page_name), who = esc(&email), here = esc(here), base = esc(base));
-        return (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer"),
+        return (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            // no-transform: Cloudflare otherwise shows every address as "[email protected]".
+            (header::CACHE_CONTROL, "no-store, no-transform"), (header::REFERRER_POLICY, "no-referrer"),
             (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")], html).into_response();
     }
     let (d, log_email) = (dir.to_path_buf(), email.clone());

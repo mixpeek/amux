@@ -36,12 +36,19 @@ handle @pub_link {
   # Nothing of the visitor's or the owner's session travels either way.
   request_header -Cookie
   header -Set-Cookie
+  # An app's own API is called with the app's own token (its sign-in, or one of its keys), which
+  # amux checks for that app alone. Everywhere else, and in any other form, a credential stops here.
+  @not_app_token not {
+    path_regexp ^/pub/[0-9a-f]{32}/api/
+    expression {http.request.uri}.startsWith("/pub/")
+    header Authorization "Bearer *"
+  }
+  request_header @not_app_token -Authorization
   reverse_proxy https://127.0.0.1:8824 {
     transport http {
       tls_insecure_skip_verify
     }
     header_up Host {host}
-    header_up -Authorization
     flush_interval -1
   }
 }
