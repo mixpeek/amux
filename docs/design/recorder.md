@@ -263,13 +263,25 @@ answered two 10 s windows of a 2:30 recording with nothing. Now:
   is asked. Silence is sent to nobody.
 - `transcript.checked` says how it came out: `sound_ms`, `found_ms`, and
   `unheard_ms` with each stretch. The Record tab shows 10 s or more of it.
+- `checked.tracks` says for each side how much sound it held, when the last of
+  it was and the loudest level. When the Mac's sound stops two minutes or more
+  before the microphone's, the page says so: the other side is then in the
+  microphone, labelled You.
+- An engine that answers with the vocabulary it was given is asked again without
+  it, and that answer is never a line.
+- Where the app has no recognizer it sends 4 s pieces and the server looks every
+  2 s. The finished words of such a track are made again from whole clips, six at
+  a time on a cloud engine, and the live words stay on the page until then.
 - A live window ends in a pause, so no word is cut in two.
 - Transcribe again, now on every recording, starts from the audio. It used to put
   the same live pieces together again. `{"keep": true}` only fills what is missing.
 - An engine that is down on the third try no longer costs the words there are.
 - In the app, sound with no words is not called covered, so the server fills it
   while the recording runs.
-- The Mac's sound is opened again when macOS ends the stream (six tries).
+- The Mac's sound is opened again when macOS ends the stream (six tries), and when
+  it goes dead without a word: 10 s of digital silence while an output device runs
+  and the microphone hears a voice (`DeadSound`). Verdicts `recorder_sound_dead`
+  and `recorder_sound_back` say whether opening it again helped.
 
 #### Seeing that it works (2026-12-25)
 

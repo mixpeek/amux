@@ -159,6 +159,10 @@ final class TrackWriter {
     var tmpURL: URL?
     var seq = 0
     var segFrames: AVAudioFramePosition = 0
+    /// On `queue`. Shorter where this device has no recognizer: the server's
+    /// words can be no newer than the last piece it was sent.
+    var segmentSeconds = recorderSegmentSeconds
+    func shortPieces() { queue.async { self.segmentSeconds = min(self.segmentSeconds, 4) } }
     var segStartMs: Int64 = 0
     var lastEndMs: Int64 = 0
     /// lastEndMs before rounding. Summing whole-ms buffer durations lost
@@ -173,6 +177,9 @@ final class TrackWriter {
     var backlogFrames = 0
     let lock = NSLock()
     var level: Float = 0
+    /// When the last buffer with anything in it arrived, and the last as loud as a voice.
+    private(set) var aliveAt: Int64 = 0
+    private(set) var voiceAt: Int64 = 0
     var onSegment: ((RecSegment) -> Void)?
     var onGap: ((RecGap) -> Void)?
     var onError: ((String) -> Void)?
@@ -207,6 +214,8 @@ final class TrackWriter {
             var sum: Float = 0
             for i in stride(from: 0, to: frames, by: 8) { sum += ch[i] * ch[i] }
             level = (sum / Float(max(1, frames / 8))).squareRoot()
+            if level > 0.000_01 { aliveAt = arrivedMs }
+            if level > 0.005 { voiceAt = arrivedMs }
         }
         queue.async {
             self.write(buffer, arrivedMs: arrivedMs, sourceMs: sourceMs)
@@ -295,7 +304,7 @@ final class TrackWriter {
         lastEndExactMs = (startExactMs ?? Double(startMs)) + durExactMs
         lastEndMs = Int64(lastEndExactMs.rounded())
         onPCM?(pcm, lastEndMs - durMs)
-        if Double(segFrames) >= recorderSegmentSeconds * recorderSampleRate { closeSegment() }
+        if Double(segFrames) >= segmentSeconds * recorderSampleRate { closeSegment() }
     }
 
     private func openSegment(startMs: Int64) {
@@ -339,6 +348,38 @@ final class TrackWriter {
 }
 
 // MARK: - Sources
+
+/// When a track of the Mac's sound that has gone dead is opened again.
+///
+/// Two calls on 2026-12-24 lost the other side at 201 s and 203 s: macOS went on
+/// delivering buffers with nothing in them and reported no error, while the call
+/// played on through the speakers. So this goes by what is heard. Silence alone is
+/// normal (nobody is playing anything); it is wrong when an output device is
+/// running and the microphone hears sound.
+struct DeadSound {
+    static let firstMs: Int64 = 10_000
+    static let mostMs: Int64 = 300_000
+    private var since: Int64?
+    private(set) var wait = DeadSound.firstMs
+    private(set) var reopened = 0
+    private var lastTry: Int64?
+
+    /// Asked every 2 s. True: open the stream again now.
+    mutating func due(now: Int64, heardAt: Int64, micAt: Int64, playing: Bool) -> Bool {
+        if now - heardAt < DeadSound.firstMs {
+            // Heard for a while since the last try: the next failure starts afresh.
+            if let t = lastTry, heardAt - t > 60_000 { wait = DeadSound.firstMs; lastTry = nil }
+            since = nil
+            return false
+        }
+        guard playing, now - micAt < 3_000 else { return false }
+        if since == nil { since = max(heardAt, now - DeadSound.firstMs) }
+        guard let s = since, now - s >= wait else { return false }
+        since = now; lastTry = now; reopened += 1
+        wait = min(DeadSound.mostMs, wait * 2)
+        return true
+    }
+}
 
 protocol RecSource: AnyObject {
     var track: String { get }
@@ -575,11 +616,54 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
     /// Stopped here, by a pause or the end: a stream that ends then stays ended.
     private var wanted = false
     private var tries = 0
+    /// When the microphone last heard a voice (NativeRecorder sets it).
+    var micAt: () -> Int64 = { 0 }
+    private var dead = DeadSound()
+    private var watch: DispatchSourceTimer?
+    private var opening = false, startedAt: Int64 = 0, reopenedAt: Int64 = 0
     init(writer: TrackWriter) { self.writer = writer }
 
     func start() throws {
         wanted = true
+        startedAt = nowMs()
         try open()
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
+        t.setEventHandler { [weak self] in self?.look() }
+        t.resume()
+        watch?.cancel(); watch = t
+    }
+
+    /// On main, every 2 s: is this track dead while a call plays?
+    private func look() {
+        guard wanted, !opening else { return }
+        let heard = max(writer.aliveAt, startedAt)
+        if reopenedAt > 0, writer.aliveAt > reopenedAt {
+            NSLog("amux-recorder: verdict=recorder_sound_back track=system after_ms=%lld", writer.aliveAt - reopenedAt)
+            reopenedAt = 0
+        }
+        guard dead.due(now: nowMs(), heardAt: heard, micAt: micAt(), playing: Self.outputRunning()) else { return }
+        NSLog("amux-recorder: verdict=recorder_sound_dead track=system silent_ms=%lld reopening=%d", nowMs() - heard, dead.reopened)
+        opening = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let old = self.stream
+            do { try self.open(); old?.stopCapture { _ in } } catch {
+                NSLog("amux-recorder: verdict=recorder_source_failed track=system step=reopen error=%@", error.localizedDescription)
+            }
+            if !self.wanted { self.stream?.stopCapture { _ in }; self.stream = nil }
+            DispatchQueue.main.async { self.opening = false; self.reopenedAt = nowMs() }
+        }
+    }
+
+    /// Some app is playing through the default output, or holds it open to.
+    static func outputRunning() -> Bool {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioObjectID(0), n = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &n, &id) == noErr, id != 0 else { return false }
+        a.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+        var on: UInt32 = 0; n = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(id, &a, 0, nil, &n, &on) == noErr && on != 0
     }
 
     private func open() throws {
@@ -615,6 +699,9 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
             let s = SCStream(filter: filter, configuration: cfg, delegate: self)
             do {
                 try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue)
+                // The one 2x2 picture a second the stream makes whatever is asked
+                // for. Nobody took them, and the sound died after about 200.
+                try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
                 self.stream = s
             } catch { failure = error }
         }
@@ -651,7 +738,8 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, let desc = CMSampleBufferGetFormatDescription(sb),
+        // Only the newest stream is written: a reopened one overlaps the old for a moment.
+        guard type == .audio, stream === self.stream, let desc = CMSampleBufferGetFormatDescription(sb),
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc) else { return }
         var a = asbd.pointee
         guard let fmt = AVAudioFormat(streamDescription: &a) else { return }
@@ -668,13 +756,14 @@ final class SystemAudioSource: NSObject, RecSource, SCStreamOutput, SCStreamDele
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard stream === self.stream else { return }   // one that was replaced
         NSLog("amux-recorder: verdict=recorder_source_failed track=system error=%@", error.localizedDescription)
         writer.expectGap("system_audio_stopped")
         onFailure?(error.localizedDescription)
         again(error)
     }
 
-    func stop() { wanted = false; stream?.stopCapture { _ in }; stream = nil }
+    func stop() { wanted = false; watch?.cancel(); watch = nil; stream?.stopCapture { _ in }; stream = nil }
 }
 #endif
 
@@ -794,6 +883,7 @@ final class NativeRecorder {
                     let w = makeWriter("system", d, started)
                     let s = SystemAudioSource(writer: w)
                     s.onFailure = { [weak self] e in self?.lastError = "system audio: " + e; self?.changed() }
+                    s.micAt = { [weak self] in self?.writers["mic"]?.voiceAt ?? 0 }
                     s.onBack = { [weak self] in
                         if self?.lastError?.hasPrefix("system audio: ") == true { self?.lastError = nil; self?.changed() }
                     }

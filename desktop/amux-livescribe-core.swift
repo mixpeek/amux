@@ -230,7 +230,7 @@ final class LiveScribe: LiveListener, @unchecked Sendable {
 
     private func begin() {
         Task { [weak self, hints] in
-            if let why = await liveScribeReady() { self?.end("unavailable", "verdict=livescribe_unavailable track=\(self?.track ?? "") error=\(why)"); return }
+            if let why = await liveScribeReady() { self?.end("unavailable: \(why)", "verdict=livescribe_unavailable track=\(self?.track ?? "") error=\(why)"); return }
             guard let loc = await liveScribeLocale() else { self?.end("unavailable", "verdict=livescribe_unavailable error=no_locale"); return }
             let t = SpeechTranscriber(locale: loc, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
                                       attributeOptions: [.audioTimeRange, .transcriptionConfidence])
@@ -517,7 +517,13 @@ final class LiveTranscript: @unchecked Sendable {
     func attach(_ w: TrackWriter) {
         let t = w.track
         guard let l = LiveTranscript.make(t, { [weak self] segs, cov in self?.took(t, segs, cov) },
-                                          { [weak self] why in self?.changed([], ended: [t: why]) }) else { return }
+                                          { [weak self, weak w] why in w?.shortPieces(); self?.changed([], ended: [t: why]) }) else {
+            w.shortPieces()
+            // Said once a page can hear it, or words that come slowly have no reason.
+            let v = ProcessInfo.processInfo.operatingSystemVersion
+            changed([], ended: [t: "unavailable: needs macOS 26, this Mac has \(v.majorVersion).\(v.minorVersion)"])
+            return
+        }
         listeners[t] = l
         let zero = startedAt
         w.onPCM = { [weak l] pcm, startMs in l?.feed(pcm, startMs: startMs - zero) }
@@ -557,7 +563,9 @@ final class LiveTranscript: @unchecked Sendable {
 
     private func changed(_ segs: [LiveSegment], ended: [String: String] = [:]) {
         let body: [String: Any] = ["id": id, "segments": segs.map(LiveTranscript.json), "ended": ended]
-        DispatchQueue.main.async { self.onChange?(body) }
+        // Why words stopped can be known before the page has heard of the recording,
+        // which drops what it does not know: it is told a moment later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (ended.isEmpty ? 0 : 3)) { self.onChange?(body) }
     }
 
     static func json(_ s: LiveSegment) -> [String: Any] {

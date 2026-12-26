@@ -114,6 +114,19 @@ func say(_ o: [String: Any]) {
         q.add(30_000, 30_500)
         check("sound with no words is not called heard, and the quiet around it is", q.quiet(0, 40_000) == [[0, 10_000], [15_000, 40_000]])
         check("inside the sound there is no quiet", q.quiet(11_000, 14_000).isEmpty)
+        // The Mac's sound dies 201 s into a call, silently.
+        func call(_ secs: Int64, dies: Int64, back: Int64 = .max, mic: Bool = true, playing: Bool = true) -> [Int64] {
+            var d = DeadSound(), out: [Int64] = [], heard: Int64 = 0
+            for s in stride(from: Int64(0), to: secs, by: 2) {
+                if s < dies || s >= back { heard = s * 1000 }
+                if d.due(now: s * 1000, heardAt: heard, micAt: mic ? s * 1000 : 0, playing: playing) { out.append(s) }
+            }
+            return out
+        }
+        check("a dead track is opened again within 12 s", (call(300, dies: 201).first ?? 0) > 200 && (call(300, dies: 201).first ?? 999) <= 212)
+        check("and less and less often while that does not help", call(1600, dies: 200).count <= 9 && call(1600, dies: 200).count >= 5)
+        check("not again once it is back", call(1600, dies: 200, back: 214).count == 1)
+        check("a quiet Mac is left alone", call(1600, dies: 0, playing: false).isEmpty && call(1600, dies: 0, mic: false).isEmpty)
         exit(bad == 0 ? 0 : 1)
     }
 }

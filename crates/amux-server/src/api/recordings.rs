@@ -1550,6 +1550,11 @@ async fn get_one(State(state): State<AppState>, AxPath(id): AxPath<String>) -> R
                 }
             }
         }
+        // Not finished yet: the words it had while it ran, so the page never goes empty.
+        if v["transcript"]["segments"].is_null() && v["transcript"]["status"] != "done" {
+            let lines = super::recording_live::live_lines(&v);
+            if !lines.is_empty() { v["transcript"]["segments"] = json!(lines); }
+        }
         v["them_name"] = json!(super::recording_insights::them_name(&v));
         v["formats"] = json!(super::recording_insights::FORMATS.iter().map(|f| json!({"id": f.0, "name": f.1})).collect::<Vec<_>>());
         if let Some(md) = v["notes"]["md"].as_str().map(str::to_string) {

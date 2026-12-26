@@ -1227,10 +1227,10 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::RECORDINGS_LIVE,
         name: "Live recording transcripts",
-        purpose: "Transcribes each open recording session in windows of about 15 seconds while it is recorded, so the words up to any crash are already on disk (live.json, live.md) and the finished transcript only adds the tail. Off with the Record tab's live option.",
+        purpose: "Transcribes each open recording session in windows of a few seconds while it is recorded, so the words up to any crash are already on disk (live.json, live.md) and the finished transcript only adds the tail. Off with the Record tab's live option.",
         env: &[EnvControl {
             var: "AMUX_RECORDINGS_LIVE_SECS",
-            effect: "tick seconds (default 5); 0 disables the job",
+            effect: "tick seconds (default 2); 0 disables the job",
             off: Some("0"),
         }],
         pref: Some(PrefControl {

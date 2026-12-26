@@ -8,8 +8,9 @@
 //! silence. Nothing compared the words with the sound. This does.
 //!
 //! [`measure`] decodes a file to 8 kHz mono and takes its level every 100 ms.
-//! Sound is what stands 10 dB over the recording's own quiet, held between -50
-//! and -35 dBFS, so a fan is not speech and a soft voice is. A file that cannot
+//! Sound is what stands 6 dB over the recording's own quiet, held between -50
+//! and -42 dBFS, so a fan is not speech and a soft voice is. (10 dB and -35
+//! counted 512 s of sound in a call with 1,485 s of words, 2026-12-26.) A file that cannot
 //! be measured gives None, and nothing is skipped on the strength of a None.
 
 use std::path::Path;
@@ -18,9 +19,9 @@ use std::time::Duration;
 const FRAME_MS: i64 = 100;
 const RATE: usize = 8_000;
 const FRAME_BYTES: usize = RATE / 1000 * FRAME_MS as usize * 2;
-/// -50 and -35 dBFS.
+/// -50 and -42 dBFS.
 const LOWEST: f32 = 0.003_16;
-const HIGHEST: f32 = 0.017_8;
+const HIGHEST: f32 = 0.008;
 /// Sound this close together is one stretch: a gap inside a sentence.
 const JOIN_MS: i64 = 300;
 /// Shorter than this is a click.
@@ -86,7 +87,7 @@ impl Sound {
         let mut heard: Vec<f32> = levels.iter().copied().filter(|l| *l > 0.000_1).collect();
         heard.sort_by(f32::total_cmp);
         let floor = heard.get(heard.len() / 10).copied().unwrap_or(0.0);
-        let over = (floor * 3.16).clamp(LOWEST, HIGHEST);
+        let over = (floor * 2.0).clamp(LOWEST, HIGHEST);
         let mut loud: Vec<(i64, i64)> = Vec::new();
         for (i, _) in levels.iter().enumerate().filter(|(_, l)| **l >= over) {
             let (a, b) = (i as i64 * FRAME_MS, (i as i64 + 1) * FRAME_MS);
@@ -102,6 +103,15 @@ impl Sound {
     /// ms of sound in `from..to`.
     pub(crate) fn within(&self, from: i64, to: i64) -> i64 {
         self.loud.iter().map(|&(a, b)| (b.min(to) - a.max(from)).max(0)).sum()
+    }
+
+    /// What a track held, for `transcript.checked`: how much sound, when the last
+    /// of it was, and the loudest level. `loudest` 0 is digital silence: nothing
+    /// was playing, or nothing reached the recorder.
+    pub(crate) fn summary(&self) -> serde_json::Value {
+        let loudest = self.levels.iter().copied().fold(0.0, f32::max);
+        serde_json::json!({"sound_ms": self.within(0, i64::MAX), "last_ms": self.loud.last().map(|l| l.1),
+            "loudest": (f64::from(loudest) * 10_000.0).round() / 10_000.0})
     }
 
     /// The middle of the last pause in the second half of `from..to`: where a
@@ -181,6 +191,15 @@ mod tests {
         assert_eq!(soft.within(0, 24_000), 4_000);
         assert_eq!(sound(&[(30.0, 0.0)]).within(0, 30_000), 0, "digital silence");
         assert_eq!(sound(&[(30.0, 0.05)]).within(0, 30_000), 30_000, "somebody who never pauses is all sound");
+    }
+
+    #[test]
+    fn a_quiet_speaker_over_a_noisy_room_is_sound() {
+        // The words of 2026-12-24's call sat between the old bar and this one.
+        let s = sound(&[(3.0, 0.004), (20.0, 0.012), (3.0, 0.004)]);
+        assert_eq!(s.within(0, 26_000), 20_000);
+        assert_eq!(s.summary(), serde_json::json!({"sound_ms": 20_000, "last_ms": 23_000, "loudest": 0.012}));
+        assert_eq!(sound(&[(5.0, 0.0)]).summary(), serde_json::json!({"sound_ms": 0, "last_ms": null, "loudest": 0.0}));
     }
 
     #[test]

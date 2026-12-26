@@ -45,7 +45,7 @@ test('a transcript that missed some of the sound says how much, and can be made 
   const rec = (unheard_ms: number) => ({ id: 'missed-1', file: 'm.m4a', path: '/tmp/m.m4a', media: 'audio', started_at: Date.now() - 600_000, dur_ms: 300_000,
     // Every filed recording that had live words carries them, and the page read that as "recording now".
     live: { engine: 'openai', tracks: { mic: { segments: [], through_ms: 1 } } },
-    transcript: { status: 'done', engine: 'openai', checked: { measured: true, unheard_ms }, segments: [{ id: 'a', track: 'mic', from_ms: 0, to_ms: 2000, text: 'You: hello', said: 'hello' }] } });
+    transcript: { status: 'done', engine: 'openai', checked: { measured: true, unheard_ms, tracks: { mic: { sound_ms: 200_000, last_ms: 299_000 }, system: { sound_ms: 60_000, last_ms: unheard_ms ? 71_000 : 290_000 } } }, segments: [{ id: 'a', track: 'mic', from_ms: 0, to_ms: 2000, text: 'You: hello', said: 'hello' }] } });
   let missed = 92_000;
   const asked: string[] = [];
   await page.route('**/api/recordings/missed-1', (r) => r.fulfill({ json: rec(missed) }));
@@ -56,11 +56,13 @@ test('a transcript that missed some of the sound says how much, and can be made 
   await expect(page.locator('#rec-lines .rec-line')).toContainText('hello');
   await expect(page.locator('#recorder-live')).toBeHidden();
   await expect(page.locator('#rec-unheard')).toHaveText(/1:32 of sound has no words/);
+  await expect(page.locator('#rec-one-side')).toContainText('went silent at 1:11');
   await page.locator('#rec-detail-meta').getByRole('button', { name: 'Transcribe again' }).click();
   await expect.poll(() => asked).toEqual(['POST']);
   missed = 0;
   await page.evaluate(() => (window as any)._recSelect('missed-1'));
   await expect(page.locator('#rec-unheard')).toHaveCount(0);
+  await expect(page.locator('#rec-one-side')).toHaveCount(0);
 });
 
 test('words fill one bubble in place, you on the right and them on the left', async ({ page }) => {
@@ -161,6 +163,21 @@ test('a page with no event stream sees the same words by asking', async ({ page 
   await expect(lines(page).nth(0)).toContainText('Settled words.');
   await expect(lines(page).nth(1)).toHaveClass(/partial/);
   await expect(page.locator('#recorder-live-state')).toHaveText('Words show as they are said.');
+});
+
+test('a recording that just stopped keeps its live words until the finished ones replace them', async ({ page }) => {
+  let t: any = { status: 'running', segments: [{ id: 'w-mic-0', track: 'mic', from_ms: 0, to_ms: 4000, text: 'the lunch moves' }] };
+  await page.route('**/api/recordings/fin-1', (r) => r.fulfill({ json: { id: 'fin-1', file: 'f.m4a', path: '/tmp/f.m4a', media: 'audio', started_at: Date.now(), dur_ms: 60_000, live: { tracks: {} }, transcript: t } }));
+  await open(page, empty());
+  await status(page, ID, 'idle');
+  await page.evaluate(() => (window as any)._recSelect('fin-1'));
+  await expect(page.locator('#rec-lines .rec-line')).toContainText('the lunch moves');
+  await expect(page.locator('#rec-finishing')).toBeVisible();
+  t = { status: 'done', finished_at: 5, segments: [{ id: 'w-mic-10', track: 'mic', from_ms: 10, to_ms: 9000, text: 'The launch moves to March.' }] };
+  await page.evaluate(() => (window as any)._recSelect('fin-1'));
+  await expect(page.locator('#rec-lines .rec-line')).toHaveCount(1);
+  await expect(page.locator('#rec-lines .rec-line')).toContainText('The launch moves to March.');
+  await expect(page.locator('#rec-finishing')).toHaveCount(0);
 });
 
 test('the live panel says it is working, and says when it is not', async ({ page }) => {

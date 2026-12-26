@@ -93874,7 +93874,7 @@ async function _recorderLivePoll() {
   const errs = (d.errors || []).map(e => e.track + ': ' + e.error);
   _recorderLiveState(errs.length ? 'Behind: ' + errs.join('; ') + '. Retrying; the finished transcript covers it either way.'
     : _recorderOptions && _recorderOptions.live === false ? 'Live transcription is off in Settings below.'
-    : d.streaming || v.native ? 'Words show as they are said.' : 'Words show about every 10 seconds.');
+    : d.streaming || v.native ? 'Words show as they are said.' : 'Words show a few seconds after they are said' + (v.nativeWhy ? '. Live words on this Mac: ' + v.nativeWhy : '') + '.');
 }
 // ---- a transcript on the page: live and finished are drawn by the same code ----
 // A line is {id, rev, track, from_ms, to_ms, text, final, echo}. The highest rev
@@ -94012,7 +94012,11 @@ function _recWordsCopy(v) {
 window._nativeRecorderLive = function(m) {
   if (!m || !m.id || m.id !== (_recorderLiveId || _recorderCurrentId())) return;
   _recWordsPut(_recLiveView(m.id), m.segments || [], 'app');
-  if (m.ended && Object.keys(m.ended).length) _recorderBeacon('native_live_ended', {why: Object.values(m.ended).join(',')});
+  if (m.ended && Object.keys(m.ended).length) {
+    const why = Object.values(m.ended).join(', ');
+    _recLiveView(m.id).nativeWhy = why.replace(/^unavailable: /, '');
+    _recorderBeacon('native_live_ended', {why});
+  }
 };
 // The same words from the server: another window, or a browser recording.
 function _recLiveOnEvent(m) {
@@ -94203,6 +94207,12 @@ function _recMeta(d) {
   const missed = Number((((d.transcript || {}).checked) || {}).unheard_ms || 0);
   if (missed >= 10000) h += ' · <span class="theme-warning" id="rec-unheard">' + esc(_recClock(missed)) + ' of sound has no words</span> '
     + '<button type="button" class="btn" onclick="_recorderRetranscribe(\'' + escJs(d.id) + '\')">Transcribe again</button>';
+  if (['pending', 'running'].includes((d.transcript || {}).status) && ((d.transcript || {}).segments || []).length) h += ' · <span id="rec-finishing" role="status">Finishing the transcript from the audio…</span>';
+  // One side went quiet long before the other: a call on speakers is then in the
+  // microphone alone, and both people read as You (2026-12-24).
+  const sides = (((d.transcript || {}).checked) || {}).tracks || {}, sys = sides.system, mic = sides.mic;
+  if (sys && mic && Number(sys.sound_ms) > 0 && Number(mic.last_ms || 0) - Number(sys.last_ms || 0) > 120000)
+    h += ' · <span class="theme-warning" id="rec-one-side">The Mac\'s sound went silent at ' + esc(_recClock(sys.last_ms)) + '. After that the other side is only what your microphone heard, shown as You</span>';
   if (ppl.length) h += ' · <span class="rec-people">' + ppl.slice(0, 4).map(p => _cvAvatar(p, false, '')).join('') + (ppl.length > 4 ? '<span class="rec-more">+' + (ppl.length - 4) + '</span>' : '') + '</span>';
   return h;
 }
@@ -94245,7 +94255,12 @@ function _recRenderDetail() {
       return;
     }
     // The same mount across re-renders: it keeps the search someone is typing.
+    // Another transcript of the same recording starts clean, or its lines would
+    // stand among the old ones.
+    const made = t.status === 'done' ? String(t.finished_at || '') : 'live';
+    if (_recViews.done && _recViews.done.id === d.id && _recViews.done.made !== made) delete _recViews.done;
     const v = _recWordsMount(body, 'done', d.id);
+    v.made = made;
     v.two = segs.some(x => x.track === 'system');
     if (v.them !== d.them_name) { v.them = d.them_name || ''; for (const s of v.segs.values()) _recWordsDraw(v, s); }
     _recWordsPut(v, segs, 'file');
