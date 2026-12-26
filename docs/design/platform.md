@@ -34,6 +34,8 @@ people use chat, and a teammate on each shares the same state.
 
 ## Audit: what amux has today
 
+A second, wider audit is `docs/audits/2026-12-26-platform-audit.md`.
+
 Measured on origin/main `fe4555864`. Each row is a piece the vision needs, how far it gets, and
 the gap.
 
@@ -49,7 +51,7 @@ the gap.
 | Attribution and provenance | ledger, `_amux_state_events.actor`, commit trailers, decision record, turn capture | Who did what, for whom, from which request | Keyed to actions and records, not to artifacts. "Who made this table and what was it derived from" has no single answer |
 | Permissions | groups, roles, scoped members, `grants.rs`, `mention_grants.rs`, `customer_isolation.rs` | Who may reach which worker, folder or route | No per-artifact grant. Access is decided by route and worker, so "share this sheet read-only with Dana" cannot be said |
 | Analytics | `api/analytics/`, `/pub/t/a.js`, PostHog-compatible intake | PostHog's core for the owner's sites | Wiring an app or an outside site is manual; not every app gets it by default |
-| Pipelines | `amux land`, land gate, builder, deploy-wake | amux itself goes intent to verified-live | Only amux's repo. A user's app or local git repo gets no gate, deploy, verify or rollback |
+| Pipelines | `amux land`, land gate, builder, deploy-wake | amux itself goes intent to verified-live | An App linked to a git repository now has a gate, release and rollback (`apps-cicd.md`, built by `amux-cicd`). No model review in its land, and its sandbox is weaker than rule 5 below |
 | Multiplayer servers | cloud: one container per workspace behind `gateway.py`, Litestream to R2 | Many workspaces, each single-tenant | One server and one SQLite (`amux.db` is 25 GB on this Mac) per workspace. No identity across workspaces, no sharing across them, no horizontal rooms |
 
 What the audit says in one line: amux has every ingredient (versions, rooms, ledger, grants,
@@ -187,10 +189,9 @@ evening and this section is the result.
    and B cannot alter it. A table's owner can revoke any inbound grant on it, whoever granted it.
    Reads of a shared table are logged per artifact with the principal pair, beside the writes.
 9. **Supply chain.** Lockfiles with hashes, no install scripts, base images pinned by digest; a
-   scan at land and again nightly. Craft builds keep their sha256 check, and get pins: today
-   `tools/registry.json` names no commit, so Install takes each app's newest upstream release, and
-   PhotoCraft and AniCraft went in on 2026-12-25 with no diff read. `add-amux-vw8e` is adding pins
-   so moving one is a reviewed commit.
+   scan at land and again nightly. Craft builds keep their sha256 check, and an app
+   is built and installed only at the commit `tools/registry.json` pins (`be8104a05`), so moving one
+   is a reviewed commit. PhotoCraft and AniCraft went in on 2026-12-25 with no diff read.
 10. **Kill switch per app.** It stops an app's routes, revokes its tokens and freezes its writes,
     with the reason recorded. It also fires on its own when the cost cap or rate limit trips, and
     it is tested on a schedule from the page and the CLI.
@@ -216,7 +217,7 @@ Craft apps (`/tools/<id>/`) are served from the dashboard's own origin with no s
 A grant check on the bridge cannot bind an app that shares the dashboard's origin, so moving Craft
 apps to their own origin is the first part of Craft's step 1
 (`docs/design/external-tools.md`). Until it lands (`mixpeek-security`): only pinned builds from
-the current list load (pins do not exist yet, see rule 9), and a new app or a moved pin needs its diff read first; no user-built or
+the current list load (rule 9), and a new app or a moved pin needs its diff read first; no user-built or
 user-chosen Craft app runs on the dashboard origin; and step 1 lands before any user app goes
 public. The new origin is a separate registrable domain sharing no cookies with the dashboard,
 the shell checks `event.origin`, and the dashboard accepts messages only from the shell's exact
@@ -224,7 +225,8 @@ origin with a schema per message type.
 
 ### Forks and going public
 
-- **A fork is a copy, and only narrows.** It holds only rows the forker could see at fork time
+- **A data fork is a copy, and only narrows.** (A view fork copies the app and stays on the live
+  data under the same grants, A20.) It holds only rows the forker could see at fork time
   and carries the source's row policy. Revoking the source's grant does not reach an existing
   fork, so fork is its own verb, off by default on shared tables.
 - **Making an app public is an owner decision**, recorded in the ledger. Before an app's first

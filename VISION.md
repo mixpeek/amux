@@ -33,6 +33,15 @@ the outcome because they can see and change how it works. The aim is a fluid app
 experience for every knowledge worker, whatever app they use, that learns and improves as they
 use it. Design and plan: `docs/design/platform.md`.
 
+**Five journeys prove it.** Each works from start to finish, for two people and their workers at
+once, or the goal is not met. None does yet (`docs/audits/2026-12-26-platform-audit.md`).
+
+1. Open a CRM list in the spreadsheet app, edit it, and the CRM has the change.
+2. Use a spreadsheet as the database behind an app and its API.
+3. Two apps read and write one table, each person seeing only what they may.
+4. Fork an app, Excel included, make it your own, and keep working on the same data.
+5. One app calls another app's API, as the person using it.
+
 **Everything lives in one system, so anything can improve itself.** Messages, logs,
 conversations, steering, chat, the board, schedules, memories, files, email, the CRM, the
 browser and computer use all run through one amux server and one store, every action
@@ -234,7 +243,13 @@ it already lives. A path such as `table:acme/repairs.jobs` is an alias that reso
 rename or move never breaks a grant, a lineage link or a ledger row. Any surface (an app, a Craft editor, a worker, the CLI, an API
 caller) reads and writes it by that id. A feature that hides its data where no other surface can
 open it, or copies data from one artifact into another to share it, is a defect: share by grant,
-copy only by fork.
+copy only by fork. A sheet can serve as a table and a table can open as a sheet: the format a person
+prefers never decides who else can use the data.
+
+Usable anywhere means by whoever holds a grant. Secrets, health, location, journal, clipboard,
+email bodies, private messages, call transcripts and browser traces are closed by default: an item
+opens only by its own grant, never as a collection, and a vault value is used through a proxy and
+never read.
 
 ### A19. An artifact carries its grants, attribution, lineage, versions and forks
 
@@ -243,13 +258,17 @@ for every surface (A14), for the whole chain acting: (person, worker, app), with
 right the intersection of all of them. Every change names its actor (A13). Its lineage names what it was made
 from, the request behind it and the parent it was forked from. Every write keeps the earlier
 version (`docs/design/universal-versioning.md`). A fork is a new artifact with its own owner and
-a link to its parent.
+a link to its parent. An approval covers what was approved: a change that widens access after it
+waits for a new one. Access state lives apart from data, so restoring an old version never brings
+back a revoked right.
 
 ### A20. Flexible and opinionated apps share one state
 
 The apps people build for themselves and the apps amux ships read the same artifacts. A person
-configures an app by forking it, and the fork keeps the data it was mounted on unless they choose
-otherwise. Every opinionated app shows its tables, queries and worker contract to whoever holds
+configures an app by forking it. There are two forks, and a surface says which it is making: a
+**view fork** copies the app and stays on the same live data under the same grants, and is the
+default; a **data fork** also copies the rows its maker may see. (Changes to amux itself still take
+no forks, A6.) Every opinionated app shows its tables, queries and worker contract to whoever holds
 the grant, so a customer can understand, change and own what they run. Usage of the flexible apps
 is the record that proposes the next opinionated one.
 
@@ -257,7 +276,10 @@ is the record that proposes the next opinionated one.
 
 No design assumes one owner, one machine, one terminal server or one database file. A person has one
 identity across workspaces; a workspace is the unit of data and policy; an artifact crosses
-workspaces only by grant. Each new table, log or index states how it stays coherent at 100 times
+workspaces only by grant. A person's proven identity survives every hop, the cloud gateway included,
+and a name nobody proved is recorded as claimed. Truth never lives only in one process's memory. A
+change wakes only those watching the thing that changed, and a database the server opens is a
+database it backs up. Each new table, log or index states how it stays coherent at 100 times
 today's volume (ethos rule 5).
 
 ### A22. Users' apps are secure, and get amux's own pipeline
@@ -288,7 +310,7 @@ write (A14).
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
-| A18, A19, A20, A21, A22 | none yet; page apps today refuse `ATTACH` (`api/pages.rs`), which keeps app data sealed and is the first rule A18 changes, through the decision function A19 names |
+| A18, A19, A20, A21, A22 | none yet; the five journeys are the acceptance tests to write first. Page apps refuse `ATTACH` (`api/pages.rs`) and keep refusing it: tables are shared through the decision function A19 names |
 
 `amux land` refuses a commit whose body has no `Vision:` line. After a land, a fresh model
 judges each commit against this file (`ci/vision-review/`, `scripts/vision_review.py`) and
