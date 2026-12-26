@@ -154,6 +154,10 @@ jobs:
       # A strained Mac gets a polite deploy build (nice 10, half the cores).
       - name: deploy build yields on a strained host
         run: bash scripts/test-deploy-strained-yield.sh
+      # The Mac may install a server GitHub built only when its attestation names that
+      # commit on main, and the hosted build never holds the local one back.
+      - name: an unattested hosted server is refused, and the local build is never held back
+        run: python3 scripts/test-deploy-hosted.py && bash scripts/test-build-hosted.sh
       - name: Rust-input cache key (scripts/ci-rust-key.mjs)
         run: node --test tests/ci-rust-key.test.mjs
       # Nothing ran this until 2026-12-23, and three of its tests were red: three

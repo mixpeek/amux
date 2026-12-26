@@ -70,6 +70,31 @@ else
     || { echo "$SHA" > "$FAILED"; say "skipped: could not create $STABLE verdict=prebuild_skipped reason=checkout"; exit 0; }
 fi
 
+# BEGIN deploy-hosted-setting (the same block is in rust-auto-build.sh; test-deploy-hosted.py compares them)
+# THE HOSTED BUILD (scripts/deploy_hosted.py, .github/workflows/mac-server.yml). Off unless
+# AMUX_DEPLOY_HOSTED=1, in the environment or in server.env (read here because the installed
+# launcher passes on only the keys it knows). Prints the head start in seconds and returns 0
+# when this Mac may use it: none on a quiet Mac, where the local compile starts at once as it
+# always did; AMUX_DEPLOY_HOSTED_HEADSTART_S (420) counted from the push on a strained one.
+deploy_hosted_head_start() { # <1 when the host is strained>
+  local k v f="${AMUX_SERVER_ENV:-$HOME/.amux/server.env}" on="${AMUX_DEPLOY_HOSTED:-}" hs="${AMUX_DEPLOY_HOSTED_HEADSTART_S:-}"
+  if [ -r "$f" ]; then
+    while IFS='=' read -r k v; do
+      v="${v%\"}"; v="${v#\"}"
+      case "$k" in
+        AMUX_DEPLOY_HOSTED) on="${on:-$v}" ;;
+        AMUX_DEPLOY_HOSTED_HEADSTART_S) hs="${hs:-$v}" ;;
+      esac
+    done < <(grep -E '^AMUX_DEPLOY_HOSTED(_HEADSTART_S)?=' "$f" 2>/dev/null || true)
+  fi
+  [ "$on" = 1 ] || return 1
+  [ "${AMUX_TEST_HOSTED_MAC:-$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)}" = 1 ] || return 1
+  case "$hs" in ''|*[!0-9]*) hs=420 ;; esac
+  [ "${1:-0}" = 1 ] || hs=0
+  echo "$hs"
+}
+# END deploy-hosted-setting
+
 # The builder's settings (rust-auto-build.sh "THE DEPLOY PROFILE ONLY PAYS OFF
 # WITH ITS OWN SETTINGS"): every core on a Mac, niced so the fleet wins.
 if [ -n "${AMUX_DEPLOY_JOBS:-}" ]; then JOBS="$AMUX_DEPLOY_JOBS"
@@ -81,6 +106,7 @@ NICE="${AMUX_DEPLOY_NICE:-10}"
 LOAD1="${AMUX_TEST_LOAD1:-$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)}"
 CORES="${AMUX_TEST_CORES:-$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 if awk -v l="${LOAD1:-0}" -v c="${CORES:-1}" -v t="${AMUX_DEPLOY_STRAINED_LOAD_PER_CORE:-1.5}" 'BEGIN{exit !(c>0 && t>0 && l/c >= t)}'; then
+  STRAINED=1
   [ "${NICE:-0}" -lt 10 ] 2>/dev/null && NICE=10
   HALF=$(( CORES / 2 )); [ "$HALF" -lt 2 ] && HALF=2
   [ "${JOBS:-0}" -gt "$HALF" ] 2>/dev/null && JOBS="$HALF"
@@ -89,7 +115,24 @@ fi
 CARGO="${AMUX_PREBUILD_CARGO:-$STABLE/scripts/safe-cargo.sh}"
 say "started jobs=$JOBS nice=$NICE load=${LOAD1:-unread} verdict=prebuild_started"
 t0=$(date +%s)
-if (cd "$STABLE" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$JOBS" nice -n "$NICE" "$CARGO" build --profile deploy -p amux-server) > "$OUT" 2>&1; then
+# The hosted build of this commit, beside this one: when it is ready first, this compile
+# stops and gives the lock back, and the builder installs that file (it checks the
+# attestation again). Nothing is installed from here.
+RACE=()
+if HEAD_START=$(deploy_hosted_head_start "${STRAINED:-0}") && [ -f "$STABLE/scripts/deploy_hosted.py" ]; then
+  sed 1d "${AMUX_RS_BUILD_STAMP:-$HOME/.amux/rust-build-stamp}.includes" > "$OUT.includes" 2>/dev/null || : > "$OUT.includes"
+  RACE=(python3 "$STABLE/scripts/deploy_hosted.py" race --repo "$STABLE" --sha "$SHA" --includes "$OUT.includes"
+        --head-start "$HEAD_START" --out "$TARGET/hosted/prebuild" --)
+fi
+rc=0
+(cd "$STABLE" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$JOBS" ${RACE[@]+"${RACE[@]}"} nice -n "$NICE" "$CARGO" build --profile deploy -p amux-server) > "$OUT" 2>&1 || rc=$?
+rm -f "$OUT.includes"
+grep -aE '^== .*verdict=deploy_|^== deploy hosted detail' "$OUT" >> "$LOG" || true
+if [ "$rc" = 10 ] && [ "${#RACE[@]}" -gt 0 ]; then
+  rm -f "$TARGET/hosted/prebuild"
+  echo "$SHA" > "$DONE"; rm -f "$FAILED"
+  say "done elapsed_s=$(( $(date +%s) - t0 )) source=hosted verdict=prebuild_done"
+elif [ "$rc" = 0 ]; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
   say "done elapsed_s=$(( $(date +%s) - t0 )) verdict=prebuild_done"
 else

@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""scripts/deploy_hosted.py: a file GitHub did not attest for this commit is never installed,
+and the hosted side never holds the local build back. GitHub and `gh` are stand-ins here; the
+race, the unpacking, the refusals and the process stop are the shipped code."""
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from contextlib import redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+spec = importlib.util.spec_from_file_location("deploy_hosted", os.path.join(HERE, "deploy_hosted.py"))
+H = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(H)
+
+SHA, OTHER = "a" * 40, "b" * 40
+SERVER = H.MACHO_ARM64 + os.urandom(2 << 20)
+CERT = {"sourceRepositoryDigest": SHA, "sourceRepositoryRef": "refs/heads/main",
+        "sourceRepositoryURI": "https://github.com/mixpeek/amux", "runnerEnvironment": "github-hosted",
+        "buildSignerURI": "https://github.com/mixpeek/amux/.github/workflows/mac-server.yml@refs/heads/main"}
+
+
+def answer(**over):
+    return json.dumps([{"verificationResult": {"signature": {"certificate": {**CERT, **over}}}}])
+
+
+class FakeGitHub:
+    errors = 0
+
+    def __init__(self, files=None, after=0, conclusion="success", down=False, no_run=False):
+        self.files, self.at, self.conclusion, self.down, self.no_run = files, time.time() + after, conclusion, down, no_run
+
+    def runs(self):
+        if self.down:
+            raise H.Unavailable("github_unreachable", "HTTP 401 after 4 tries")
+        if self.no_run:
+            return []
+        done = time.time() >= self.at
+        return [{"id": 7, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                 "status": "completed" if done else "in_progress", "conclusion": self.conclusion if done else None}]
+
+    def artifact(self, run_id, name):
+        assert name == "amux-server-mac-" + SHA
+        return {"id": 1} if self.files is not None and time.time() >= self.at else None
+
+    def download(self, artifact, dest):
+        with zipfile.ZipFile(dest, "w") as z:
+            for n, b in self.files.items():
+                z.writestr(n, b)
+
+
+def zst(data):
+    return subprocess.run(["zstd", "-qc"], input=data, stdout=subprocess.PIPE, check=True).stdout
+
+
+class Race(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.out = os.path.join(self.d, "hosted", "amux-server")
+        self.cache = os.path.join(self.d, "cache")
+        os.makedirs(os.path.dirname(self.out))
+        os.makedirs(self.cache)
+        self.bin = os.path.join(self.d, "bin")
+        os.makedirs(self.bin)
+        self.path = os.environ["PATH"]
+        os.environ["PATH"] = self.bin + ":" + self.path
+        os.environ["AMUX_DEPLOY_HOSTED_POLL_S"] = "0.2"
+        os.environ["AMUX_DEPLOY_HOSTED_START_S"] = "0.5"
+        self.good = {H.FILE: zst(SERVER), H.BUNDLE: b"{}", H.FACTS: b'{"build_s": 41}'}
+        self.gh_says(0, answer())
+
+    def tearDown(self):
+        os.environ["PATH"] = self.path
+        self.tmp.cleanup()
+
+    def gh_says(self, rc, text):
+        """`gh` as the verifier: also records whether anything was executable when it was asked."""
+        with open(os.path.join(self.bin, "answer"), "w") as f:
+            f.write(text)
+        p = os.path.join(self.bin, "gh")
+        with open(p, "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" >> '%s/gh.args'\n[ -e '%s' ] && touch '%s/early'\ncat '%s/answer'\nexit %d\n"
+                    % (self.d, self.out, self.d, self.bin, rc))
+        os.chmod(p, 0o755)
+
+    def race(self, gh, local="sleep 0.1", head_start=0.0):
+        h = H.Hosted([SHA], self.out, self.cache, gh)
+        buf, t = io.StringIO(), time.time()
+        with redirect_stdout(buf):
+            rc = H.race(h, ["/bin/sh", "-c", local], head_start, SHA)
+        return rc, buf.getvalue(), time.time() - t
+
+    def refused(self, gh, reason):
+        """Refused means: compiled here at once in spite of a long head start, nothing left to run."""
+        rc, log, took = self.race(gh, "touch '%s/local'" % self.d, head_start=60)
+        self.assertEqual(rc, 0, log)
+        self.assertTrue(os.path.exists(self.d + "/local"))
+        self.assertLess(took, 20, log)
+        self.assertIn("source=local", log)
+        self.assertIn("verified=no", log)
+        self.assertIn("hosted=" + reason, log)
+        self.assertFalse(os.path.exists(self.out), "an unverified program was written")
+        self.assertEqual(os.listdir(self.cache), [], "the refused download was kept")
+        return log
+
+    def test_a_verified_file_wins_and_stops_the_local_build(self):
+        pidf = self.d + "/pid"
+        rc, log, took = self.race(FakeGitHub(self.good, after=1),
+                                  "(sleep 300 & echo $! > '%s'; wait) & wait" % pidf)
+        self.assertEqual(rc, 10, log)
+        self.assertLess(took, 25)
+        self.assertTrue(os.access(self.out, os.X_OK))
+        self.assertEqual(open(self.out, "rb").read(), SERVER)
+        self.assertFalse(H.alive(int(open(pidf).read())), "the local build's own child is still running")
+        self.assertRegex(log, r"source=hosted sha=a{40} hosted_sha=a{40} build_s=41 wait_s=\d+ download_s=\d+ "
+                              r"verify_s=\d+ verified=yes .*verdict=deploy_source")
+        self.assertFalse(os.path.exists(self.d + "/early"), "the program was unpacked before it was verified")
+        args = open(self.d + "/gh.args").read()
+        for want in ("--repo mixpeek/amux", "--signer-workflow mixpeek/amux/.github/workflows/mac-server.yml",
+                     "--source-ref refs/heads/main", "--source-digest " + SHA, "--signer-digest " + SHA,
+                     "--deny-self-hosted-runners"):
+            self.assertIn(want, args)
+
+    def test_a_kept_download_is_verified_again(self):
+        self.assertEqual(self.race(FakeGitHub(self.good), "sleep 60", 60)[0], 10)
+        os.unlink(self.out)
+        self.gh_says(1, "")
+        rc, log, _ = self.race(FakeGitHub(self.good), "true", 60)
+        self.assertEqual(rc, 0)
+        self.assertIn("hosted=attestation_refused", log)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_the_local_build_wins_when_it_is_first(self):
+        rc, log, took = self.race(FakeGitHub(self.good, after=60), "sleep 0.3")
+        self.assertEqual(rc, 0)
+        self.assertLess(took, 5)
+        self.assertRegex(log, r"source=local .*verified=no .*hosted=still_building")
+
+    def test_refusals(self):
+        self.gh_says(1, "")
+        log = self.refused(FakeGitHub(self.good), "attestation_refused")
+        self.assertIn("verdict=deploy_hosted_refused", log)
+
+    def test_no_attestation(self):
+        self.refused(FakeGitHub({H.FILE: self.good[H.FILE]}), "attestation_missing")
+        self.assertFalse(os.path.exists(self.d + "/gh.args"))
+        self.refused(FakeGitHub({**self.good, H.BUNDLE: b""}), "attestation_missing")
+
+    def test_gh_passing_the_wrong_thing_is_a_refusal(self):
+        for over in ({"sourceRepositoryDigest": OTHER}, {"sourceRepositoryRef": "refs/heads/land-ci/x"},
+                     {"runnerEnvironment": "self-hosted"}, {"sourceRepositoryURI": "https://github.com/x/amux"},
+                     {"buildSignerURI": CERT["buildSignerURI"].replace("mac-server", "rust")}):
+            self.gh_says(0, answer(**over))
+            self.refused(FakeGitHub(self.good), "attestation_unread")
+        for text in ("[]", "", "ok"):
+            self.gh_says(0, text)
+            self.refused(FakeGitHub(self.good), "attestation_unread")
+
+    def test_an_attested_file_that_is_no_mac_server(self):
+        self.refused(FakeGitHub({**self.good, H.FILE: zst(b"\x7fELF" + os.urandom(2 << 20))}), "not_a_mac_server")
+        self.refused(FakeGitHub({**self.good, H.FILE: b"not zstd"}), "binary_corrupt")
+
+    def test_nothing_hosted_means_the_local_build_starts_at_once(self):
+        self.refused(FakeGitHub(down=True), "github_unreachable")
+        self.refused(FakeGitHub(no_run=True), "no_hosted_build")
+        self.refused(FakeGitHub(conclusion="cancelled"), "hosted_build_cancelled")
+
+    def test_the_head_start_holds_the_local_build(self):
+        rc, log, took = self.race(FakeGitHub(self.good, after=1), "touch '%s/local'" % self.d, head_start=30)
+        self.assertEqual(rc, 10, log)
+        self.assertFalse(os.path.exists(self.d + "/local"))
+
+    def test_a_failed_local_build_waits_for_the_hosted_one(self):
+        self.assertEqual(self.race(FakeGitHub(self.good, after=2), "exit 101")[0], 10)
+        shutil.rmtree(self.cache)
+        os.makedirs(self.cache)
+        rc, log, _ = self.race(FakeGitHub(conclusion="failure"), "exit 101")
+        self.assertEqual(rc, 101)
+        self.assertIn("source=none", log)
+        # 10 means "hosted" to the caller, so a local build that exits 10 cannot say it.
+        self.assertEqual(self.race(FakeGitHub(conclusion="failure"), "exit 10")[0], 1)
+
+    def test_github_reads_are_bounded(self):
+        import threading
+        gh = H.GitHub(threading.Event())
+        gh.pause, gh.token = 0.01, lambda fresh=False: None
+        real, H.API = H.API, "http://127.0.0.1:9"
+        try:
+            with self.assertRaises(H.Unavailable) as e:
+                gh.runs()
+        finally:
+            H.API = real
+        self.assertEqual((e.exception.reason, gh.errors), ("github_unreachable", 4))
+
+
+class WhichCommit(unittest.TestCase):
+    def test_only_commits_with_the_same_compile_inputs(self):
+        with tempfile.TemporaryDirectory() as d:
+            def g(*a):
+                return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            def commit(path, text):
+                os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
+                open(os.path.join(d, path), "w").write(text)
+                g("add", "-A")
+                g("commit", "-qm", path)
+                return g("rev-parse", "HEAD")
+            g("init", "-q")
+            commit("crates/a.rs", "1")
+            server = commit("crates/a.rs", "2")
+            docs = commit("docs/x.md", "1")
+            tip = commit("docs/x.md", "2")
+            self.assertEqual(H.candidates(d, tip, ["skills/a.md"]), [tip, docs, server])
+            skill = commit("skills/a.md", "1")
+            self.assertEqual(H.candidates(d, skill, ["skills/a.md"]), [skill])
+
+
+class Wiring(unittest.TestCase):
+    def block(self, name):
+        s = open(os.path.join(HERE, name)).read()
+        return re.search(r"# BEGIN deploy-hosted-setting[^\n]*\n(.*?)# END deploy-hosted-setting", s, re.S).group(1)
+
+    def test_off_by_default_and_a_head_start_only_when_strained(self):
+        b = self.block("rust-auto-build.sh")
+        self.assertEqual(b, self.block("rust-prebuild.sh"))
+        with tempfile.TemporaryDirectory() as d:
+            env = os.path.join(d, "server.env")
+
+            def ask(strained, text="", **e):
+                open(env, "w").write(text)
+                r = subprocess.run(["bash", "-c", "set -euo pipefail\n%s\nif x=$(deploy_hosted_head_start %s); then echo on $x; "
+                                    "else echo off; fi" % (b, strained)], capture_output=True, text=True,
+                                   env={"PATH": os.environ["PATH"], "HOME": d, "AMUX_SERVER_ENV": env,
+                                        "AMUX_TEST_HOSTED_MAC": "1", **e})
+                return r.stdout.strip() + r.stderr
+            self.assertEqual(ask(1), "off")
+            self.assertEqual(ask(1, "AMUX_DEPLOY_HOSTED=0\n"), "off")
+            self.assertEqual(ask(0, "AMUX_DEPLOY_HOSTED=1\n"), "on 0")
+            self.assertEqual(ask(1, 'AMUX_DEPLOY_HOSTED="1"\n'), "on 420")
+            self.assertEqual(ask(1, "AMUX_DEPLOY_HOSTED=1\nAMUX_DEPLOY_HOSTED_HEADSTART_S=60\n"), "on 60")
+            self.assertEqual(ask(1, "AMUX_DEPLOY_HOSTED=1\n", AMUX_TEST_HOSTED_MAC="0"), "off")
+
+    def test_the_workflow_keeps_its_promises(self):
+        y = open(os.path.join(ROOT, ".github/workflows/mac-server.yml")).read()
+        on = y[y.index("\non:"):y.index("\npermissions:")]
+        self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["push"])
+        self.assertIn("branches: [main]", on)
+        self.assertEqual(set(re.findall(r"runs-on: (.*)", y)), {"ubuntu-24.04-arm", "ubuntu-latest"})
+        for use in re.findall(r"uses: (\S+)", y):
+            self.assertRegex(use, r"@[0-9a-f]{40}$")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        with tempfile.TemporaryDirectory() as g:
+            # The key script asks git for the file list, and the push hook runs this in a
+            # `git archive` copy, which has none: list the copy in a repository beside it.
+            if not os.path.exists(os.path.join(ROOT, ".git")):
+                env.update(GIT_DIR=g, GIT_WORK_TREE=ROOT)
+                subprocess.run(["git", "init", "-q"], env=env, check=True)
+                subprocess.run(["git", "add", "-A", "-f", "."], cwd=ROOT, env=env, check=True, capture_output=True)
+            r = subprocess.run(["node", os.path.join(HERE, "ci-rust-key.mjs"), "--json", "--rustc", "none"], cwd=ROOT,
+                               env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        inc = r.stdout
+        need = {i["path"] for i in json.loads(inc)["includes"] if not i["path"].startswith("crates/")}
+        have = set(re.findall(r"^      - '([^']+)'", on, re.M))
+        self.assertEqual(need - have, set(), "the compile reads these and mac-server.yml does not start on them")
+        self.assertLessEqual({"crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**"}, have)
+
+
+if __name__ == "__main__":
+    unittest.main(warnings="ignore")

@@ -1,0 +1,13 @@
+--- !tapi-tbd
+# Written by hand for amux. It holds only the names of the three iconv functions, so a
+# Linux linker can satisfy the standard library's -liconv. Nothing here comes from
+# Apple: no SDK file was downloaded, copied or read to make it.
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libiconv.2.dylib'
+current-version: 7
+compatibility-version: 7
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _iconv, _iconv_close, _iconv_open ]
+...

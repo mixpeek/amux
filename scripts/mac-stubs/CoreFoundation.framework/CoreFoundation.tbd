@@ -1,0 +1,15 @@
+--- !tapi-tbd
+# Written by hand for amux. It holds only the names of the seven functions amux-server
+# calls (its time zone lookup), so a Linux linker can record where macOS keeps them.
+# Nothing here comes from Apple: no SDK file was downloaded, copied or read to make it.
+# A new name is added when the link in mac-server.yml says "undefined symbol".
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
+current-version: 1
+compatibility-version: 150
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _CFRelease, _CFStringGetBytes, _CFStringGetCStringPtr, _CFStringGetLength,
+               _CFTimeZoneCopySystem, _CFTimeZoneGetName, _CFTimeZoneResetSystem ]
+...

@@ -1,0 +1,158 @@
+name: mac-server
+# The Mac's server binary, built by GitHub from main and attested, so the Mac need not
+# compile it (owner, MSG-166772: tonight's deploys compiled for 1,944 to 2,692 s there,
+# its disk being saturated). scripts/deploy_hosted.py fetches it beside the local build.
+#
+# TRUST. The Mac installs this file only when GitHub's attestation says: this repository,
+# this workflow, refs/heads/main, that exact commit, a GitHub-hosted machine. So:
+#  - It runs on a push to main and on nothing else, on GitHub's own machine. Never move it
+#    to a land runner: those compile unlanded changes on volumes that persist.
+#  - What it reuses between runs is attested by this same workflow and checked before it is
+#    unpacked. Any job on main may write a cache under any key, so a key proves nothing.
+#  - The tools it downloads and the actions it runs are pinned by hash.
+#
+# No Apple SDK: the two files in scripts/mac-stubs hold function names written by hand.
+on:
+  push:
+    branches: [main]
+    # Every file the compile reads, as the Mac's builder counts them (scripts/ci-rust-key.mjs
+    # lists the ones outside crates/). scripts/test-deploy-hosted.py fails when one is missing.
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'amux'
+      - 'boundaries.toml'
+      - 'browser-methods.toml'
+      - 'docs/agents.md'
+      - 'docs/spec/workspace-organization.md'
+      - 'frustrations-archive.md'
+      - 'frustrations.md'
+      - 'scripts/browser-agents/opagent-v1.mjs'
+      - 'scripts/browser-route-driver.mjs'
+      - 'scripts/cargo-target-guard.py'
+      - 'scripts/cicd_opportunities.py'
+      - 'scripts/git-hooks/git-shared-guard.py'
+      - 'scripts/git-hooks/pre-push'
+      - 'scripts/hooks/boundary-guard.py'
+      - 'scripts/hooks/hook-report.sh'
+      - 'scripts/hooks/install-claude-status-hooks.py'
+      - 'scripts/hooks/large-read-guard.py'
+      - 'scripts/hooks/native-status.py'
+      - 'scripts/host-analysis.sh'
+      - 'scripts/photos/import_photos.py'
+      - 'scripts/photos/people.py'
+      - 'scripts/provider-usage-gemini.mjs'
+      - 'scripts/shims/docker-vm-shim.sh'
+      - 'scripts/shims/pkill-guard-shim.sh'
+      - 'scripts/shims/tmux-fleet-shim.sh'
+      - 'scripts/tenant-gate.sh'
+      - 'scripts/worker-priority-cases.json'
+      - 'skills/amux-contribute.md'
+      - 'skills/amux-publish.md'
+      - 'skills/big-goal.md'
+      - 'skills/codex.md'
+      - 'skills/compliance.md'
+      - 'skills/e2e-test.md'
+      - 'skills/goal-accelerator.md'
+      - 'skills/google-notebook.md'
+      - 'skills/imessage.md'
+      - 'skills/iterate.md'
+      - 'skills/muse.md'
+      - 'skills/pr-merge.md'
+      - 'skills/signatures.md'
+      - 'skills/slop.md'
+      - 'skills/socratic-tutor.md'
+      - 'skills/worker-audit.md'
+      - 'tools/registry.json'
+      - 'scripts/mac-stubs/**'
+      - '.github/workflows/mac-server.yml'
+permissions: {}
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.repository == 'mixpeek/amux'
+    # Free like ubuntu-latest, and it compiles a one-line change in a median 156 s against
+    # 227 s there (runs 51888329189, four edits each).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    # Only the newest commit's file is wanted.
+    concurrency:
+      group: mac-server-main
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_INCREMENTAL: '1'
+      CARGO_TERM_COLOR: never
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 200
+          filter: blob:none
+      - name: Start
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Restore the last build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/warm
+          key: mac-server-${{ github.sha }}
+          restore-keys: mac-server-
+      - name: Unpack it, if this workflow made it on main
+        run: scripts/mac-server-build.sh unpack "$RUNNER_TEMP/warm"
+      - name: Build
+        run: scripts/mac-server-build.sh build "$RUNNER_TEMP/out"
+      - name: Attest the server
+        id: server
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/out/amux-server.zst
+      - name: Put the attestation beside it
+        env:
+          BUNDLE: ${{ steps.server.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/out/attestation.jsonl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: amux-server-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      # From here on the Mac already has its file.
+      - name: Pack this build for the next one
+        run: scripts/mac-server-build.sh pack "$RUNNER_TEMP/warm"
+      - name: Attest what the next build will reuse
+        id: warm
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/warm/target.tar.zst
+      - name: Put that attestation beside it
+        env:
+          BUNDLE: ${{ steps.warm.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/warm/attestation.jsonl"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/warm
+          key: mac-server-${{ github.sha }}
+  # The repository's caches share 10 GB with every other workflow, oldest out first, so only
+  # the newest of these is kept. Its own job: the build holds no right to delete anything.
+  prune:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=mac-server-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][] | .id' | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "deleted cache $id"
+          done

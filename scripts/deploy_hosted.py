@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""Install what GitHub built from this commit, or what this Mac compiles: whichever is ready first.
+
+    deploy_hosted.py race --repo <checkout> --sha <40 hex> --out <file> [--includes <file>]
+                          [--head-start <s>] -- <the local build command...>
+
+.github/workflows/mac-server.yml builds every main commit that changes the server for
+aarch64-apple-darwin on a GitHub-hosted Linux machine and attests the file. This fetches it
+while the local build runs. Exit 0: the local build won (or was all there was). Exit 10: the
+hosted file won, is verified and is at --out, and the local build was stopped. Any other
+exit is the local build's own.
+
+WHAT IS TRUSTED. Only an attestation GitHub signed for: this repository, that workflow at
+that commit, refs/heads/main, the exact commit asked for, on a GitHub-hosted machine
+(VERIFY below; constants, never settings). It is checked on the compressed download, before
+that is unpacked, and the program is executable only after. Every other answer, a missing or
+unreadable attestation included, deletes the download and compiles here.
+
+WHICH COMMIT. The checkout's commit is often a docs commit on top of the one that changed the
+server. `candidates` walks back while every file the compile reads is identical, by git, so an
+older commit's file is taken only when it is the same program. Its attestation must name that
+commit exactly.
+
+GitHub answers 401 and times out at times, so each read is retried a few times and then the
+hosted side gives up; the local build never waits on it past the head start.
+One line per deploy: verdict=deploy_source.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+import datetime as dt
+
+REPO = "mixpeek/amux"
+WORKFLOW = "mac-server.yml"
+REF = "refs/heads/main"
+FILE, BUNDLE, FACTS = "amux-server.zst", "attestation.jsonl", "facts.json"
+CAPS = {FILE: 300 << 20, BUNDLE: 4 << 20, FACTS: 64 << 10}
+MAX_BINARY = 1 << 30
+MACHO_ARM64 = bytes.fromhex("cffaedfe0c000001")
+INPUTS = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo"]
+API = "https://api.github.com"
+
+
+def env_s(name, default):
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return float(default)
+
+
+class Refused(Exception):
+    """The file must not be used. `reason` is the word in the log line."""
+
+    def __init__(self, reason, detail=""):
+        super().__init__(detail or reason)
+        self.reason, self.detail = reason, detail
+
+
+class Unavailable(Exception):
+    """GitHub could not be read, or has no file for this commit."""
+
+    def __init__(self, reason, detail=""):
+        super().__init__(detail or reason)
+        self.reason, self.detail = reason, detail
+
+
+def say(text):
+    print("== " + text, flush=True)
+
+
+# ---- which commit ---------------------------------------------------------------------
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=60)
+
+
+def candidates(repo, sha, includes, depth=40):
+    """`sha` and the first-parent ancestors that compile to the same program."""
+    paths = INPUTS + includes
+    log = git(repo, "rev-list", "--first-parent", "-n", str(depth), sha)
+    out = []
+    for c in log.stdout.split():
+        if c != sha and git(repo, "diff", "--quiet", c, sha, "--", *paths).returncode != 0:
+            break
+        out.append(c)
+    return out or [sha]
+
+
+# ---- GitHub ----------------------------------------------------------------------------
+
+class NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """An artifact download redirects to blob storage, which must not see the token."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.headers.pop("Authorization", None)
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+class GitHub:
+    tries, pause = 4, 3.0
+
+    def __init__(self, stop):
+        self.stop, self.errors, self._token, self._until = stop, 0, None, 0
+
+    def token(self, fresh=False):
+        if fresh or not self._token or time.time() > self._until:
+            helper = os.path.expanduser("~/.amux/github-app/get-token.sh")
+            self._token = None
+            if os.path.exists(helper):
+                try:
+                    r = subprocess.run([helper, "--min-remaining", "300"], capture_output=True, text=True,
+                                       timeout=30, env={**os.environ, "GH_TOKEN": ""})
+                    m = re.search(r"^export GH_TOKEN=['\"]?([^'\"\s]+)", r.stdout, re.M)
+                    self._token = m.group(1) if m else None
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            self._until = time.time() + 240
+        return self._token
+
+    def open(self, url):
+        last = ""
+        for n in range(self.tries):
+            if self.stop.is_set():
+                raise Unavailable("stopped")
+            req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                       "User-Agent": "deploy-fetch"})
+            tok = self.token(fresh=n > 0 and "401" in last)
+            if tok:
+                req.add_header("Authorization", "Bearer " + tok)
+            try:
+                return urllib.request.build_opener(NoAuthOnRedirect).open(req, timeout=20)
+            except urllib.error.HTTPError as e:
+                last = "HTTP %d" % e.code
+                if e.code in (404, 410):
+                    raise Unavailable("not_found", last)
+            except (OSError, urllib.error.URLError) as e:
+                last = type(e).__name__
+            self.errors += 1
+            self.stop.wait(self.pause * (n + 1))
+        raise Unavailable("github_unreachable", "%s after %d tries" % (last, self.tries))
+
+    def json(self, path):
+        for n in range(self.tries):
+            try:
+                with self.open(API + path) as r:
+                    return json.load(r)
+            except (OSError, ValueError) as e:
+                self.errors += 1
+                if n == self.tries - 1:
+                    raise Unavailable("github_unreadable", type(e).__name__)
+                self.stop.wait(self.pause)
+
+    def runs(self):
+        return self.json("/repos/%s/actions/workflows/%s/runs?branch=main&event=push&per_page=30"
+                         % (REPO, WORKFLOW)).get("workflow_runs", [])
+
+    def artifact(self, run_id, name):
+        for a in self.json("/repos/%s/actions/runs/%d/artifacts?per_page=20" % (REPO, run_id)).get("artifacts", []):
+            if a.get("name") == name and not a.get("expired"):
+                return a
+        return None
+
+    def download(self, artifact, dest):
+        for n in range(self.tries):
+            try:
+                with self.open(API + "/repos/%s/actions/artifacts/%d/zip" % (REPO, artifact["id"])) as r, \
+                        open(dest, "wb") as f:
+                    got = 0
+                    while True:
+                        if self.stop.is_set():
+                            raise Unavailable("stopped")
+                        b = r.read(1 << 20)
+                        if not b:
+                            break
+                        got += len(b)
+                        if got > sum(CAPS.values()):
+                            raise Refused("download_too_large")
+                        f.write(b)
+                    want = r.headers.get("Content-Length")
+                    if want and int(want) != got:
+                        raise OSError("short read")
+                    return
+            except OSError as e:
+                self.errors += 1
+                if n == self.tries - 1:
+                    raise Unavailable("download_failed", type(e).__name__)
+                self.stop.wait(self.pause * (n + 1))
+
+
+# ---- trust -----------------------------------------------------------------------------
+
+def unpack_zip(zip_path, dest):
+    """Exactly the three expected names, each under its cap. A missing attestation is a refusal."""
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            names = set(z.namelist())
+            for name, cap in CAPS.items():
+                if name not in names:
+                    if name == BUNDLE:
+                        raise Refused("attestation_missing", "the download carries no attestation")
+                    if name == FACTS:
+                        continue
+                    raise Refused("file_missing", "the download carries no %s" % name)
+                if z.getinfo(name).file_size > cap:
+                    raise Refused("file_too_large", name)
+                with z.open(name) as src, open(os.path.join(dest, name), "wb") as out:
+                    shutil.copyfileobj(src, out)
+    except zipfile.BadZipFile:
+        raise Refused("download_corrupt", "not a zip")
+
+
+def verify_command(path, bundle, sha):
+    return ["gh", "attestation", "verify", path, "--bundle", bundle, "--repo", REPO,
+            "--signer-workflow", "%s/.github/workflows/%s" % (REPO, WORKFLOW),
+            "--signer-digest", sha, "--source-ref", REF, "--source-digest", sha,
+            "--deny-self-hosted-runners", "--format", "json"]
+
+
+def verify(path, bundle, sha):
+    if not (os.path.isfile(bundle) and os.path.getsize(bundle)):
+        raise Refused("attestation_missing", "no attestation beside the file")
+    try:
+        r = subprocess.run(verify_command(path, bundle, sha), capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Refused("verifier_unavailable", type(e).__name__)
+    if r.returncode != 0:
+        raise Refused("attestation_refused", " ".join((r.stderr or r.stdout).split())[-300:])
+    # Exit 0 is the verdict; the same facts are read back, so a gh that ignored a flag it
+    # does not know, or matched nothing, is a refusal and never a pass.
+    try:
+        got = json.loads(r.stdout)
+        certs = [g["verificationResult"]["signature"]["certificate"] for g in got]
+        ok = certs and all(c["sourceRepositoryDigest"] == sha and c["sourceRepositoryRef"] == REF
+                           and c["sourceRepositoryURI"] == "https://github.com/" + REPO
+                           and c["runnerEnvironment"] == "github-hosted"
+                           and c["buildSignerURI"] == "https://github.com/%s/.github/workflows/%s@%s"
+                           % (REPO, WORKFLOW, REF) for c in certs)
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise Refused("attestation_unread", "gh passed it, but its answer does not name this commit on main")
+
+
+def unpack_binary(path, out):
+    """After verify only. Written unexecutable, checked, then made executable."""
+    fd, tmp = tempfile.mkstemp(prefix=".hosted.", dir=os.path.dirname(out))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            p = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            size, head = 0, b""
+            while True:
+                b = p.stdout.read(1 << 20)
+                if not b:
+                    break
+                head = head or b[:8]
+                size += len(b)
+                if size > MAX_BINARY:
+                    p.kill()
+                    raise Refused("binary_too_large")
+                f.write(b)
+            if p.wait() != 0:
+                raise Refused("binary_corrupt", "zstd exit %d" % p.returncode)
+        if size <= 1 << 20 or head != MACHO_ARM64:
+            raise Refused("not_a_mac_server", "%d bytes, starts %s" % (size, head.hex()))
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, out)
+        return size
+    except OSError as e:
+        raise Refused("unpack_failed", str(e)[:200])
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+# ---- the hosted side -------------------------------------------------------------------
+
+class Hosted(threading.Thread):
+    """state: waiting, then `ready` or `out` (with reason). Facts go in the log line."""
+
+    def __init__(self, shas, out, cache, gh=None):
+        super().__init__(daemon=True)
+        self.stop = threading.Event()
+        self.over = threading.Event()
+        self.shas, self.out, self.cache = shas, out, cache
+        self.gh = gh or GitHub(self.stop)
+        self.ready, self.reason, self.detail = False, "", ""
+        self.sha, self.run_id, self.created = "", 0, 0.0
+        self.build_s = self.download_s = self.verify_s = None
+        self.t0 = time.time()
+        self.wait_s = None
+
+    def run(self):
+        try:
+            self.fetch()
+            self.ready = True
+        except (Refused, Unavailable) as e:
+            self.reason, self.detail = e.reason, e.detail
+        except Exception as e:  # a bug here must not cost the deploy its local build
+            self.reason, self.detail = "fetch_error", "%s: %s" % (type(e).__name__, str(e)[:200])
+        finally:
+            if self.wait_s is None:
+                self.wait_s = time.time() - self.t0
+            self.over.set()
+
+    def fetch(self):
+        for sha in self.shas:       # a prebuild already downloaded it
+            d = os.path.join(self.cache, sha)
+            if os.path.isfile(os.path.join(d, FILE)):
+                self.sha, self.wait_s, self.download_s = sha, 0.0, 0.0
+                return self.accept(d, sha)
+        run, art = self.await_run()
+        self.wait_s = time.time() - self.t0
+        self.sha, self.run_id = run["head_sha"], run["id"]
+        d = os.path.join(self.cache, self.sha)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, mode=0o700)
+        try:
+            t = time.time()
+            self.gh.download(art, os.path.join(d, "a.zip"))
+            unpack_zip(os.path.join(d, "a.zip"), d)
+            os.unlink(os.path.join(d, "a.zip"))
+            self.download_s = time.time() - t
+        except (Refused, Unavailable):
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        self.accept(d, self.sha)
+        self.prune()
+
+    def accept(self, d, sha):
+        t = time.time()
+        try:
+            verify(os.path.join(d, FILE), os.path.join(d, BUNDLE), sha)
+            unpack_binary(os.path.join(d, FILE), self.out)
+        except Refused:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        self.verify_s = time.time() - t
+        try:                         # said by the build, used for the log line only
+            self.build_s = int(json.load(open(os.path.join(d, FACTS)))["build_s"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def await_run(self):
+        """The newest run for one of our commits that has its file, waiting while one is building."""
+        poll, grace = env_s("AMUX_DEPLOY_HOSTED_POLL_S", 15), env_s("AMUX_DEPLOY_HOSTED_START_S", 90)
+        limit = env_s("AMUX_DEPLOY_HOSTED_MAX_S", 1800)
+        while True:
+            mine = [r for r in self.gh.runs() if r.get("head_sha") in self.shas and r.get("head_branch") == "main"
+                    and r.get("event") == "push"]
+            live = False
+            for r in sorted(mine, key=lambda r: r["created_at"], reverse=True):
+                self.created = dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).timestamp()
+                art = self.gh.artifact(r["id"], "amux-server-mac-" + r["head_sha"])
+                if art:
+                    return r, art
+                live = live or r["status"] != "completed"
+            waited = time.time() - self.t0
+            if not live and mine:
+                raise Unavailable("hosted_build_" + str(mine[0].get("conclusion") or "ended"), "run %d" % mine[0]["id"])
+            if not mine and waited >= grace:
+                raise Unavailable("no_hosted_build", "no run for this commit after %ds" % waited)
+            if waited >= limit:
+                raise Unavailable("hosted_build_slow", "not ready after %ds" % waited)
+            if self.stop.wait(poll):
+                raise Unavailable("stopped")
+
+    def prune(self, keep=3):
+        try:
+            ds = [os.path.join(self.cache, n) for n in os.listdir(self.cache) if re.fullmatch("[0-9a-f]{40}", n)]
+            for d in sorted(ds, key=os.path.getmtime, reverse=True)[keep:]:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+# ---- the local side --------------------------------------------------------------------
+
+def descendants(pid):
+    kids = {}
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout
+    for line in ps.splitlines():
+        p, pp = line.split()
+        kids.setdefault(int(pp), []).append(int(p))
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += kids.get(p, [])
+    return out
+
+
+def stop_tree(proc, grace=10):
+    """Only this build's own processes: it, and what it started."""
+    pids = descendants(proc.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for p in pids:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            continue
+        pids = [p for p in pids if p != proc.pid and alive(p)]
+        if not pids:
+            return
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def race(hosted, command, head_start, sha):
+    t0, local, local_t0, rc = time.time(), None, None, None
+    hosted.start()
+
+    def on_term(*_):
+        hosted.stop.set()
+        if local and local.poll() is None:
+            stop_tree(local)
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, on_term)
+
+    while True:
+        if hosted.over.is_set() and hosted.ready:
+            if local and local.poll() is None:
+                stop_tree(local)
+            return report(hosted, "hosted", 10, local_t0, t0, sha)
+        if local is None:
+            # From the push when that is known: a head start already used up is not given twice.
+            begin = min(t0, hosted.created or t0) + head_start
+            if hosted.over.is_set() or time.time() >= begin:
+                local_t0 = time.time()
+                local = subprocess.Popen(command)
+        elif rc is None and local.poll() is not None:
+            rc = local.returncode
+            if rc == 0:
+                hosted.stop.set()
+                return report(hosted, "local", 0, local_t0, t0, sha)
+            say("deploy local build failed rc=%d; %s verdict=deploy_local_failed"
+                % (rc, "nothing hosted either" if hosted.over.is_set() else "the hosted build may still arrive"))
+        if rc is not None and hosted.over.is_set() and not hosted.ready:
+            return report(hosted, "none", rc if rc > 0 and rc != 10 else 1, local_t0, t0, sha)
+        time.sleep(0.5)
+
+
+def report(h, source, code, local_t0, t0, sha):
+    n = lambda v: "unmeasured" if v is None else "%d" % round(v)
+    now = time.time()
+    build = h.build_s if source == "hosted" else (now - local_t0 if local_t0 else None)
+    if h.reason in ("attestation_missing", "attestation_refused", "attestation_unread", "verifier_unavailable",
+                    "binary_corrupt", "not_a_mac_server", "download_corrupt", "file_missing", "unpack_failed",
+                    "download_too_large", "file_too_large", "binary_too_large"):
+        say("WARN hosted server for %s refused: %s (%s); download deleted, compiled here instead "
+            "verdict=deploy_hosted_refused" % (h.sha or sha, h.reason, h.detail))
+    say("deploy source=%s sha=%s hosted_sha=%s build_s=%s wait_s=%s download_s=%s verify_s=%s verified=%s "
+        "local_started_after_s=%s hosted=%s github_errors=%d run=%d verdict=deploy_source"
+        % (source, sha, h.sha or "none", n(build), n(h.wait_s if h.wait_s is not None else now - h.t0),
+           n(h.download_s), n(h.verify_s), "yes" if h.ready else "no",
+           n(local_t0 - t0 if local_t0 else None), h.reason or ("ready" if h.ready else "still_building"),
+           getattr(h.gh, "errors", 0), h.run_id))
+    if h.detail and h.reason and source != "hosted":
+        say("deploy hosted detail: %s" % h.detail)
+    return code
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("race")
+    r.add_argument("--repo", required=True)
+    r.add_argument("--sha", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--includes", default="")
+    r.add_argument("--head-start", type=float, default=0)
+    r.add_argument("command", nargs=argparse.REMAINDER)
+    a = ap.parse_args(argv)
+    command = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not re.fullmatch("[0-9a-f]{40}", a.sha) or not command:
+        ap.error("--sha is 40 hex digits and a build command follows --")
+    inc = []
+    if a.includes and os.path.isfile(a.includes):
+        inc = [l.strip() for l in open(a.includes) if l.strip()]
+    shas = candidates(a.repo, a.sha, inc) if inc else [a.sha]
+    cache = os.environ.get("AMUX_DEPLOY_HOSTED_DIR") or os.path.expanduser("~/.amux/hosted-server")
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    return race(Hosted(shas, a.out, cache), command, a.head_start, a.sha)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

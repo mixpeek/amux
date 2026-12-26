@@ -89,6 +89,31 @@ record_deploy_latency() { # <sha> <from_push_s> <kind: restamp|compiled|prebuilt
     >> "${AMUX_DEPLOY_LATENCY_LOG:-$HOME/.amux/deploy-latency.jsonl}" 2>/dev/null || true
 }
 
+# BEGIN deploy-hosted-setting (the same block is in rust-prebuild.sh; test-deploy-hosted.py compares them)
+# THE HOSTED BUILD (scripts/deploy_hosted.py, .github/workflows/mac-server.yml). Off unless
+# AMUX_DEPLOY_HOSTED=1, in the environment or in server.env (read here because the installed
+# launcher passes on only the keys it knows). Prints the head start in seconds and returns 0
+# when this Mac may use it: none on a quiet Mac, where the local compile starts at once as it
+# always did; AMUX_DEPLOY_HOSTED_HEADSTART_S (420) counted from the push on a strained one.
+deploy_hosted_head_start() { # <1 when the host is strained>
+  local k v f="${AMUX_SERVER_ENV:-$HOME/.amux/server.env}" on="${AMUX_DEPLOY_HOSTED:-}" hs="${AMUX_DEPLOY_HOSTED_HEADSTART_S:-}"
+  if [ -r "$f" ]; then
+    while IFS='=' read -r k v; do
+      v="${v%\"}"; v="${v#\"}"
+      case "$k" in
+        AMUX_DEPLOY_HOSTED) on="${on:-$v}" ;;
+        AMUX_DEPLOY_HOSTED_HEADSTART_S) hs="${hs:-$v}" ;;
+      esac
+    done < <(grep -E '^AMUX_DEPLOY_HOSTED(_HEADSTART_S)?=' "$f" 2>/dev/null || true)
+  fi
+  [ "$on" = 1 ] || return 1
+  [ "${AMUX_TEST_HOSTED_MAC:-$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)}" = 1 ] || return 1
+  case "$hs" in ''|*[!0-9]*) hs=420 ;; esac
+  [ "${1:-0}" = 1 ] || hs=0
+  echo "$hs"
+}
+# END deploy-hosted-setting
+
 wait_live_identity() {
   local sha="$1" limit="$2" hold="${AMUX_ADOPT_SHELL_DEFER_MAX_S:-0}" said=0 runs="" released=0
   local grace="${AMUX_ADOPT_POST_HOLD_GRACE_S:-120}"
@@ -1226,6 +1251,7 @@ fi
   DEPLOY_LOAD1="${AMUX_TEST_LOAD1:-$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)}"
   DEPLOY_CORES="${AMUX_TEST_CORES:-$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
   if awk -v l="${DEPLOY_LOAD1:-0}" -v c="${DEPLOY_CORES:-1}" -v t="${DEPLOY_STRAINED_AT:-1.5}" 'BEGIN{exit !(c>0 && t>0 && l/c >= t)}'; then
+    DEPLOY_STRAINED=1
     DEPLOY_NICE_WAS="$DEPLOY_NICE"; DEPLOY_JOBS_WAS="$DEPLOY_JOBS"
     [ "${DEPLOY_NICE:-0}" -lt 10 ] 2>/dev/null && DEPLOY_NICE=10
     HALF=$(( ${DEPLOY_CORES:-2} / 2 )); [ "$HALF" -lt 2 ] && HALF=2
@@ -1285,6 +1311,22 @@ fi
         BUILD_OK=1
       fi
     fi
+  elif HOSTED_HEAD_START=$(deploy_hosted_head_start "${DEPLOY_STRAINED:-0}"); then
+    # What GitHub built from this commit, or what is compiled here: whichever is ready
+    # first. Exit 10 is a hosted file whose attestation was checked; it then takes the
+    # same install, signing, health check and rollback as a compiled one.
+    _inc="$BUILD_OUT.includes"; compile_includes "$built_sha" > "$_inc" 2>/dev/null || : > "$_inc"
+    _rc=0
+    (cd "$WORK" && CARGO_TARGET_DIR="$DEPLOY_TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$DEPLOY_JOBS" \
+      python3 "$REPO/scripts/deploy_hosted.py" race --repo "$REPO" --sha "$built_sha" --includes "$_inc" \
+        --head-start "$HOSTED_HEAD_START" --out "$DEPLOY_TARGET/hosted/amux-server" -- \
+        env AMUX_CARGO_DEPLOY_TURN=1 nice -n "$DEPLOY_NICE" "$REPO/scripts/safe-cargo.sh" build --profile deploy -p amux-server) > "$BUILD_OUT" 2>&1 || _rc=$?
+    rm -f "$_inc"
+    case "$_rc" in
+      0) BUILD_OK=1 ;;
+      10) BUILD_OK=1; BUILT_BIN="$DEPLOY_TARGET/hosted/amux-server"; DEPLOY_KIND=prebuilt ;;
+    esac
+    grep -aE '^== .*verdict=deploy_|^== deploy hosted detail' "$BUILD_OUT" || true
   else
     if (cd "$WORK" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$DEPLOY_TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$DEPLOY_JOBS" nice -n "$DEPLOY_NICE" "$REPO/scripts/safe-cargo.sh" build --profile deploy -p amux-server) > "$BUILD_OUT" 2>&1; then
       BUILD_OK=1

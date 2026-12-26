@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The steps of .github/workflows/mac-server.yml that are more than an action call.
+#
+#   mac-server-build.sh unpack <dir>   reuse the last build in <dir>, if this workflow made it on main
+#   mac-server-build.sh build  <dir>   build the Mac server; <dir>/amux-server.zst and facts.json
+#   mac-server-build.sh pack   <dir>   this build, for the next run
+#
+# Runs on a GitHub-hosted arm64 Linux machine (the pins below are its wheels). No Apple SDK is used (scripts/mac-stubs).
+set -euo pipefail
+VERB="${1:?unpack, build or pack}"; DIR="${2:?directory}"
+TARGET=aarch64-apple-darwin
+KEEP="target/$TARGET/deploy target/release target/deploy target/.rustc_info.json target/built-from"
+say() { echo "mac-server: $*"; }
+
+case "$VERB" in
+  unpack)
+    if [ ! -s "$DIR/target.tar.zst" ]; then say "nothing to reuse; this build is cold verdict=mac_server_cold"; exit 0; fi
+    t=$(date +%s)
+    # The same workflow, on main, on a GitHub-hosted machine. Its commit is an older one, so
+    # that alone is not pinned; the archive is checked before anything reads it.
+    if ! gh attestation verify "$DIR/target.tar.zst" --bundle "$DIR/attestation.jsonl" --repo "$GITHUB_REPOSITORY" \
+         --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/mac-server.yml" --source-ref refs/heads/main \
+         --deny-self-hosted-runners > /dev/null; then
+      rm -rf -- "${DIR:?}"
+      say "WARN the cached build is not attested by this workflow on main; deleted, building cold verdict=mac_server_cache_refused"
+      exit 0
+    fi
+    tar -I 'zstd -T0' -xf "$DIR/target.tar.zst"
+    rm -rf -- "${DIR:?}"
+    # cargo compares file times. A checkout stamps every file now, which would rebuild all of
+    # our crates: give every file one old time, then stamp whole crates that changed since the
+    # cached commit (whole, because rust-embed cannot see a file that was added).
+    from=$(cat target/built-from 2>/dev/null || true)
+    if [ -n "$from" ] && git cat-file -e "$from^{commit}" 2>/dev/null; then
+      git ls-files -z | xargs -0 touch -h -d 2020-01-01
+      changed=$(git diff --name-only --no-renames "$from" HEAD)
+      printf '%s\n' "$changed" | sed -n 's|^\(crates/[^/]*\)/.*|\1|p' | sort -u | while read -r c; do
+        if [ -d "$c" ]; then git ls-files -z -- "$c" | xargs -0 touch -h; fi
+      done
+      printf '%s\n' "$changed" | while read -r f; do if [ -e "$f" ]; then touch -h -- "$f"; fi; done
+      say "reusing the build of $from ($(printf '%s\n' "$changed" | grep -c .) files changed since) in $(( $(date +%s) - t ))s verdict=mac_server_warm"
+    else
+      say "the cached build's commit '${from:-unknown}' is not in the last 200; every crate of ours is rebuilt verdict=mac_server_warm_unknown_base"
+    fi ;;
+  build)
+    mkdir -p "$DIR"
+    sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+    cat > "$DIR.pins" <<'PINS'
+ziglang==0.17.1 --hash=sha256:b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e
+cargo-zigbuild==0.25.1 --hash=sha256:1d6647f41e8557538f15504031eb1029ca61b7e6d892dcadb01bb03a15a3abd2
+PINS
+    python3 -m venv "$DIR.venv"
+    "$DIR.venv/bin/pip" install -q --disable-pip-version-check --no-deps --only-binary :all: --require-hashes -r "$DIR.pins"
+    export PATH="$DIR.venv/bin:$PATH"
+    # The pinned compiler and the target only: rust-toolchain.toml also lists clippy, rustfmt.
+    # Once more from nothing when it fails: rustup refused a half-installed toolchain on one
+    # of the first two arm64 runs ("detected conflict: bin/cargo-clippy", run 51894761745).
+    RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml); export RUSTUP_TOOLCHAIN
+    [ -n "$RUSTUP_TOOLCHAIN" ] || { say "rust-toolchain.toml names no channel"; exit 1; }
+    toolchain() { rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update; }
+    if ! toolchain; then
+      say "WARN rustup failed; installing $RUSTUP_TOOLCHAIN again from nothing verdict=mac_server_rustup_retry"
+      rustup toolchain uninstall "$RUSTUP_TOOLCHAIN" || true
+      toolchain
+    fi
+    t=$(date +%s); say "tools ready $(( t - ${T0:-t} ))s after the start"
+    S="$PWD/scripts/mac-stubs"
+    export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Clink-arg=-F$S -Clink-arg=-L$S"
+    unset SDKROOT GH_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+    cargo zigbuild --locked --target "$TARGET" --profile deploy -p amux-server
+    built=$(( $(date +%s) - t ))
+    git rev-parse HEAD > target/built-from
+    B="target/$TARGET/deploy/amux-server"
+    [ "$(head -c 8 "$B" | od -An -tx1 | tr -d ' \n')" = cffaedfe0c000001 ] || { say "$B is not an arm64 Mac program"; exit 1; }
+    zstd -q -T0 -6 -f "$B" -o "$DIR/amux-server.zst"
+    printf '{"sha":"%s","build_s":%d,"job_s":%d,"bytes":%d}\n' "$(git rev-parse HEAD)" "$built" \
+      "$(( $(date +%s) - ${T0:-t} ))" "$(stat -c %s "$B")" | tee "$DIR/facts.json"
+    say "built in ${built}s, $(stat -c %s "$DIR/amux-server.zst") bytes to send verdict=mac_server_built" ;;
+  pack)
+    rm -rf -- "${DIR:?}"; mkdir -p "$DIR"
+    # Only the newest incremental tree of each crate: cargo keeps the superseded ones.
+    for d in target/*/deploy/incremental/* target/deploy/incremental/*; do
+      [ -d "$d" ] || continue
+      ls -1dt "$d"/s-* 2>/dev/null | grep -v '\.lock$' | tail -n +2 | while read -r old; do rm -rf -- "$old"; done
+    done
+    have=(); for p in $KEEP; do if [ -e "$p" ]; then have+=("$p"); fi; done
+    tar -I 'zstd -T0 -3' -cf "$DIR/target.tar.zst" "${have[@]}"
+    say "packed $(du -sm target | cut -f1) MB into $(stat -c %s "$DIR/target.tar.zst") bytes verdict=mac_server_packed" ;;
+  *) echo "unknown verb $VERB" >&2; exit 2 ;;
+esac

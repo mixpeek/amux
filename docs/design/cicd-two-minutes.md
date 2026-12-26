@@ -169,6 +169,33 @@ Moving main's per-push work off that pool is what makes two minutes reachable at
 | Z9 | A check in checks.yml (scripts/ci-self-hosted-guard.py) fails when any job that can run on `amux-main` is reachable from `pull_request`, `pull_request_target` or `workflow_run`, so the runner's safety is enforced, not remembered. | none on time | a mutation that adds `pull_request` to such a workflow turns checks red |
 | Z7 | Rollback stays as it is: an unhealthy build rolls back on the host (AMUX_ACTIVATION_ROLLBACK); a red verdict files the CI-red card. A revert of someone's commit stays a human call. | | |
 
+### The Mac installs what GitHub built (2026-12-26, off until AMUX_DEPLOY_HOSTED=1)
+
+`.github/workflows/mac-server.yml` builds every main commit that changes the server for
+aarch64-apple-darwin on GitHub's own Linux machine (cargo-zigbuild, zig, no Apple SDK: the two
+files in `scripts/mac-stubs` hold function names written by hand). `scripts/deploy_hosted.py`
+fetches it beside the local build and the first one ready is installed.
+
+- **Who can make the file.** Only that workflow on `refs/heads/main`. GitHub signs an
+  attestation naming the repository, the workflow, the ref, the commit and the kind of machine.
+  Whoever can land on main can ship code this way, exactly as they can today.
+- **What the Mac checks,** with `gh attestation verify` and again in its answer: all five of
+  those, for the exact commit it is deploying (or an older one that git says compiles from
+  identical files). The check runs on the compressed download, before it is unpacked.
+- **When it fails,** for any reason: the download is deleted, `verdict=deploy_hosted_refused`
+  is logged and the local build goes on. No setting loosens the check.
+- **What one run hands the next.** The cached build is attested by the same workflow and checked
+  before it is unpacked, because any job on main can write a cache under any key. A pull request
+  cannot write main's caches, and `workflow_run` jobs (deploy-cloud.yml, rust-flake-rerun.yml)
+  get a read-only cache token from GitHub, so neither has a way in.
+- **Never on a land runner.** They compile unlanded changes on volumes that persist.
+- **It cannot make a deploy slower on a quiet Mac:** the local compile starts at once. On a
+  strained one (load at or over 1.5 per core) it waits `AMUX_DEPLOY_HOSTED_HEADSTART_S` from
+  the push, and stops waiting the moment the hosted side fails.
+
+Each deploy logs one line: `deploy source=hosted|local build_s wait_s download_s verified=yes|no
+verdict=deploy_source`.
+
 ### The Mac: the one path the plan does not yet bring under two minutes
 
 A push that changes no Rust is live on the Mac in under a minute today (b8d48aeb5: 49 s). A push
