@@ -81,7 +81,7 @@
 <li><strong>Unattended operation:</strong> Can run overnight, over weekends, or across timezones without a human watching.</li>
 </ul>
 <h2>How amux Implements Headless Agents</h2>
-<p>amux runs Claude Code inside tmux sessions (which persist across terminal disconnects), provides a web dashboard for monitoring and control, resumes agents after usage limits, brings workers back after a macOS reboot, and alerts you when work stalls. This combination makes Claude Code — which is normally an interactive tool — fully headless and unattended.</p>
+<p>amux runs Claude Code inside its own terminals (which persist across terminal disconnects), provides a web dashboard for monitoring and control, resumes agents after usage limits, brings workers back after a macOS reboot, and alerts you when work stalls. This combination makes Claude Code — which is normally an interactive tool — fully headless and unattended.</p>
 <h2>Contrast with Interactive Agents</h2>
 <p>An interactive coding agent (like Claude Code running directly in your terminal) requires the user to be present — to confirm actions, answer questions, and redirect the agent. A headless agent is designed to operate independently, with the user checking in periodically via a dashboard rather than watching in real time.</p>
 <p>Most production agent workflows combine both: interactive sessions for complex decisions and exploratory work, headless sessions for long-running batch tasks and overnight execution.</p>

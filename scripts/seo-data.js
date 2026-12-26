@@ -568,7 +568,7 @@ const guides = [
   content: `<h1>Getting Started with amux</h1>
 <p class="subtitle">From zero to running agents in under 5 minutes.</p>
 <h2>Prerequisites</h2>
-<ul><li><code>python3</code> (3.8+)</li><li><code>tmux</code></li><li><code>claude</code> CLI (Claude Code) installed and authenticated</li></ul>
+<ul><li>macOS or Linux</li><li><code>claude</code> CLI (Claude Code) installed and authenticated</li></ul>
 <h2>Install</h2>
 <pre><code>git clone https://github.com/mixpeek/amux && cd amux
 ./install.sh</code></pre>
@@ -1351,7 +1351,7 @@ ${CTA}`
 // ═══════════════════════════════════════════════════════════════════
 const faqItems = [
   ['What is amux?', 'amux is an open-source agent multiplexer that runs dozens of Claude Code sessions in parallel from a web dashboard. It adds usage-limit resume, stall alerts, task coordination, and mobile access on top of Claude Code + tmux.'],
-  ['What do I need to run amux?', 'Python 3, tmux, and Claude Code (the <code>claude</code> CLI) installed and authenticated. That\'s it.'],
+  ['What do I need to run amux?', 'A Mac or Linux machine and at least one agent CLI, such as Claude Code, installed and signed in. The installer asks before adding anything else it needs.'],
   ['How many agents can I run?', 'As many as your machine can handle. Each agent uses ~200-400MB RAM. On a 32GB machine, 50+ agents is practical.'],
   ['Does amux modify Claude Code?', 'No. amux manages Claude Code sessions externally via tmux. It parses terminal output to detect status — no hooks, patches, or modifications.'],
   ['What happens when an agent crashes?', 'Restarting a crashed agent process is not built into the amux server today. On macOS, an optional script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) restarts crashed Claude Code workers. What amux does do: stall detection surfaces stalled work and fires an owner alert, usage limits hold delivery and resume at the provider\'s reset, and on macOS every worker comes back in its own conversation after a reboot.'],
@@ -1512,7 +1512,7 @@ ${CTA}`,
 <p class="subtitle">Berlin ships open source, SaaS, and deep tech. amux fits the Berlin ethos: self-hosted, open, powerful.</p>
 <h2>Berlin's Developer Culture</h2>
 <p>Berlin has a distinctive engineering culture: pragmatic, open-source-friendly, skeptical of lock-in, and deeply serious about privacy. Companies like Zalando, SoundCloud, N26, HelloFresh, and GetYourGuide have shaped a scene that values technical depth over hype. Berlin developers tend to want tools they can run themselves, inspect, and trust.</p>
-<p>amux is MIT-licensed, single-file Python, and entirely self-hosted. There's no SaaS layer, no telemetry, no cloud dependency. Just clone it, run it, own it.</p>
+<p>amux is source-available (MIT + Commons Clause), a single Rust binary, and entirely self-hosted. There's no SaaS layer, no telemetry, no cloud dependency. Just clone it, run it, own it.</p>
 <h2>Berlin Developer Workflows</h2>
 <ul>
 <li><strong>Open source contribution sprints:</strong> Use agent fleets to generate PRs, write documentation, and add test coverage to open source projects simultaneously.</li>
@@ -1626,7 +1626,7 @@ ${CTA}`,
 <li><strong>EST overnight runs:</strong> Boston EST aligns well with EU morning. Launch agents at 8pm and your London or Berlin collaborators review the work in their morning.</li>
 </ul>
 <h2>Academic Open-Source Ethos</h2>
-<p>Boston's engineering culture values rigor and transparency. amux is MIT-licensed, single-file Python, fully inspectable. No black boxes.</p>
+<p>Boston's engineering culture values rigor and transparency. amux is source-available (MIT + Commons Clause), a single Rust binary, fully inspectable. No black boxes.</p>
 ${CTA}`,
 },
 {

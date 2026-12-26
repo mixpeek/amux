@@ -15,7 +15,7 @@ curl -fsSL https://amux.io/install.sh | bash
 # then open https://localhost:8824
 ```
 
-From source: `git clone https://github.com/mixpeek/amux && cd amux && ./install.sh`. Requirements: tmux 3.2+ and at least one agent CLI. There is no Python server; the Homebrew and PyPI packages are retired.
+From source: `git clone https://github.com/mixpeek/amux && cd amux && ./install.sh`. Requirements: at least one agent CLI. There is no Python server; the Homebrew and PyPI packages are retired.
 
 ## Platforms
 

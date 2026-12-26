@@ -116,13 +116,12 @@
 <h3>Prerequisites</h3>
 <ul>
 <li><strong>macOS or Linux</strong></li>
-<li><strong>tmux 3.2+</strong> &mdash; <code>brew install tmux</code> (macOS) or <code>apt install tmux</code> (Linux)</li>
 <li><strong>At least one agent CLI</strong> &mdash; Claude Code, Codex, Gemini CLI or OpenCode, installed and signed in</li>
 </ul>
 
 <h3>Install</h3>
 
-<p><strong>One-line installer</strong> (macOS and Linux; asks before installing Rust or tmux, and sets amux up as an always-on service):</p>
+<p><strong>One-line installer</strong> (macOS and Linux; asks before installing anything, and sets amux up as an always-on service):</p>
 
 <pre><code>curl -fsSL https://amux.io/install.sh | bash</code></pre>
 
@@ -131,11 +130,32 @@
 <pre><code>git clone https://github.com/mixpeek/amux && cd amux
 ./install.sh</code></pre>
 
-<p>Source install symlinks <code>amux</code> and <code>amux-server-rs</code> to <code>/usr/local/bin</code>. Also installs a <code>cc</code> alias for convenience.</p>
+<p>Both put <code>amux</code> and <code>amux-server-rs</code> in <code>~/.local/bin</code>, add that folder to your PATH, and start the server (launchd on a Mac, systemd on Linux). The installer downloads the server built for your machine. If there is no build for it, it compiles amux instead, after asking for Rust and a C compiler; that takes 10 to 20 minutes and up to 11 GB of memory. At the end it prints what to do next.</p>
 
-<p>Verify the installation:</p>
+<p>Verify the installation in a new terminal:</p>
 
 <pre><code>amux --version</code></pre>
+
+<h3 id="mac-app">Mac app</h3>
+
+<p>The Mac app is a window onto an amux server, so install the server first (the command above, or <a href="/start/">amux Cloud</a>). On a Mac, the installer offers to add the app when it finishes. To add it yourself, paste this in Terminal:</p>
+
+<pre><code>curl -fsSL https://github.com/mixpeek/amux/releases/download/desktop-latest/Amux-macOS.zip -o /tmp/Amux-macOS.zip &amp;&amp; ditto -x -k /tmp/Amux-macOS.zip /Applications &amp;&amp; open /Applications/Amux.app</code></pre>
+
+<p>Or <a href="https://github.com/mixpeek/amux/releases/download/desktop-latest/Amux-macOS.dmg">download Amux-macOS.dmg</a>, open it and drag Amux to Applications. The app is not notarized by Apple yet, so macOS blocks the first open of a browser download: go to System Settings, Privacy &amp; Security, and click <strong>Open Anyway</strong>. The Terminal command avoids that step. It needs macOS 12 or later, on Apple silicon or Intel.</p>
+
+<p>It opens the server on this Mac by itself. For a server elsewhere, enter its address on the first screen.</p>
+
+<h3 id="phone">iPhone and iPad</h3>
+
+<ol>
+<li>Install amux on your computer first. The phone app is the remote control for it.</li>
+<li>Get <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435">amux from the App Store</a>.</li>
+<li>Enter your computer's address with <code>https://</code> and port 8824. On the same Wi-Fi that is its own name, like <code>https://my-mac.local:8824</code>. Away from home, use its name in <a href="https://github.com/mixpeek/amux/blob/main/docs/remote-access/tailscale.md">Tailscale</a>.</li>
+<li>Sign in once in the app, under Settings, Connection &amp; security. <a href="https://github.com/mixpeek/amux/tree/main/docs/remote-access">Remote access</a> shows each way to sign in, including one that needs no token.</li>
+</ol>
+
+<p>On amux Cloud, enter <code>https://yourname.amux.io</code>, or tap Continue with Apple.</p>
 
 <h3>Updating</h3>
 
@@ -821,7 +841,7 @@ AMUX_S3_REGION=us-east-2</code></pre>
 
 <h2 id="architecture">Architecture</h2>
 
-<p>amux is a single Rust binary (<code>amux-server-rs</code>) with SQLite storage. It needs only tmux 3.2+ and an agent CLI, and runs on macOS and Linux. The same binary runs locally and on amux Cloud.</p>
+<p>amux is a single Rust binary (<code>amux-server-rs</code>) with SQLite storage. It needs only an agent CLI, and runs on macOS and Linux. The same binary runs locally and on amux Cloud.</p>
 
 <ul>
 <li><strong>Server</strong> &mdash; Rust HTTP server, serves the dashboard + API</li>
