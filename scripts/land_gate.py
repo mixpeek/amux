@@ -2136,11 +2136,16 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
 # same functions, on two hosted machines (scripts/land-runner/light.py). A pass or a red there stands.
 # Anything else is no answer, and this gate goes on as if the route did not exist: the setting off, a
 # push or dispatch refused, a job GitHub has not started after LIGHT_START_S, a job lost, a part unmeasured.
+# WHILE THIS HOST IS CRITICAL NOTHING OF IT RUNS HERE (2026-12-26). One gate gave GitHub up after 80 s and
+# tested on this Mac at load 170: no server in 600 s, no test run, the push checks cut at 1800 s, and a red
+# land after 3,702 s. So it waits for its hosted jobs up to LIGHT_CRITICAL_START_S, then joins the runner
+# pool's line, and with no answer there it is unmeasured, with the reason (land_light_waits_host_critical).
 # Log: verdict=land_light_check. On; AMUX_LAND_GATE_LIGHT_HOSTED=0 turns it off (Scope tab, or the environment).
 LIGHT_KEY = "AMUX_LAND_GATE_LIGHT_HOSTED"
 LIGHT_WORKFLOW = "land-light.yml"
 LIGHT_START_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_START_S", "45"))
 LIGHT_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_WAIT_S", "900"))
+LIGHT_CRITICAL_START_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_CRITICAL_START_S", "1500"))
 LIGHT_POLL_S = 5
 
 
@@ -2159,6 +2164,58 @@ def light_hosted(repo, tiers, files, owner=None):
     if why:
         log("verdict=land_light_skipped why=%s lane=%s" % (why, lane() or "human"))
     return not why
+
+
+HOST_READ_S = 60
+_host_read = {}
+
+
+def host_critical():
+    """(why this host is critical or "", load per core over 5 min). The server's host_guard rule: its load
+    limit, read here, and the level `amux resources` reports. The load comes first because that command does
+    not answer on a host this busy. Read once a minute. AMUX_LAND_GATE_PRESSURE pins it (tests)."""
+    if time.time() - _host_read.get("at", 0) < HOST_READ_S:
+        return _host_read["got"]
+    try:
+        per = os.getloadavg()[1] / (os.cpu_count() or 1)
+    except OSError:
+        per = 0.0
+    pin = os.environ.get("AMUX_LAND_GATE_PRESSURE")
+    if not pin and per >= float(os.environ.get("AMUX_HOST_LOAD_CRITICAL") or 2.5):
+        why = "load %.2f per core over 5 min" % per
+    else:
+        why = "host pressure critical" if (pin or memory_level()) == "critical" else ""
+    _host_read.update(at=time.time(), got=(why, per))
+    return why, per
+
+
+def light_waits(where):
+    """Whether a light gate must stay off this host, logged once for each place it waits in."""
+    why, per = host_critical()
+    if why and where not in _host_read.setdefault("said", set()):
+        _host_read["said"].add(where)
+        log("verdict=land_light_waits_host_critical where=%s load5_per_core=%.2f why=%s lane=%s" % (
+            where, per, why.replace(" ", "_"), lane() or "human"))
+        print("land gate: this host is critical (%s), so its tests wait for %s and do not run here" % (
+            why, "GitHub's machines" if where == "hosted" else "the runner pool"), flush=True)
+    return bool(why)
+
+
+def light_route(repo, base, composed, light, legs):
+    """Where a light gate's tests run: GitHub's machines when `light`, then the runner pool while this host
+    is critical, else pool_fallback, which is here. A critical host is never `here`."""
+    v = {"verdict": "pool_fallback", "why": (legs.get("light") or {}).get("why") or "the hosted route is not open to it"}
+    if light:
+        v = light_check(repo, base, composed)
+        if v["verdict"] == "pool_fallback":
+            legs["light"] = {"verdict": "light_no_answer", "why": v.get("why"), "run_url": v.get("run_url")}
+    if v["verdict"] != "pool_fallback" or not light_waits("pool"):
+        return v
+    bar = "nothing of an [owner] change runs elsewhere before the owner approves it" if _owner_waits["files"] else pool_bar(repo)
+    if not bar:
+        return pool_wait(repo, base, composed)
+    return {"verdict": "pool_unmeasured", "via": "light", "why": "this host is critical (%s), GitHub's machines gave no answer (%s), "
+            "and the runner pool cannot take it: %s" % (host_critical()[0], v.get("why"), bar)}
 
 
 # WHETHER MAIN KEEPS A SERVER, IN ONE FILE FOR EVERY LIGHT LAND ON THIS MAC. Asked for each land by itself
@@ -2216,10 +2273,12 @@ def light_server_start(repo):
 
 def light_server(repo, base, wait_s=None):
     """Why land-light.yml would find no server for this land's browser tests, or "". Waits for a lookup that
-    is still running, LIGHT_SERVER_WAIT_S at most, and then takes the last answer if it is under an hour old."""
+    is still running, LIGHT_SERVER_WAIT_S at most, and then takes the last answer if it is under an hour old.
+    The bound is on the whole call, the git read included."""
     t0, th = time.time(), _light_lookup["thread"]
+    end = t0 + (LIGHT_SERVER_WAIT_S if wait_s is None else wait_s)
     if th:
-        th.join(LIGHT_SERVER_WAIT_S if wait_s is None else wait_s)
+        th.join(max(0, end - t0 - 2))
     x = _ci_read(light_server_file()) or {}
     age = time.time() - (x.get("at") or 0)
     if not x or age > LIGHT_SERVER_STALE_S:
@@ -2229,8 +2288,12 @@ def light_server(repo, base, wait_s=None):
     else:
         sys.path.insert(0, os.path.join(HERE, "land-runner"))
         import light
-        behind = light.hours_behind(x, git(repo, "show", "-s", "--format=%ct", base, check=False).strip())
-        why = "" if behind is not None and behind <= light.SERVER_MAX_BEHIND_H else "the newest server main keeps is %s hours behind this land's base" % behind
+        try:
+            at = git(repo, "show", "-s", "--format=%ct", base, check=False, timeout=max(1, end - time.time())).strip()
+        except subprocess.TimeoutExpired:
+            at = ""
+        behind = light.hours_behind(x, at) if at else None
+        why = "git did not say in time how old this land's base is" if not at else "" if behind is not None and behind <= light.SERVER_MAX_BEHIND_H else "the newest server main keeps is %s hours behind this land's base" % behind
     log("verdict=land_light_server source=%s run=%s answer_age_s=%s secs=%.1f why=%s lane=%s" % (
         "none" if why else "artifact", x.get("run") or "-", round(age) if x else "-", time.time() - t0, re.sub(r"\s+", "_", why) or "-", lane() or "human"))
     return why
@@ -2238,12 +2301,14 @@ def light_server(repo, base, wait_s=None):
 
 def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
     """One land-light.yml check of base..composed: pool_pass, pool_fail, or pool_fallback (no answer)."""
-    return hosted_check(repo, base, composed, LIGHT_WORKFLOW, "light", LIGHT_WAIT_S, sleep=sleep, clock=clock)
+    return hosted_check(repo, base, composed, LIGHT_WORKFLOW, "light", LIGHT_WAIT_S, patient=lambda: light_waits("hosted"),
+                        sleep=sleep, clock=clock)
 
 
-def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, sleep=time.sleep, clock=time.time):
+def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, patient=None, sleep=time.sleep, clock=time.time):
     """One check on GitHub's own machines. While its jobs wait for one, `leave()` is asked at every poll
-    whether to give the request up; `began()` is called once, when every job has started."""
+    whether to give the request up, and past LIGHT_START_S `patient()` whether to go on waiting, up to
+    LIGHT_CRITICAL_START_S; `began()` is called once, when every job has started."""
     slug, t0 = ci_slug(repo), clock()
     lid = "%s-%d-%s" % (composed[:12], os.getpid(), tag)
     ref, run, over = "land-ci/" + lid, {}, False
@@ -2255,7 +2320,7 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             tag, result, lid, out.get("run_url") or "-", out["secs"], re.sub(r"\s+", "_", why)[:200] or "-", lane() or "human"))
         if verdict == "pool_fallback":
             print("land gate: GitHub's machines gave no answer (%s: %s); %s" % (
-                result, why, "testing here" if tag == "light" else "the runner pool decides"), flush=True)
+                result, why, "testing here" if tag == "light" and not host_critical()[0] else "the runner pool decides"), flush=True)
         return out
 
     def find():
@@ -2281,7 +2346,7 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
         if rc != 0:
             over = True
             return done("pool_fallback", "dispatch_failed", err.strip()[-300:])
-        t_sub, started = clock(), False
+        t_sub, started, queued = clock(), False, 0
         while True:
             run = (ask("runs/%s" % run["id"]) or run) if run.get("id") else find()
             out["run_url"] = run.get("html_url") or ""
@@ -2296,9 +2361,11 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             if not started and leave and leave():
                 return done("pool_fallback", "pool_first", "a pool runner came free before its jobs had started")
             waited = clock() - t_sub
-            if not started and waited >= LIGHT_START_S:
+            if not started:
+                queued = max(0, waited - LIGHT_START_S)   # a patient wait for a machine is not the check's time
+            if not started and waited >= LIGHT_START_S and not (patient and waited < LIGHT_CRITICAL_START_S and patient()):
                 return done("pool_fallback", "not_started", "a job had not started after %ds" % waited)
-            if waited >= wait_s:
+            if waited - (queued if patient else 0) >= wait_s:
                 return done("pool_fallback", "no_verdict", "no answer in %ds" % waited)
             sleep(LIGHT_POLL_S)
         v = pool_artifact(slug, run["id"])
@@ -4084,9 +4151,11 @@ def gate(a):
         if why:
             light = False
             legs["light"] = {"verdict": "light_no_server", "why": why}
-            print("land gate: %s, so the tests run here" % why, flush=True)
+            print("land gate: %s, so GitHub's machines are not asked" % why, flush=True)
+    may_run_here = skip or a.no_rust or a.no_e2e or os.environ.get("AMUX_LAND_GATE_WEIGHT") != "light" or one_build()
+    away = light or (not may_run_here and light_waits("pool"))
     # The CI line compiles nothing here, so it does not wait for the host.
-    legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to GitHub's machines"} if skip or light
+    legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to other machines"} if skip or away
                     else {"verdict": "load_ci_line", "pressure": "critical"} if ci_line() else wait_for_load())
     # Decided before the legs start, so the Rust leg asks CI for the e2e job too.
     e2e_ci = bool(not skip and not a.no_e2e and ci_line() and server_compiles(tree, main))
@@ -4141,10 +4210,8 @@ def gate(a):
                 side.setdefault(n, {"verdict": n + "_unmeasured", "detail": str(e)})
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
-    if light:
-        pool = light_check(repo, main, composed)
-        if pool["verdict"] == "pool_fallback":
-            legs["light"] = {"verdict": "light_no_answer", "why": pool.get("why"), "run_url": pool.get("run_url")}
+    if not may_run_here:
+        pool = light_route(repo, main, composed, light, legs)
     elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
         pool = pool_wait(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
