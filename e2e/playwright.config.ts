@@ -329,7 +329,9 @@ const config = defineConfig({
           // run 44894280415: a raw @playwright/test page on ios-safari spent the
           // phone trigger under cloud-offer.spec.ts). checkSeeded() below fails
           // the config if a project loses it again.
-          localStorage: [{ name: 'amux_walkthrough_done', value: '1' }, { name: 'amux_cloud_offer', value: '{"dismissed":1}' }],
+          // amux_peek_tabs_row: most specs drive a worker by its own tab row, which the
+          // side tree otherwise replaces; page-system.spec.ts clears it to test that.
+          localStorage: [{ name: 'amux_walkthrough_done', value: '1' }, { name: 'amux_cloud_offer', value: '{"dismissed":1}' }, { name: 'amux_peek_tabs_row', value: 'show' }],
         }],
       },
     },

@@ -3444,6 +3444,8 @@
      the extreme right stays legible. */
   /* The split side panel (?peekTab=) renders one panel, no tab strip. */
   .peek-tabs[hidden] { display: none !important; }
+  /* The side tree lists the worker's tabs (app.js _navPeekTabsSide). */
+  body.nav-peek-tabs-side #peek-overlay .peek-tabs { display: none !important; }
   .peek-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; padding: 0 0 0 var(--space-3);
     overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none;
     overscroll-behavior-x: contain; touch-action: pan-x; }

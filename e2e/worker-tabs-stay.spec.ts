@@ -105,9 +105,18 @@ test('every worker tab, and every navigation inside one, keeps the worker tab ro
     if (narrow && !touch) await noteRow.dblclick(); else await noteRow.click();
     if (narrow) await expect(page.locator('#file-overlay')).toHaveClass(/active/);
     else await expect(page.locator('#fe-drawer')).toBeVisible();
-    // On a phone the file takes the whole screen, over the worker's header and
-    // tabs (owner, 2026-12-26: "file view should not have this on mobile").
-    // Closing it shows the worker's Files tab again.
+    // The file viewer takes the whole window, over the worker's header and tabs,
+    // on a phone and on a desktop (owner, 2026-12-26: "file view should not have
+    // this on mobile"; on the Mac app: "the red part shouldnt be visible when a
+    // file is open"). Closing it shows the worker's Files tab again.
+    const coversWorker = async () => {
+      await expect(page.locator('#file-overlay')).not.toHaveClass(/under-peek-tabs/);
+      await expect.poll(() => page.evaluate(() => ['.peek-tabs', '.peek-header'].map(sel => {
+        const r = document.querySelector('#peek-overlay ' + sel)?.getBoundingClientRect();
+        const hit = r && r.height ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+        return sel + ':' + (!r || !r.height ? 'not drawn' : hit && hit.closest('#file-overlay') ? 'covered' : 'visible');
+      }).join(' ')), { message: 'the file covers the worker header and tabs' }).toMatch(/^\.peek-tabs:(covered|not drawn) \.peek-header:(covered|not drawn)$/);
+    };
     if (narrow) {
       await expect(page.locator('#file-overlay')).not.toHaveClass(/under-peek-tabs/);
       await expect.poll(() => page.evaluate(() => ['.peek-tabs', '.peek-header'].map(sel => {
@@ -120,14 +129,16 @@ test('every worker tab, and every navigation inside one, keeps the worker tab ro
     }
     await expectTabRowHolds(page, 'files', 'open a file');
     if (!narrow) await page.screenshot({ path: info.outputPath('files-open-file.png') });
-    // The full viewer, opened from the drawer, also stays under the tabs.
+    // The full viewer, opened from the drawer, covers the worker too.
     if (!narrow) {
       await page.locator('#fe-drawer-open').click();
       await expect(page.locator('#file-overlay')).toHaveClass(/active/);
-      await expectTabRowHolds(page, 'files', 'open the file in the viewer');
+      await coversWorker();
+      await page.evaluate(() => (window as any).closeFilePreview());
+      await expectTabRowHolds(page, 'files', 'the viewer closed');
     }
-    // Another tab closes the file and shows that tab (a desktop: on a phone
-    // the file covers the tabs and was closed above).
+    // Another tab closes the file drawer and shows that tab (a viewer covers
+    // the tabs and was closed above).
     await page.locator('#peek-tab-messages').click();
     await expect(page.locator('#file-overlay')).not.toHaveClass(/(^|\s)active(\s|$)/);
     await expectTabRowHolds(page, 'messages', 'a tab chosen over an open file');
@@ -152,8 +163,7 @@ test('every worker tab, and every navigation inside one, keeps the worker tab ro
     await page.locator('#peek-tab-transcript').click();
     await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'note.md'));
     await expect(page.locator('#file-overlay')).toHaveClass(/active/);
-    if (narrow) await expect(page.locator('#file-overlay')).not.toHaveClass(/under-peek-tabs/);
-    else await expectTabRowHolds(page, 'transcript', 'a file link');
+    await coversWorker();
     await page.evaluate(() => (window as any).closeFilePreview());
     await expectTabRowHolds(page, 'transcript', 'a file link closed');
 

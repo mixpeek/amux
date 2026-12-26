@@ -53147,24 +53147,25 @@ function _peekFilesUnmount() {
 // worker's tab row, so the tabs stay and choosing one closes what was opened.
 // One observer per page covers every path that opens them.
 const _UNDER_PEEK_TABS = ['file-overlay', 'board-detail-overlay'];
-// On a phone a file takes the whole screen instead (owner, 2026-12-26: "file
-// view should not have this on mobile"): the worker's header, task, toolbar
-// and tabs left a third of the screen for the file. Its own header has Back
-// and Close, and closing it shows the worker as it was.
+// A file takes the whole window instead, on a phone and on a desktop (owner,
+// 2026-12-26: "file view should not have this on mobile", then on the Mac app:
+// "the red part shouldnt be visible when a file is open"): the worker's
+// breadcrumb, task, toolbar and tabs left a fraction of the window for the
+// file. Its own header has Back and Close, and closing it shows the worker as
+// it was. A board card still opens below the worker's tabs.
 let _fileOverlayFullLogged = false;
 function _fileOverlayPlace() {
   const ov = document.getElementById('peek-overlay');
   const tabs = ov && ov.querySelector('.peek-tabs');
   const shown = !!(_peekShown() && tabs && tabs.getClientRects().length);
   const bottom = shown ? Math.round(tabs.getBoundingClientRect().bottom) + 'px' : '';
-  const phone = window.matchMedia('(max-width: 600px)').matches;
   for (const id of _UNDER_PEEK_TABS) {
     const el = document.getElementById(id);
     if (!el) continue;
-    const full = phone && id === 'file-overlay';
+    const full = id === 'file-overlay';
     if (full && shown && el.classList.contains('active') && !_fileOverlayFullLogged) {
       _fileOverlayFullLogged = true;
-      console.info('[peek] verdict=file_full_screen_on_phone worker=' + peekSession);
+      console.info('[peek] verdict=file_full_window worker=' + peekSession + ' width=' + innerWidth);
     }
     const on = shown && !full && el.classList.contains('active');
     if (on) el.style.setProperty('--peek-tabs-bottom', bottom);
@@ -58050,7 +58051,11 @@ function _navNodeOn(b) {
 // mailbox with nothing in it) are not pages here either.
 function _navBtnNodes(root, sel, pre) {
   if (!root) return [];
-  return [...root.querySelectorAll(sel)].filter(b => b.getClientRects().length && !b.closest('[hidden]')).map((b, i) => {
+  // The worker's tab strip is hidden while this tree shows its tabs (below): a tab
+  // there is a page when it is not itself hidden.
+  const sideTabs = document.body.classList.contains('nav-peek-tabs-side');
+  const drawn = b => b.getClientRects().length || (sideTabs && b.closest('.peek-tabs') && getComputedStyle(b).display !== 'none');
+  return [...root.querySelectorAll(sel)].filter(b => drawn(b) && !b.closest('[hidden]')).map((b, i) => {
     const d = b.dataset, key = pre + (b.id || d.tab || d.v || d.group || d.f || d.t || d.cat || i);
     // A count drawn inside the label (Scheduler's "All 4097") goes in the count column.
     let label = _navNodeLabel(b), count = _navNodeCount(b);
@@ -58128,11 +58133,25 @@ function _navTreeHtml(nodes, folds) {
   }
   return h + '</div>';
 }
+// While the side tree lists the open worker's tabs, the worker's own row of
+// the same tabs is hidden (owner, 2026-12-26: "when we have these sub tabs
+// open, we dont need the horizontal tabs for the view").
+// localStorage amux_peek_tabs_row = 'show' keeps the row (the e2e projects seed it, since
+// most specs drive the worker by that row).
+function _navPeekTabsSide(on) {
+  const b = document.body.classList;
+  try { if (on && localStorage.getItem('amux_peek_tabs_row') === 'show') on = false; } catch (e) { console.warn('[nav] storage unreadable', e); }
+  if (b.contains('nav-peek-tabs-side') === !!on) return;
+  b.toggle('nav-peek-tabs-side', !!on);
+  console.info('[nav] verdict=' + (on ? 'peek_tabs_in_side_tree' : 'peek_tabs_in_worker') + ' worker=' + (peekSession || ''));
+  if (typeof _fileOverlayPlace === 'function') _fileOverlayPlace();
+}
 function _navTreeSync() {
   _navTree.timer = 0;
   const b = document.body.classList, bar = document.querySelector('.tab-bar-outer .tab-bar');
   let branch = document.getElementById('nav-branch');
   const clear = () => {
+    _navPeekTabsSide(false);
     if (branch) branch.remove();
     document.querySelectorAll('.tab-bar > button.nav-owner').forEach(t => t.classList.remove('nav-owner', 'nav-has-tree'));
     if (bar) bar.classList.remove('nav-moved');
@@ -58149,6 +58168,8 @@ function _navTreeSync() {
   tab.classList.add('nav-owner'); tab.classList.toggle('nav-has-tree', has);
   // A worker open over another tab is a page of Workers: Workers reads as where you are.
   bar.classList.toggle('nav-moved', tab.id !== 'tab-' + activeView);
+  const wk = peekSession && m.owner === 'sessions' ? m.kids.find(k => k.fold === 'worker') : null;
+  _navPeekTabsSide(!!(has && !shut && wk && !folds.has('worker') && (wk.kids || []).some(k => String(k.key).startsWith('pt:'))));
   if (!has) { if (branch) branch.remove(); _navTree.sig = ''; return; }
   if (!branch) { branch = document.createElement('div'); branch.id = 'nav-branch'; branch.className = 'nav-branch'; }
   if (branch.previousElementSibling !== tab) {

@@ -224,3 +224,34 @@ test('an open worker is a page of Workers in the side nav, with its tabs under i
   await expect.poll(() => page.evaluate(() => (0, eval)('_peekTab'))).toBe('chat');
   await expect.poll(async () => (await tree()).cur).toEqual(['Chat']);
 });
+
+// Owner, 2026-12-26 (Mac app): "when we have these sub tabs open, we dont need the
+// horizontal tabs for the view". While the side tree lists the open worker's tabs, the
+// worker's own row of them is hidden; the tree still lists every tab and still switches,
+// and folding the worker in the tree, or the icon rail, brings the row back.
+test('the worker tab row hides while the side tree lists its tabs', async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem('amux_peek_tabs_row'));
+  await boot(page, 1440);
+  await page.evaluate(() => {
+    (window as any).switchView('board');
+    (0, eval)("peekSession = 'zz-tree'");
+    const o = document.getElementById('peek-overlay')!; o.hidden = false; o.removeAttribute('inert'); o.classList.add('active');
+    (window as any).setPeekTab('steering');
+    (window as any)._navTreeSync();
+  });
+  const row = page.locator('#peek-overlay .peek-tabs');
+  await expect(row).toBeHidden();
+  const listed = () => page.locator('#nav-branch > .nav-tree > .nav-node > .nav-tree > .nav-node').count();
+  await expect.poll(async () => { await page.evaluate(() => { (0, eval)("_navTree.sig = ''"); (window as any)._navTreeSync(); }); return listed(); }).toBeGreaterThan(3);
+  await page.locator('#nav-branch .nav-sub', { hasText: 'Chat' }).first().click();
+  await expect.poll(() => page.evaluate(() => (0, eval)('_peekTab'))).toBe('chat');
+  await expect(row).toBeHidden();
+  // Fold the worker: its tabs leave the tree and the row comes back.
+  await page.locator('#nav-branch .nav-caret[data-nf="worker"]').click();
+  await expect(row).toBeVisible();
+  await page.locator('#nav-branch .nav-caret[data-nf="worker"]').click();
+  await expect(row).toBeHidden();
+  // The icon rail has no tree: the row is back.
+  await page.locator('#nav-rail-btn').click();
+  await expect(row).toBeVisible();
+});
