@@ -19,12 +19,14 @@ Layout, under $AMUX_HOME/tools (default ~/.amux/tools):
     <id>/web/<sha12>/...       <id>/web/current -> <sha12>
     lib/                       this module, the MCP proxy and the registry, as last synced
     state.json                 what is installed, read by the server (/api/tools) and the proxy
+    progress/<id>.json         the step a running install is on, read by the server for Craft > Apps
 
 A switch is a symlink replaced by rename, after the new build passed its check,
 and the previous build is kept, so a bad build never replaces a working one and
 one can be put back by hand. Every outcome is a line in logs/tools-sync.log with
 a verdict; the exit status is 1 when a tool that had a build to install failed.
 """
+import contextlib
 import json
 import os
 import re
@@ -32,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -56,6 +59,90 @@ def log(verdict, **kw):
     with open(LOG, "a") as f:
         f.write(json.dumps(line) + "\n")
     print(json.dumps(line), file=sys.stderr)
+
+
+# ---- Progress: what a running install is doing, for the Craft tab ------------
+#
+# One small file per app, replaced by rename. The server reads it only while an
+# install it started is running, so a file left by a killed run is never shown.
+# Steps: waiting, finding, downloading (with bytes and total), checking,
+# unpacking, starting. `part` of `parts` counts an app's separate builds.
+
+NOW = {}
+
+
+def progress_file(tid):
+    return os.path.join(ROOT, "progress", tid + ".json")
+
+
+def progress(step, **kw):
+    """Record the step the current app is on. Never fails an install."""
+    if not NOW:
+        return
+    p = progress_file(NOW["tool"])
+    tmp = f"{p}.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump({**NOW, "step": step, **kw}, f)
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def progress_app(tid, part=1, parts=1):
+    """Name the app (and which of its builds) the next steps belong to. None: no app."""
+    if NOW and NOW["tool"] != tid:
+        with contextlib.suppress(OSError):
+            os.unlink(progress_file(NOW["tool"]))
+    NOW.clear()
+    if tid:
+        NOW.update(tool=tid, part=part, parts=parts)
+
+
+def content_length(headers):
+    """The size of the file itself from curl's header dump: a redirect's own
+    length comes first and is not it. None when the host did not say."""
+    size = None
+    for block in re.split(r"\r?\n\r?\n", headers):
+        status = re.match(r"HTTP/\S+\s+(\d+)", block)
+        if status and not status[1].startswith("2"):
+            continue
+        m = re.search(r"(?im)^content-length:\s*(\d+)", block)
+        if m:
+            size = int(m[1])
+    return size or None
+
+
+@contextlib.contextmanager
+def watch_download(dest):
+    """Report the size of `dest` twice a second while curl writes it. Yields the
+    curl arguments that save the response headers, which carry the full size."""
+    head = dest + ".headers"
+    stop = threading.Event()
+
+    def report():
+        total = None
+        while True:
+            try:
+                done = os.path.getsize(dest)
+            except OSError:
+                done = 0
+            if total is None:
+                with contextlib.suppress(OSError), open(head, errors="replace") as f:
+                    total = content_length(f.read())
+            progress("downloading", bytes=done, total=total)
+            if stop.wait(0.5):
+                return
+    t = threading.Thread(target=report, daemon=True)
+    t.start()
+    try:
+        yield ["-D", head]
+    finally:
+        stop.set()
+        t.join()
+        with contextlib.suppress(OSError):
+            os.unlink(head)
 
 
 def token():
@@ -117,8 +204,9 @@ def download_artifact(art, dest, tok):
     answers with a redirect to signed storage, and the token goes to GitHub only,
     never to the storage host. A release copy needs no token at all."""
     if "release_url" in art:
-        subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, "-o", dest, art["release_url"]],
-                       check=True, timeout=1800)
+        with watch_download(dest) as head:
+            subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, *head, "-o", dest, art["release_url"]],
+                           check=True, timeout=1800)
         if not (art.get("digest") or "").startswith("sha256:"):
             raise RuntimeError("a release copy without its sha256 is never installed")
         check_digest(dest, art["digest"])
@@ -132,14 +220,16 @@ def download_artifact(art, dest, tok):
         if e.code not in (301, 302, 303, 307, 308):
             raise
         where = e.headers["Location"]
-    subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, "-o", dest, where],
-                   check=True, timeout=1800)
+    with watch_download(dest) as head:
+        subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, *head, "-o", dest, where],
+                       check=True, timeout=1800)
     if art.get("digest"):
         check_digest(dest, art["digest"])
 
 
 def check_digest(path, digest):
     import hashlib
+    progress("checking")
     want = digest.removeprefix("sha256:")
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -227,6 +317,7 @@ def install_kind(tool, kind, up, art, tok):
     try:
         z = os.path.join(stage, "a.zip")
         download_artifact(art, z, tok)
+        progress("unpacking")
         with zipfile.ZipFile(z) as zf:
             for n in zf.namelist():
                 if n.startswith("/") or ".." in n.split("/"):
@@ -239,6 +330,7 @@ def install_kind(tool, kind, up, art, tok):
         if meta.get("sha") != up["sha"] or meta.get("id") != tool["id"]:
             raise RuntimeError(f"artifact describes {meta.get('id')}@{meta.get('sha')}, wanted {tool['id']}@{up['sha']}")
         entry = {"sha": up["sha"], "tag": up["tag"], "installed_at": int(time.time())}
+        progress("starting")
         if kind == "cli":
             binary = os.path.join(root, "bin", tool["cli_bin"])
             os.chmod(binary, 0o755)
@@ -280,8 +372,9 @@ def sha256_file(path):
 
 def fetch_url(url, dest):
     """Download a vendor file at the machine's shared rate cap."""
-    r = subprocess.run(["curl", "-fsSL", "--retry", "3", "--limit-rate", RATE, "-o", dest, url],
-                       capture_output=True, text=True, timeout=3600)
+    with watch_download(dest) as head:
+        r = subprocess.run(["curl", "-fsSL", "--retry", "3", "--limit-rate", RATE, *head, "-o", dest, url],
+                           capture_output=True, text=True, timeout=3600)
     if r.returncode != 0:
         raise RuntimeError(f"download failed ({r.returncode}): {r.stderr.strip()[:300]}")
 
@@ -298,9 +391,11 @@ def install_download(tool, up):
     try:
         f = os.path.join(stage, up["asset"])
         fetch_url(up["url"], f)
+        progress("checking")
         got = sha256_file(f)
         if got != up["sha"]:
             raise RuntimeError(f"sha256 {got[:16]}… does not match the published {up['sha'][:16]}…")
+        progress("unpacking")
         out = os.path.join(stage, "x")
         os.makedirs(out)
         bins = (tool.get("download") or {}).get("binary", {})
@@ -329,6 +424,7 @@ def install_download(tool, up):
         binary = os.path.join(out, rel.format(version=ver))
         if not os.access(binary, os.X_OK):
             raise RuntimeError(f"no program at {rel.format(version=ver)} in the release")
+        progress("starting")
         v = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=180)
         line = next((ln.strip() for ln in (v.stdout or "").splitlines() if ln.strip()), "")
         if v.returncode != 0 or ver not in line:
@@ -464,6 +560,11 @@ def main(argv):
             log("tools_sync_busy", why="another sync holds tools/.sync.lock")
             return 0
         log("tools_sync_waiting", why="another sync holds tools/.sync.lock; a requested run waits for it")
+        if "--only" in argv:
+            # The run in progress may be on this same app: its next step then
+            # replaces this one, which is the truer thing to show.
+            progress_app(argv[argv.index("--only") + 1])
+            progress("waiting")
         fcntl.flock(lock, fcntl.LOCK_EX)
     if "--remove" in argv:
         return remove(argv[argv.index("--remove") + 1] if argv.index("--remove") + 1 < len(argv) else "")
@@ -501,6 +602,9 @@ def main(argv):
         st = state["tools"].setdefault(tid, {})
         st.update({"label": tool["label"], "group": tool["group"], "repo": tool["repo"],
                    "native": tool["native"], "also": tool["also"], "bridge": tool["bridge"]})
+        if not dry:
+            progress_app(tid)
+            progress("finding")
         if tool["source"] == "download":
             failed += sync_download(tool, st, dry)
             continue
@@ -526,10 +630,11 @@ def main(argv):
             log("tool_cli_unsupported", tool=tid, system=platform.system(), machine=platform.machine())
         else:
             st.pop("cli_unsupported", None)
-        for kind in kinds:
-            kind_dir = os.path.join(ROOT, tid, kind)
-            if installed_sha(kind_dir) == up["sha"][:12] and st.get(kind):
-                continue
+        need = [k for k in kinds if not (installed_sha(os.path.join(ROOT, tid, k)) == up["sha"][:12] and st.get(k))]
+        for i, kind in enumerate(need, 1):
+            if not dry:
+                progress_app(tid, i, len(need))
+                progress("finding")
             try:
                 art = find_build(names[kind], get, tok)
             except Exception as e:
@@ -580,6 +685,7 @@ def main(argv):
     state.update({"schema": 1, "measured": True, "n_considered": n, "checked_at": int(time.time()), "root": ROOT})
     state.pop("why_unmeasured", None)
     write_state(state)
+    progress_app(None)
     cur = sum(1 for t in state["tools"].values() if t.get("verdict") == "tool_current")
     log("tools_sync_done", n_considered=n, current=cur, failed=failed, measured=True)
     return 1 if failed else 0

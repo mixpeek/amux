@@ -13871,6 +13871,18 @@ span.box-grants { padding-left:var(--space-2); }
 #craft-view .craft-app-foot { display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap; }
 #craft-view .craft-app-foot .btn { display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:40px; }
 #craft-view .craft-app-state { font-size:var(--fs-sm);color:var(--dim);min-width:0; }
+/* An install under way: one bar for each build; a step with no percentage pulses. */
+#craft-view .craft-prog { display:flex;flex-direction:column;gap:var(--space-1-5); }
+#craft-view .craft-prog-bars { display:flex;gap:var(--space-1); }
+#craft-view .craft-prog-bar { appearance:none;-webkit-appearance:none;flex:1;min-width:0;height:6px;border:0;border-radius:var(--radius-pill);background:var(--border);overflow:hidden; }
+#craft-view .craft-prog-bar::-webkit-progress-bar { background:var(--border);border-radius:var(--radius-pill); }
+#craft-view .craft-prog-bar::-webkit-progress-value { background:var(--accent);border-radius:var(--radius-pill); }
+#craft-view .craft-prog-bar::-moz-progress-bar { background:var(--accent);border-radius:var(--radius-pill); }
+#craft-view .craft-prog-wait { animation:craft-prog-wait 1.4s ease-in-out infinite; }
+@keyframes craft-prog-wait { 50% { opacity:0.45; } }
+@media (prefers-reduced-motion: reduce) { #craft-view .craft-prog-wait { animation:none; } }
+#craft-view .craft-prog-text { display:flex;justify-content:space-between;gap:var(--space-2);font-size:var(--fs-sm);color:var(--dim);font-variant-numeric:tabular-nums; }
+#craft-view .craft-prog-text b { color:var(--text);font-weight:600; }
 #craft-view .craft-app-on { color:var(--green); }
 #craft-view .craft-app-busy { color:var(--orange); }
 #craft-view .craft-app-err { color:var(--red); }

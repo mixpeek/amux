@@ -51,6 +51,19 @@ static INSTALLING: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Default::de
 /// The last Apps-view install that failed, per app: its exit and last line.
 static FAILED: LazyLock<Mutex<std::collections::BTreeMap<String, String>>> = LazyLock::new(Default::default);
 
+/// The step a running install is on, which the installer writes as it goes
+/// (sync.py `progress`): step, part of parts, and a download's bytes and total.
+/// None until its first step, or with an installer too old to say.
+fn read_progress(id: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(progress_path(id)).ok()?).ok()?;
+    v.get("step")?.as_str()?;
+    Some(json!({"step": v["step"], "part": v["part"], "parts": v["parts"], "bytes": v["bytes"], "total": v["total"]}))
+}
+
+fn progress_path(id: &str) -> PathBuf {
+    tools_root().join("progress").join(format!("{id}.json"))
+}
+
 fn installed_any(t: &Value) -> bool {
     ["cli", "web", "app"].iter().any(|k| t.get(*k).is_some_and(Value::is_object))
 }
@@ -88,7 +101,7 @@ fn sync_command(args: &[&str]) -> Option<tokio::process::Command> {
 
 /// `POST /api/tools/{id}/install`: opt this machine into one app and install
 /// it now, in the background (a Blender download is ~360 MB). `GET /api/tools`
-/// shows `installing` until it ends, then the app or its error.
+/// shows `installing` and its `progress` until it ends, then the app or its error.
 async fn install(headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Some(r) = person_only(&headers) {
         return r;
@@ -114,6 +127,13 @@ async fn install(headers: HeaderMap, Path(id): Path<String>) -> Response {
             "error": "the installer (scripts/tools/sync.py) is not on this machine; the app installs when it is"}))).into_response();
     };
     FAILED.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    // A run that was killed leaves its last step behind; this one has not begun.
+    if let Err(e) = std::fs::remove_file(progress_path(&id)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(app = %id, error = %e, measured = true, n_considered = 1, verdict = "tool_progress_not_cleared",
+                "an earlier install's last step could not be cleared; it shows until this one reports its own");
+        }
+    }
     tracing::info!(app = %id, measured = true, n_considered = 1, verdict = "tool_install_started", "the owner chose an app; installing it");
     let app = id.clone();
     tokio::spawn(async move {
@@ -335,6 +355,7 @@ async fn list() -> Response {
                 // chose) already installed.
                 "chosen": chosen.as_ref().map(|c| c.contains(id)).unwrap_or_else(|| installed_any(t)),
                 "installing": installing.contains(id),
+                "progress": if installing.contains(id) { read_progress(id) } else { None },
             }));
         }
     }

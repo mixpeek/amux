@@ -800,13 +800,15 @@ class OptIn(unittest.TestCase):
         with self.assertRaises(LookupError):
             self.at.resolve_download(t, fetch=lambda u: pages[u], asset="blender-{version}-linux-x64.tar.xz")
 
-    def vendor_release(self, version="1.2.3"):
+    def vendor_release(self, version="1.2.3", pad=0):
         src = tempfile.mkdtemp(dir=self.home)
         d = os.path.join(src, f"blender-{version}-linux-x64")
         os.makedirs(d)
         with open(os.path.join(d, "blender"), "w") as f:
             f.write(f"#!/bin/sh\necho 'Blender {version}'\n")
         os.chmod(os.path.join(d, "blender"), 0o755)
+        with open(os.path.join(d, "pad"), "wb") as f:
+            f.write(os.urandom(pad))
         tar = os.path.join(src, f"blender-{version}-linux-x64.tar.xz")
         subprocess.run(["tar", "-cJf", tar, "-C", src, f"blender-{version}-linux-x64"], check=True)
         return tar
@@ -823,6 +825,69 @@ class OptIn(unittest.TestCase):
         self.assertEqual(e["version"], "Blender 1.2.3")
         self.assertTrue(os.access(e["path"], os.X_OK))
         self.assertEqual(os.readlink(os.path.join(self.root, "blender", "app", "current")), "1.2.3")
+
+    def test_a_running_install_says_its_step_and_how_much_has_arrived(self):
+        """A real download over HTTP behind a redirect, slowed by the host: every step
+        is recorded in order, with the file's own size and a byte count that grows."""
+        import http.server
+        import threading
+        import time
+        from unittest import mock
+        tool = self.at.load_registry()["blender"]
+        tar = self.vendor_release(pad=1 << 20)
+        with open(tar, "rb") as f:
+            data = f.read()
+        half = len(data) // 2
+
+        class Host(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "/file")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:half])
+                self.wfile.flush()
+                time.sleep(1.3)
+                self.wfile.write(data[half:])
+
+            def log_message(self, *a):
+                pass
+        host = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=host.serve_forever, daemon=True).start()
+        self.addCleanup(host.server_close)
+        self.addCleanup(host.shutdown)
+        up = {"tag": "1.2.3", "sha": self.sync.sha256_file(tar), "asset": os.path.basename(tar),
+              "url": f"http://127.0.0.1:{host.server_address[1]}/moved"}
+        seen, write = [], self.sync.progress
+
+        def record(step, **kw):
+            write(step, **kw)
+            with open(self.sync.progress_file("blender")) as f:
+                seen.append(json.load(f))
+        self.sync.progress_app("blender")
+        with mock.patch.object(self.sync, "progress", record):
+            self.sync.install_download(tool, up)
+        steps = [s["step"] for s in seen]
+        self.assertEqual(list(dict.fromkeys(steps)), ["downloading", "checking", "unpacking", "starting"])
+        got = [(s["bytes"], s["total"]) for s in seen if s["step"] == "downloading"]
+        # curl may hold the last few KB it has read before it writes them.
+        self.assertTrue(any(half - 65536 <= b <= half and t == len(data) for b, t in got),
+                        f"half the file, of the file's size and not the redirect's: {got}")
+        self.assertEqual([b for b, _ in got], sorted(b for b, _ in got))
+        self.assertEqual((seen[0]["tool"], seen[0]["part"], seen[0]["parts"]), ("blender", 1, 1))
+        self.sync.progress_app(None)
+        self.assertFalse(os.path.exists(self.sync.progress_file("blender")), "nothing is left once it ends")
+
+    def test_the_size_of_a_download_is_the_files_own(self):
+        size = self.sync.content_length
+        self.assertEqual(size("HTTP/2 302\r\ncontent-length: 9\r\n\r\nHTTP/2 200\r\nContent-Length: 360\r\n\r\n"), 360)
+        self.assertIsNone(size("HTTP/2 302\r\ncontent-length: 9\r\n\r\n"), "only the redirect so far")
+        self.assertIsNone(size("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"))
 
     def test_remove_takes_the_builds_and_the_state_entry_and_keeps_the_files(self):
         os.makedirs(os.path.join(self.root, "blender", "app", "1"))

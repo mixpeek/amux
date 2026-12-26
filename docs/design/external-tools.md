@@ -141,6 +141,11 @@ Blender as an example and these should all be opt-in installs".
   /api/tools/{id}/install` writes it, and never for a worker (403 `tools_owner_choice`). Install
   runs `sync.py --only <id>` in the background; Remove runs `sync.py --remove <id>`, which takes the
   builds and state entry and keeps `~/Craft/<id>`.
+- A running install says how far it is. `sync.py` writes its step to `tools/progress/<id>.json`
+  (waiting, finding, downloading, checking, unpacking, starting; which build of how many; a
+  download's bytes and total), `GET /api/tools` returns it as `progress` while `installing` is true,
+  and the card draws one bar per build. Only a download has a percentage: the total is the host's
+  Content-Length, and with none the card shows the bytes so far.
 - The installer installs only chosen apps (unless `--only` or `AMUX_TOOLS_APPS` says otherwise). A
   machine with no list seeds it from what is already installed (`tools_chosen_seeded`), so an
   existing machine keeps its apps and a new one starts empty.

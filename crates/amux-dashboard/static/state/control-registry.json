@@ -1938,6 +1938,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_craftTiles": {
+      "kind": "command._craftTiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_craftUp": {
       "kind": "command._craftUp",
       "feedback_required": true,

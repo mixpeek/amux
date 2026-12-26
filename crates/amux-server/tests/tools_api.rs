@@ -144,4 +144,48 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     assert_eq!(put(&app, json!({"path": png, "content_base64": "AAED", "create_only": true})).await, StatusCode::CONFLICT);
     assert_eq!(put(&app, json!({"path": dir.path().join("work/run.sh"), "content_base64": "AAEC", "create_only": true})).await,
         StatusCode::BAD_REQUEST, "only pictures, films, sounds, models and documents");
+
+    // A running install says how far it is, and only while it runs. This stand-in
+    // installer records one step, then waits to be let go.
+    std::fs::write(home.join("tools/lib/registry.json"), json!({"tools": {
+        "deckcraft": {"repo": "storytold/deckcraft", "label": "DeckCraft", "native": [".deckcraft"]}}}).to_string()).unwrap();
+    std::fs::create_dir_all(home.join("tools/progress")).unwrap();
+    let step = home.join("tools/progress/deckcraft.json");
+    std::fs::write(&step, json!({"step": "starting"}).to_string()).unwrap();
+    std::fs::write(home.join("tools/lib/sync.py"), r#"
+import json, os, time
+root = os.path.join(os.environ["AMUX_HOME"], "tools")
+with open(os.path.join(root, "progress", "tmp"), "w") as f:
+    json.dump({"tool": "deckcraft", "step": "downloading", "part": 1, "parts": 2, "bytes": 25, "total": 100}, f)
+os.replace(os.path.join(root, "progress", "tmp"), os.path.join(root, "progress", "deckcraft.json"))
+end = time.time() + 60
+while not os.path.exists(os.path.join(root, "go")) and time.time() < end:
+    time.sleep(0.05)
+"#).unwrap();
+    let deck = || {
+        let app = app.clone();
+        async move {
+            let (_, _, body) = get(&app, "/api/tools").await;
+            let v: Value = serde_json::from_str(&body).unwrap();
+            v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft").cloned().unwrap()
+        }
+    };
+    let d = deck().await;
+    assert_eq!((&d["installing"], &d["progress"]), (&json!(false), &Value::Null), "a killed run's last step is not shown");
+    let req = Request::post("/api/tools/deckcraft/install").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::ACCEPTED);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut d = deck().await;
+    while d["progress"].is_null() && std::time::Instant::now() < until {
+        assert_eq!(d["installing"], true, "{d}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        d = deck().await;
+    }
+    assert_eq!(d["progress"], json!({"step": "downloading", "part": 1, "parts": 2, "bytes": 25, "total": 100}));
+    std::fs::write(home.join("tools/go"), "").unwrap();
+    while d["installing"] == true && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        d = deck().await;
+    }
+    assert_eq!((&d["installing"], &d["progress"]), (&json!(false), &Value::Null), "it ended: {d}");
 }

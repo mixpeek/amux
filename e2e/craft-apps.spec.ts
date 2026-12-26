@@ -54,3 +54,57 @@ test('the Apps view lists every app with Install, and Blender with the other 3D 
   await expect(page.locator('.craft-app')).toHaveCount((d.tools as any[]).filter(t => t.registered !== false).length + 2);   // and the two that are part of amux
   await expect(page.locator('.craft-app[data-app="signatures"]')).toContainText('Part of amux');
 });
+
+// Owner, 2026-12-25: "A status indicator on when somebody installs a Craft app
+// should show the progress."
+test('an install shows its progress as it moves, in Apps and in Make', async ({ page }, info) => {
+  seed(info);
+  let progress: any = null, installing = false, list: any = null;
+  // The server's own list, read once; only Blender's install is played here.
+  await page.route('**/api/tools', async route => {
+    list = list || await (await route.fetch()).json();
+    const d = structuredClone(list);
+    for (const t of d.tools) if (t.id === 'blender') Object.assign(t, { installing, progress, chosen: installing, files: true });
+    await route.fulfill({ json: d });
+  });
+  await page.route('**/api/tools/blender/install', route => { installing = true; return route.fulfill({ status: 202, json: { ok: true, installing: true } }); });
+  await page.goto('/');
+  await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any).switchView === 'function');
+  await page.evaluate(() => { (window as any).eval("_craft.tab = 'apps'"); (window as any).switchView('craft'); });
+  const card = page.locator('.craft-app[data-app="blender"]'), bar = card.getByRole('progressbar', { name: 'Installing Blender' });
+  await card.locator('.btn.primary').click();
+  await expect(bar).toBeVisible();
+  await expect(bar).not.toHaveAttribute('aria-valuenow', /./);
+
+  const MB = 1048576;
+  progress = { step: 'downloading', part: 1, parts: 1, bytes: 90 * MB, total: 360 * MB };
+  await expect(bar).toHaveAttribute('aria-valuenow', '25');
+  await expect(card.locator('.craft-prog-text')).toContainText('Downloading · 90.0 MB of 360.0 MB');
+  // The next step moves the bar and leaves the card itself in place.
+  await card.evaluate(el => { (el as any)._same = true; });
+  progress = { ...progress, bytes: 270 * MB };
+  await expect(bar).toHaveAttribute('aria-valuenow', '75');
+  await expect(card.locator('.craft-prog-bar')).toHaveJSProperty('value', 75);
+  expect(await card.evaluate(el => (el as any)._same), 'the card was not drawn again').toBe(true);
+  if (process.env.CRAFT_SHOT) await card.screenshot({ path: process.env.CRAFT_SHOT + '-' + info.project.name + '.png' });
+
+  // A second build, and a host that does not say how big the file is.
+  progress = { step: 'downloading', part: 2, parts: 2, bytes: 5 * MB, total: null };
+  await expect(card.locator('.craft-prog-text')).toHaveText('Downloading · part 2 of 2 · 5.0 MB');
+  await expect(card.locator('.craft-prog-bar')).toHaveCount(2);
+  progress = { step: 'unpacking', part: 2, parts: 2 };
+  await expect(card.locator('.craft-prog-text')).toHaveText('Unpacking · part 2 of 2');
+
+  installing = false; progress = null;
+  await expect(bar).toHaveCount(0);
+  await expect(card.locator('.craft-app-state')).toHaveText('Not installed');
+
+  // Started from Make, its tile counts too.
+  await page.evaluate(() => (window as any).eval("_craft.tab = 'make'; _craftAppsRefresh()"));
+  const tile = page.locator('.craft-kind[data-kind="blender"] .craft-kind-n');
+  progress = { step: 'downloading', part: 1, parts: 1, bytes: 40 * MB, total: 100 * MB };
+  await page.locator('.craft-add-btn[data-app="blender"]').click();
+  await expect(tile).toHaveText('Installing 40%');
+  progress = { ...progress, bytes: 60 * MB };
+  await expect(tile).toHaveText('Installing 60%');
+});

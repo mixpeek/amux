@@ -42314,7 +42314,6 @@ function _craftRender() {
 // until it is chosen here (GET/POST/DELETE /api/tools[/<id>/install]).
 let _craftAppsPoll = null;
 function _craftAppState(a) {
-  if (a.installing) return { cls: 'busy', text: 'Installing…' };
   if (a.installed) {
     const v = String(a.app_version || a.web_tag || a.cli_tag || '').replace(/-nightly\..*$/, ' nightly');
     const partial = a.verdict === 'tool_partial' ? ' · part of it is still installing' : '';
@@ -42323,6 +42322,45 @@ function _craftAppState(a) {
   if ((a.errors || []).length) return { cls: 'err', text: 'Did not install: ' + String(a.errors[a.errors.length - 1]).slice(0, 160) };
   if (a.chosen) return { cls: 'busy', text: (a.pending || []).length ? 'Chosen · its build is not ready yet' : 'Chosen · installs on the next sync' };
   return { cls: 'off', text: 'Not installed' };
+}
+// How far an install is: the installer's own steps (/api/tools `progress`). Only a
+// download has a percentage; the other steps say what is happening. An app with
+// two builds (its editor and its command line) gets one bar for each.
+const _CRAFT_STEPS = { waiting: 'Waiting for another install to finish', finding: 'Finding the newest release', downloading: 'Downloading',
+  checking: 'Checking the download', unpacking: 'Unpacking', starting: 'Checking that it runs' };
+function _craftAppProgress(a) {
+  const p = a.progress || {}, parts = Math.max(1, Number(p.parts) || 1), part = Math.min(parts, Math.max(1, Number(p.part) || 1));
+  const got = Number(p.bytes) || 0, total = Number(p.total) || 0, down = p.step === 'downloading';
+  const pct = down && total ? Math.min(100, Math.floor(100 * got / total)) : null;
+  const text = (_CRAFT_STEPS[p.step] || 'Installing…') + (parts > 1 ? ' · part ' + part + ' of ' + parts : '')
+    + (down && got ? ' · ' + _fmtBytes(got) + (total ? ' of ' + _fmtBytes(total) : '') : '');
+  return { parts, part, pct, text, fetched: ['checking', 'unpacking', 'starting'].includes(p.step) };
+}
+function _craftAppProgressHtml(a) {
+  const p = _craftAppProgress(a);
+  const bars = Array.from({ length: p.parts }, (_, i) => {
+    const n = i + 1, fill = n < p.part || (n === p.part && p.fetched) ? 100 : n === p.part ? p.pct || 0 : 0;
+    return '<progress class="craft-prog-bar' + (n === p.part && p.pct === null ? ' craft-prog-wait' : '') + '" max="100" value="' + fill + '" aria-hidden="true"></progress>';
+  }).join('');
+  return '<div class="craft-prog-bars" role="progressbar" aria-label="Installing ' + esc(a.label || a.id) + '" aria-valuemin="0" aria-valuemax="100"'
+    + (p.pct === null ? '' : ' aria-valuenow="' + p.pct + '"') + ' aria-valuetext="' + esc(p.text) + '">' + bars + '</div>'
+    + '<div class="craft-prog-text"><span>' + esc(p.text) + '</span>' + (p.pct === null ? '' : '<b>' + p.pct + '%</b>') + '</div>';
+}
+// Make's tile has room for a word: the percentage, or that it is installing.
+function _craftTileProgress(a) {
+  const p = _craftAppProgress(a);
+  return 'Installing' + (p.pct === null ? '…' : ' ' + p.pct + '%' + (p.parts > 1 ? ' · ' + p.part + ' of ' + p.parts : ''));
+}
+// Between polls only the bars change, so an open Details, the focus and the
+// scroll stay as they are. Unchanged markup is left alone: its pulse keeps time.
+function _craftAppsProgressPaint() {
+  const put = (el, html) => { if (el && el._craftHtml !== html) { el.innerHTML = html; el._craftHtml = html; } };
+  for (const a of _toolsCache || []) {
+    if (!a.installing) continue;
+    const id = CSS.escape(a.id);
+    put(document.querySelector('#craft-body .craft-app[data-app="' + id + '"] .craft-prog'), _craftAppProgressHtml(a));
+    put(document.querySelector('#craft-body .craft-kind[data-kind="' + id + '"] .craft-kind-n'), esc(_craftTileProgress(a)));
+  }
 }
 // Which app for what: the registry's own words (docs/craft-apps.md), the same
 // ones workers read. The other apps it names are shown by their label.
@@ -42365,21 +42403,26 @@ function _craftAppsRender(body) {
           + '<div class="craft-app-top">' + _craftIco(k.icon, k.tone) + '<div class="craft-app-title"><b>' + esc(a.label || a.id) + '</b>'
           + '<span class="craft-dim">' + esc(a.source === 'download' ? k.name + ' · desktop app' : a.builtin ? k.group : k.name) + (a.homepage ? ' · <a href="' + esc(a.homepage) + '" target="_blank" rel="noopener">' + esc(a.homepage.replace(/^https?:\/\//, '')) + '</a>' : '') + '</span></div></div>'
           + '<div class="craft-app-about">' + (a.use_for ? _craftAppNamed(a.use_for) : esc(a.about || k.about || '')) + '</div>' + _craftAppGuide(a) + extra
-          + '<div class="craft-app-foot"><span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span><span class="craft-gap"></span>' + btn + '</div></div>';
+          + (a.installing ? '<div class="craft-prog">' + _craftAppProgressHtml(a) + '</div>' : '')
+          + '<div class="craft-app-foot">' + (a.installing ? '' : '<span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span>') + '<span class="craft-gap"></span>' + btn + '</div></div>';
       }).join('') + '</div></section>';
     }).join('') + '</div>';
   _craftAppsWatch();
 }
-// While anything installs, read the list every few seconds until it settles.
+// While anything installs, read the list every second until it settles. The view
+// is drawn again only when an install starts or ends.
 function _craftAppsWatch() {
-  const busy = (_toolsCache || []).some(a => a.installing);
-  if (busy && !_craftAppsPoll) {
-    _craftAppsPoll = setInterval(async () => {
-      await _toolsList(true);
-      if (_craft.tab === 'apps' && !_craft.kind && !_craft.edit) _craftRender();
-      if (!(_toolsCache || []).some(a => a.installing)) { clearInterval(_craftAppsPoll); _craftAppsPoll = null; }
-    }, 4000);
-  }
+  const busy = () => (_toolsCache || []).filter(a => a.installing).map(a => a.id).join();
+  if (!busy() || _craftAppsPoll) return;
+  let reading = false;
+  _craftAppsPoll = setInterval(async () => {
+    if (reading || document.hidden) return;
+    reading = true;
+    const was = busy();
+    try { await _toolsList(true); } finally { reading = false; }
+    if (!_craft.kind && !_craft.edit) { if (busy() === was) _craftAppsProgressPaint(); else _craftRender(); }
+    if (!busy()) { clearInterval(_craftAppsPoll); _craftAppsPoll = null; }
+  }, 1000);
 }
 async function _craftAppsRefresh() { await _toolsList(true); _craftRender(); }
 async function _craftAppInstall(id) {
@@ -42413,7 +42456,7 @@ function _craftTiles(kinds, q) {
     return '<section class="craft-group"><h2>' + esc(g) + '</h2><div class="craft-tiles">'
     + have.filter(k => k.group === g).map(k => {
       const n = (_craft.rows || []).filter(r => r.kind === k.id).length;
-      const note = !k.app.web ? 'Not ready yet' : n ? n + (n === 1 ? ' file' : ' files') : '';
+      const note = k.app.installing ? esc(_craftTileProgress(k.app)) : !k.app.web ? 'Not ready yet' : n ? n + (n === 1 ? ' file' : ' files') : '';
       return '<button type="button" class="craft-kind' + (k.app.web ? '' : ' craft-off') + '" data-kind="' + esc(k.id) + '" onclick="_craftGo(this.dataset.kind)">'
         + _craftIco(k.icon, k.tone) + '<span class="craft-kind-text"><b>' + esc(k.name) + '</b><span class="craft-dim">' + esc(k.about) + '</span></span>'
         + (note ? '<span class="craft-kind-n">' + note + '</span>' : '') + '</button>';
@@ -42422,6 +42465,7 @@ function _craftTiles(kinds, q) {
       '<button type="button" class="btn craft-add-btn" data-app="' + esc(k.app.id) + '" title="' + esc(k.about) + '" onclick="_craftAppInstall(this.dataset.app)"' + (k.app.installing ? ' disabled' : '') + '>'
         + _icon(k.app.installing ? 'loader' : 'plus') + ' ' + esc(k.name) + '</button>').join('') + '</div>' : '') + '</div></section>';
   }).join('');
+  _craftAppsWatch();
   return wrap;
 }
 function _craftHead(cur) {
