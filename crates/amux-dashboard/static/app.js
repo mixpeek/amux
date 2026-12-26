@@ -53429,15 +53429,26 @@ function _peekFilesUnmount() {
 // worker's tab row, so the tabs stay and choosing one closes what was opened.
 // One observer per page covers every path that opens them.
 const _UNDER_PEEK_TABS = ['file-overlay', 'board-detail-overlay'];
+// On a phone a file takes the whole screen instead (owner, 2026-12-26: "file
+// view should not have this on mobile"): the worker's header, task, toolbar
+// and tabs left a third of the screen for the file. Its own header has Back
+// and Close, and closing it shows the worker as it was.
+let _fileOverlayFullLogged = false;
 function _fileOverlayPlace() {
   const ov = document.getElementById('peek-overlay');
   const tabs = ov && ov.querySelector('.peek-tabs');
   const shown = !!(_peekShown() && tabs && tabs.getClientRects().length);
   const bottom = shown ? Math.round(tabs.getBoundingClientRect().bottom) + 'px' : '';
+  const phone = window.matchMedia('(max-width: 600px)').matches;
   for (const id of _UNDER_PEEK_TABS) {
     const el = document.getElementById(id);
     if (!el) continue;
-    const on = shown && el.classList.contains('active');
+    const full = phone && id === 'file-overlay';
+    if (full && shown && el.classList.contains('active') && !_fileOverlayFullLogged) {
+      _fileOverlayFullLogged = true;
+      console.info('[peek] verdict=file_full_screen_on_phone worker=' + peekSession);
+    }
+    const on = shown && !full && el.classList.contains('active');
     if (on) el.style.setProperty('--peek-tabs-bottom', bottom);
     el.classList.toggle('under-peek-tabs', on);
   }
