@@ -2721,7 +2721,10 @@ async function _initIdentity() {
       // A 401 is an authentication refusal, including on self-hosted remote
       // browsers. The worker read owns the local access/recovery message; cloud
       // gateways retain their existing login redirect.
-      if (location.hostname.endsWith('.amux.io')) {
+      // A server with its own sign-in door has no such address: the person met a bare 401 there, and
+      // so did the next one at that browser. Its login page is one uncached load away.
+      if (_onDoorHost()) _frontDoorSignin();
+      else if (location.hostname.endsWith('.amux.io')) {
         window.location.replace('/api/cloud-logout');
       }
       return;
@@ -3477,9 +3480,22 @@ function _onDoorHost() {
 // Sign out of this server on this device (2026-10-17). In the iOS app, back to its setup
 // screen (an address, or amux Cloud sign-in). On an amux Cloud server, the door's logout.
 // Elsewhere the owner/member cookies end and the page reloads to its sign-in.
+// The next person at this browser starts from the server: the saved page and what was read with it are this person's.
+// Signing out never waits on it for long: a part that is stuck is said, and the door ends the session all the same.
+async function _forgetThisDevice() {
+  const part = (what, work) => Promise.race([work(), new Promise((_, no) => setTimeout(no, 3000, new Error('not done after 3 s')))])
+    .catch(e => console.warn('[sign out] ' + what + ' on this device was not cleared', e));
+  sessionStorage.removeItem('amux_front_door_signin');
+  await Promise.all([
+    part('what was read', () => _readCache.clear()),
+    part('the saved page', async () => { for (const k of await window.caches?.keys() || []) await caches.delete(k); }),
+    part('the service worker', async () => { for (const r of await navigator.serviceWorker?.getRegistrations() || []) await r.unregister(); }),
+  ]);
+}
 async function _connectionSignOut() {
   if (_appBridge('switch-server')) return;
   if (_onDoorHost()) {
+    await _forgetThisDevice();
     location.assign('/_door/logout');
     return;
   }

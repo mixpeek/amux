@@ -28,6 +28,12 @@ resource "aws_cognito_user_pool" "people" {
       sms_message   = "Your username is {username} and your password is {####}"
     }
   }
+  # Sent for "Forgot your password".
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = "Your code for ${var.domain}"
+    email_message        = replace(templatefile("${path.module}/reset.html.tftpl", { domain = var.domain }), "\n", "")
+  }
   user_pool_add_ons { advanced_security_mode = "ENFORCED" }
   # An address changes only once its new owner has confirmed it: the email is who amux takes the person to be.
   user_attribute_update_settings { attributes_require_verification_before_update = ["email"] }
