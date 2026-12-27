@@ -743,6 +743,21 @@ class OnTheServer(unittest.TestCase):
                         self.assertNotRegex(block, r"s3:Delete|s3:\*|Bypass")
 
 
+class SignInLook(unittest.TestCase):
+    def test_the_sign_in_page_has_the_dashboards_colors_of_today(self):
+        """A color changed in app.css and not here fails: run server/signin-look/make.py and commit what it writes."""
+        import importlib.util
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server", "signin-look")
+        spec = importlib.util.spec_from_file_location("signin_look", os.path.join(here, "make.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        for name, text in m.files().items():
+            with open(os.path.join(here, name)) as f:
+                self.assertEqual(f.read(), text, name)
+            self.assertLess(len(text), 2_000_000)
+        self.assertEqual(m.S["components"]["primaryButton"]["lightMode"]["defaults"]["backgroundColor"], "1d4ed8ff")
+
+
 class Packages(unittest.TestCase):
     def test_no_setup_step_installs_with_the_tool_that_gives_up_on_a_lock(self):
         """2026-12-26: a new server's first start stopped because Inspector was installing itself at the same minute."""
