@@ -76796,7 +76796,7 @@ async function loadCommitGuard() {
     const t = document.getElementById('settings-commitguard-toggle');
     const st = document.getElementById('settings-commitguard-status');
     if (t) t.checked = !!d.enabled;
-    if (st) st.textContent = d.enabled ? 'On' : 'Off';
+    if (st) { st.textContent = d.enabled ? 'On' : 'Off'; st.classList.remove('is-error'); }
   } catch(e) {}
 }
 async function saveCommitGuard(enabled) {
@@ -76822,7 +76822,7 @@ async function loadTaskGuard() {
     const t = document.getElementById('settings-taskguard-toggle');
     const st = document.getElementById('settings-taskguard-status');
     if (t) t.checked = !!d.enabled;
-    if (st) st.textContent = d.enabled ? _taskGuardStatusOn : 'Off';
+    if (st) { st.textContent = d.enabled ? _taskGuardStatusOn : 'Off'; st.classList.remove('is-error'); }
   } catch(e) {}
 }
 async function saveTaskGuard(enabled) {
