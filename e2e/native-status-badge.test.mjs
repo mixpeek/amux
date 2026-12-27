@@ -75,7 +75,7 @@ test('the worker-details header pill is the status-evidence button, with no sepa
 
 test('an idle worker whose change is on its way says how far it has got',()=>{
  const html=badge({running:true,status:'idle',landing:1,landing_step:{step:'in_line',place:3}});
- assert.match(html,/>idle/);
+ assert.match(html,/>working · landing</);
  assert.match(html,/aria-label="Step 2 of 3: checks, line, merge"/);
  assert.match(html,/In line to merge, 2 ahead/);
  assert.ok(html.indexOf('worker-journey')>html.indexOf('</button>'),'beside the pill, never inside it');

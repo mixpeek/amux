@@ -1289,6 +1289,11 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // off the migrations. 44 numeric timestamp columns; 5 are milliseconds and
     // they are the whole trap.
     ("_amux_invariant_incident", "resolved_at", false),
+    // 20261227003000: work set out as stages (api/pipeline_runs.rs), epoch seconds.
+    ("pipeline_runs", "began", false),
+    ("pipeline_runs", "closed", false),
+    ("pipeline_run_plans", "at", false),
+    ("pipeline_run_events", "seen", false),
     // 20261226064957: one row per person (api/people.rs), epoch seconds.
     ("people", "created_at", false),
     ("person_identities", "created_at", false),
