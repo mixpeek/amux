@@ -524,6 +524,7 @@ newer_takes_the_wait() { # <sha>
 }
 
 target="$tip"
+unset AMUX_DEPLOY_ATTEMPT_FILE   # the pass before this one may have set it, for another commit
 from_prebuild=$(finished_prebuild || true)
 if [ -n "$from_prebuild" ]; then
   target="$from_prebuild"

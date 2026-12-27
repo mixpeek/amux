@@ -41,6 +41,18 @@ else:
     os.execvp(a[a.index("--") + 1], a[a.index("--") + 1:])
 EOF
 export HOSTED_READY="$TMP/hosted-ready"
+# The copy got ready while a build waits (deploy_ready.py has tests of its own): for the commit in
+# $READY_FOR, a program that says so. $READY_CHANGES: its bytes change after they were handed over.
+cat > "$REPO/scripts/deploy_ready.py" <<'EOF'
+import hashlib, os, sys
+a = sys.argv; get = lambda k: a[a.index(k) + 1]; f = os.environ.get("READY_FOR", "")
+if a[1] == "prepare": print("== PREPARE %s live %s" % (get("--sha"), get("--live"))); sys.exit(0)
+if not (f and os.path.exists(f) and open(f).read().strip() == get("--sha")): sys.exit(1)
+b = b"#!/bin/sh\necho ready\n"; os.makedirs(os.path.dirname(get("--out")), exist_ok=True); os.unlink(f)
+open(get("--out"), "wb").write(b + (b"#\n" if os.environ.get("READY_CHANGES") else b"")); os.chmod(get("--out"), 0o755)
+print(hashlib.sha256(b).hexdigest(), "amux-dev", get("--sha"))
+EOF
+export READY_FOR="$TMP/ready-for"
 chmod +x "$REPO"/scripts/*.sh; printf '[workspace]\n' > "$REPO/Cargo.toml"
 commit() { # <file> <text>: a commit on main, now what origin/main names; prints it
   printf '%s\n' "$2" > "$REPO/$1"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "$2"
@@ -153,5 +165,18 @@ echo "$A 1000" > "$HOME/.amux/prebuild-done.waiting"; echo "$B $C" > "$HOSTED_RE
 restarted 2000; hold "${H[@]}" AMUX_DEPLOY_PREBUILT_HOLD_MAX_S=9999999999
 sleep 2   # the pending tip may be compiled from here on: nothing waits any more
 [ "$(healthy)" = "$B " ] && ! grep -qE "$A|$B" "$COMPILES" && [ "$("$INSTALL")" = hosted ] && ok "it goes live in one restart, and nothing was compiled" || bad "takeover: $(healthy) compiled $(cat "$COMPILES")"
+
+# 11. Got ready while it waits: a held pass starts that, and the install then only hashes and swaps.
+CLI=(AMUX_CLI_INSTALL="$TMP/cli/amux" AMUX_CLI_INSTALL_SYSTEM="$TMP/none/amux"); mkdir -p "$TMP/cli"; commit amux "true # the CLI" > /dev/null
+A=$(commit crates/a.rs "// thirty"); prebuild "$A"; B=$(commit crates/a.rs "// thirty-one"); was=$(live)
+: > "$COMPILES"; : > "$TMP/log"; restarted 60; hold "${CLI[@]}"; sleep 1
+grep -q "== PREPARE $A live $was" "$TMP/log" && ok "a held pass gets the build ready" || bad "nothing was got ready"
+echo "$A" > "$READY_FOR"; git -C "$TMP/src" rev-parse HEAD > "$TMP/src.was"; cp "$INSTALL" "$TMP/installed.was"
+restarted 2000; hold READY_CHANGES=1
+cmp -s "$INSTALL" "$TMP/installed.was" && grep -q "verdict=deploy_ready_changed" "$TMP/log" && [ "$(live)" = "$was" ] && ok "bytes that changed before the swap are not installed" || bad "changed bytes: live $(live)"
+[ "$(cat "$HOME/.amux/prebuild-done.deployed" 2>/dev/null)" != "$A" ] && ok "and that was no try" || bad "marked as tried"
+echo "$A" > "$READY_FOR"; : > "$TMP/log"; restarted 2000; echo "true # an older one" > "$TMP/cli/amux"; hold "${CLI[@]}"
+[ "$(healthy)" = "$A " ] && [ "$("$INSTALL")" = ready ] && grep -q "verdict=deploy_ready_used" "$TMP/log" && ok "the ready copy goes live" || bad "ready copy: $(healthy)"
+[ "$(grep -c "CLI SYNCED sha=$A\|RESTAMP NOT APPLICABLE sha=$A" "$TMP/log")" = 0 ] && grep -q "CLI SYNCED sha=$B" "$TMP/log" && ok "without another sync or restamp check" || bad "did them again"
 [ "$fails" = 0 ] && echo "test-deploy-from-prebuild: passed"
 exit "$fails"

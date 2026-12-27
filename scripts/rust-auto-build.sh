@@ -667,11 +667,19 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
   if ! activation_authorized; then
     exit 0
   fi
-  sync_bash_cli "$built_sha"
-  sync_authority_launcher "$built_sha"
-  sync_observed_edits_hooks "$built_sha"
-  sync_repo_git_hooks "$built_sha"
-  sync_worker_hooks "$built_sha"
+  # A held build is passed over every 40 s or so, and each of those passes has synced: 196 s at
+  # load 110 for nothing when its time came. Not twice within 10 minutes for the same one.
+  _synced=""; _synced_at=0
+  read -r _synced _synced_at < "${STAMP}.synced" 2>/dev/null || true
+  case "$_synced_at" in ''|*[!0-9]*) _synced_at=0 ;; esac
+  if [ -z "${AMUX_DEPLOY_ATTEMPT_FILE:-}" ] || [ "$_synced" != "$built_sha" ] || [ $(( $(date +%s) - _synced_at )) -ge 600 ]; then
+    sync_bash_cli "$built_sha"
+    sync_authority_launcher "$built_sha"
+    sync_observed_edits_hooks "$built_sha"
+    sync_repo_git_hooks "$built_sha"
+    sync_worker_hooks "$built_sha"
+    echo "$built_sha $(date +%s)" > "${STAMP}.synced" 2>/dev/null || true
+  fi
   # ADOPTION COOLDOWN: batch rapid commits from multiple lanes into fewer
   # rebuilds. Each self-adoption kills all SSE connections (6-12s of
   # "Worker updates unavailable" on every client). With 28 lanes committing
@@ -707,6 +715,14 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
       _urgent=$(python3 -B "$REPO/scripts/deploy_urgent.py" "$REPO" "$last" "$built_sha" "${AMUX_DEPLOY_RED_FILE:-}" 2>> "$LOG" || true)
       if [ -z "$_urgent" ]; then
         echo "== $(date '+%F %T') COOLDOWN $built_sha — last adoption ${elapsed}s ago, waiting ${remaining}s more (cooldown=${COOLDOWN_S}s, $_hold_why) verdict=deploy_held_to_batch" >> "$LOG"
+        # Meanwhile, beside this and at low priority: its check, unpacking and signing.
+        if [ -f "$REPO/scripts/deploy_ready.py" ]; then
+          sed 1d "${STAMP}.includes" > "${STAMP}.ready_includes" 2>/dev/null || : > "${STAMP}.ready_includes"
+          _live=$(sed -n 's/.*"sha": *"\([0-9a-f]\{40\}\)".*/\1/p' "${INSTALL}.identity.json" 2>/dev/null | head -1 || true)
+          perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' nice -n 10 python3 -B "$REPO/scripts/deploy_ready.py" prepare \
+            --repo "$REPO" --sha "$built_sha" --includes "${STAMP}.ready_includes" --live "$_live" </dev/null >> "$LOG" 2>&1 &
+          disown 2>/dev/null || true
+        fi
         exit 0
       fi
       echo "== $(date '+%F %T') COOLDOWN SKIPPED $built_sha ${elapsed}s after the last adoption: $_urgent verdict=deploy_urgent" >> "$LOG"
@@ -898,6 +914,8 @@ _at_permitted=$SECONDS
 # disk-clear diagnostic run never installs anything, so it never re-stamps.
 [ "$head" != "$last" ] && RESTAMP_CANDIDATE=1
 [ "${AMUX_RS_DISK_CLEAR_ONLY:-}" = 1 ] && RESTAMP_CANDIDATE=0
+# The launcher names a finished build only when its compile inputs differ from the live server's.
+[ -n "${AMUX_DEPLOY_ATTEMPT_FILE:-}" ] && RESTAMP_CANDIDATE=0
 if [ "${RESTAMP_CANDIDATE:-0}" = 1 ] && restamp_without_compile "$built_sha" >> "$LOG" 2>&1; then
   exit 0
 fi
@@ -1103,9 +1121,19 @@ fi
   # snapshot, keeps the same isolation from anyone's uncommitted edits and
   # lets the `deploy` profile rebuild only what changed (14s to 63s).
   # Falls back to a throwaway worktree if the stable one cannot be prepared.
+  # GOT READY WHILE IT WAITED (deploy_ready.py): checked, unpacked and signed already. Taken once;
+  # whatever does not match exactly is deleted there and everything below runs as ever.
+  READY_SHA256=""; READY_SIGNED=""; READY_BIN="${AMUX_DEPLOY_TARGET_DIR:-$HOME/.amux/rust-build-target}/hosted/ready"
+  if [ -f "$REPO/scripts/deploy_ready.py" ]; then
+    _r=$(python3 -B "$REPO/scripts/deploy_ready.py" take --sha "$built_sha" --out "$READY_BIN" 2>&1) || { [ -z "$_r" ] || echo "$_r"; _r=""; }
+    read -r READY_SHA256 READY_SIGNED _built <<< "$_r" || true
+    [[ "$READY_SHA256" =~ ^[0-9a-f]{64}$ ]] || { READY_SHA256=""; READY_SIGNED=""; }
+  fi
   BUILD_SHA="$(git -C "$REPO" rev-parse HEAD)"
   STABLE="${AMUX_DEPLOY_SRC:-$HOME/.amux/deploy-build-src}"
-  if [ -d "$STABLE" ] && git -C "$STABLE" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+  if [ -n "$READY_SHA256" ]; then
+    WORK="$REPO"; WORK_STABLE=1   # nothing is compiled, so no source is checked out for it
+  elif [ -d "$STABLE" ] && git -C "$STABLE" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
       && git -C "$STABLE" reset -q --hard && git -C "$STABLE" clean -qfdx \
       && git -C "$STABLE" checkout -q --detach "$BUILD_SHA"; then
     WORK="$STABLE"; WORK_STABLE=1
@@ -1228,7 +1256,10 @@ fi
   # same install, identity stamp, health check and rollback as a local build. Absent, the
   # build below runs as before.
   PREBUILT="${AMUX_DEPLOY_PREBUILT_DIR:+$AMUX_DEPLOY_PREBUILT_DIR/$built_sha/amux-server}"
-  if [ -n "$PREBUILT" ] && [ -f "$PREBUILT" ] && [ -x "$PREBUILT" ] \
+  if [ -n "$READY_SHA256" ]; then
+    BUILD_OK=1; BUILT_BIN="$READY_BIN"; DEPLOY_KIND=prebuilt
+    echo "== deploy build was got ready while it waited: $built_sha, built by GitHub at $_built, signed $READY_SIGNED verdict=deploy_ready_used" | tee -a "$BUILD_OUT"
+  elif [ -n "$PREBUILT" ] && [ -f "$PREBUILT" ] && [ -x "$PREBUILT" ] \
      && [ "$(wc -c < "$PREBUILT" | tr -d ' ')" -gt 1048576 ]; then
     mkdir -p "$DEPLOY_TARGET/deploy"
     cp -f "$PREBUILT" "$DEPLOY_TARGET/deploy/amux-server.prebuilt.$$" \
@@ -1381,7 +1412,10 @@ fi
     #   Keychain Access ▸ Certificate Assistant ▸ Create a Certificate…
     #     name: amux-dev   type: Self Signed Root   Code Signing
     # then it is picked up here automatically on the next build.
-    if [ "$(uname -s)" = "Darwin" ]; then
+    if [ -n "$READY_SIGNED" ] && [ "$READY_SIGNED" = "${AMUX_CODESIGN_IDENTITY:-amux-dev}" ]; then
+      echo "== signed as '$READY_SIGNED' while it waited"
+    elif [ "$(uname -s)" = "Darwin" ]; then
+      READY_SHA256=""   # signed here, so its bytes are new ones
       CS_ID="${AMUX_CODESIGN_IDENTITY:-amux-dev}"
       if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$CS_ID"; then
         # --identifier IS LOAD-BEARING, and leaving it out silently defeats the
@@ -1406,14 +1440,23 @@ fi
       fi
     fi
     _t_receipt=$(date +%s)
-    PROV_JSON=$(python3 - "$INSTALL_TMP" "$PROV_JSON" "$head" <<'PYIDENTITY'
+    PROV_JSON=$(python3 - "$INSTALL_TMP" "$PROV_JSON" "$head" "$READY_SHA256" <<'PYIDENTITY'
 import hashlib,json,sys
 with open(sys.argv[1], 'rb') as f:
-    build=hashlib.file_digest(f, 'sha256').hexdigest()[:16] if hasattr(hashlib, 'file_digest') else hashlib.sha256(f.read()).hexdigest()[:16]
+    full=hashlib.file_digest(f, 'sha256').hexdigest() if hasattr(hashlib, 'file_digest') else hashlib.sha256(f.read()).hexdigest()
+if sys.argv[4] and full!=sys.argv[4]: raise SystemExit(3)
+build=full[:16]
 d=json.loads(sys.argv[2]); d.update(build=build, trigger=sys.argv[3], compiled_at=d['sha'])
 print(json.dumps(d))
 PYIDENTITY
-)
+) || {
+      # The last look before the swap: these are not the bytes that were checked. Nothing is
+      # installed, this was no try, and the next pass checks GitHub's file from the start.
+      echo "== !! the copy got ready for $built_sha changed before the swap; not installed verdict=deploy_ready_changed"
+      rm -f "$INSTALL_TMP" "$READY_BIN"; INSTALL_TMP=""
+      [ -z "${AMUX_DEPLOY_ATTEMPT_FILE:-}" ] || rm -f "$AMUX_DEPLOY_ATTEMPT_FILE"
+      exit 0
+    }
     # AMUX_ACTIVATION_ROLLBACK=1 (amux Cloud, which deploys main's tip without
     # waiting for CI): keep what is live, so a build that installs but does not
     # come up healthy is put back below.
