@@ -166,6 +166,14 @@ async fn end_overdue(home: &Path) {
     }
 }
 
+/// This server's own address, which it publishes at start. Without one the script would ask
+/// `amux url`, and a second server (a test's, in its own folder) then judges, and on `apply`
+/// removes, the checkouts of the machine's real one.
+fn own_url(home: &std::path::Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(home.join("endpoint.json")).ok()?).ok()?;
+    v["canonical_url"].as_str().filter(|u| !u.is_empty()).map(str::to_string)
+}
+
 /// One clean-up run. `--apply` asks; the setting the script reads back decides.
 pub(crate) async fn clean_tick() {
     let home = crate::config::amux_home();
@@ -177,9 +185,11 @@ pub(crate) async fn clean_tick() {
         return;
     }
     end_overdue(&home).await;
-    // This server's own address, which it publishes at start.
-    let url = std::fs::read(home.join("endpoint.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["canonical_url"].as_str().map(str::to_string)).unwrap_or_default();
+    let Some(url) = own_url(&home) else {
+        tracing::info!(measured = false, n_considered = 0, verdict = "worktree_clean_address_unknown",
+            "the worktree clean-up waits for its next turn: this server has not published its address yet");
+        return;
+    };
     let started = tokio::process::Command::new("nice")
         .args(["-n", "15", "python3"])
         .arg(&script)
@@ -279,6 +289,16 @@ mod tests {
         assert_eq!(overdue(&run, 1000.0 + limit + 1.0), Some(4242));
         for v in [json!({}), json!({"pid": 1, "started": 0.0}), json!({"pid": 4242}), json!({"pid": -7, "started": 0.0})] {
             assert_eq!(overdue(&v, 1e10), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_server_with_no_address_of_its_own_yet_has_none_to_clean_for() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(own_url(d.path()), None, "before it publishes one");
+        for (text, want) in [("{", None), ("{}", None), (r#"{"canonical_url":""}"#, None), (r#"{"canonical_url":"https://localhost:1"}"#, Some("https://localhost:1"))] {
+            std::fs::write(d.path().join("endpoint.json"), text).unwrap();
+            assert_eq!(own_url(d.path()).as_deref(), want, "{text}");
         }
     }
 
