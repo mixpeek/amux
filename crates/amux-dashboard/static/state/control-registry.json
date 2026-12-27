@@ -9516,6 +9516,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_toolPhoneCard": {
+      "kind": "command._toolPhoneCard",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_toolViewSwitch": {
       "kind": "command._toolViewSwitch",
       "feedback_required": true,

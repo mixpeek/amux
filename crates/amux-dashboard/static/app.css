@@ -121,6 +121,7 @@
   body.light #file-overlay .file-overlay-body.file-image,
   body.light #file-overlay .file-overlay-body.file-video,
   body.light #file-overlay .file-overlay-body.file-pdf,
+  body.light #file-overlay .file-overlay-body.file-tool-card,
   body.light #file-overlay .file-overlay-body.markdown { background: var(--bg); color: var(--text); }
   body.light #file-overlay .file-overlay-body.file-video { background: var(--shade); }
   /* ── Reports ── */
@@ -1561,6 +1562,7 @@
   /* An outside app editing the file (app.js _toolMount): the app fills the body. */
   .file-overlay-body.file-tool { padding:0;display:flex;flex-direction:column;overflow:hidden;white-space:normal;background:var(--bg); }
   .file-tool-frame { flex:1;min-height:0;width:100%;border:0;display:block; }
+  .file-overlay-body.file-tool-card { display: flex; background: var(--bg); color: var(--text); font-family: inherit; white-space: normal; }
   .file-tool-note { padding:var(--space-2) var(--space-3);font-size:var(--fs-base);color:var(--text);background:var(--surface-2,var(--bg));border-bottom:1px solid var(--border); }
   /* AMUX-3068: pdf.js renders each page to a canvas, stacked and centered, so
      PDFs preview on iOS where the native <embed> is blank. Pages fit the

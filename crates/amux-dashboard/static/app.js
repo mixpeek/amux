@@ -43377,6 +43377,29 @@ function _toolQuick(path) {
   if (_PREVIEW_FIRST_EXTS.includes(_toolExt(path)) && _fileAppView !== path) return true;
   return false;
 }
+// The app for a file the built-in viewer has no drawing of, only its insides:
+// AniCraft's JSON, a list of what is in MaterialCraft's ZIP, a .psd's size.
+function _toolUndrawn(data) {
+  const e = _toolExt(data.path), { own, other } = _toolsFor(data.path);
+  if (own.length) return own[0];
+  const drawn = data.is_image || data.is_pdf || e === '.pdf' || _PREVIEW_FIRST_EXTS.includes(e) || !_TOOL_VIEW_EXTS.includes(e);
+  return drawn ? null : other[0] || null;
+}
+function _toolPhoneCard(data, body, tool) {
+  const kind = _craftKindOf(tool);
+  document.getElementById('file-edit-wrap').style.display = 'none';
+  body.style.display = '';
+  body.className = 'file-overlay-body file-tool-card';
+  body.innerHTML = '<div class="fe-drawer-card">'
+    + '<div class="fe-drawer-card-icon" aria-hidden="true">' + _icon(kind.icon) + '</div>'
+    + '<div class="fe-drawer-card-name">' + esc(data.path.split('/').pop()) + '</div>'
+    + '<div class="fe-drawer-card-why">This file has no preview. Its editor works here, and has more room on a computer.</div>'
+    + '<button type="button" class="btn primary fe-drawer-card-open">' + esc('Open in ' + kind.name) + '</button>'
+    + '<button type="button" class="btn">Show file contents</button></div>';
+  const [open, contents] = body.querySelectorAll('button');
+  open.onclick = () => _toolViewSwitch(data.path, false);
+  contents.onclick = () => _toolViewSwitch(data.path, true);
+}
 function _toolViewerFor(path) {
   if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _toolQuick(path)) return null;
   const { own, other } = _toolsFor(path);
@@ -43562,7 +43585,7 @@ function _toolsMenuSync(data) {
     const b = document.createElement('button');
     b.className = 'file-view-tab file-tab-tool';
     b.type = 'button';
-    b.textContent = inApp ? 'Open in ' + _craftKindOf(t).name : own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
+    b.textContent = inApp || own.includes(t) ? 'Open in ' + _craftKindOf(t).name : own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
     b.title = 'Edit this file here; saves go back to this file';
     b.onclick = () => {
       if (inApp) { _toolViewSwitch(data.path, false); return; }
@@ -43632,7 +43655,8 @@ function _toolMount(data, body, tool, create, opts) {
   // another site with the file in the address. `shell` is on the apps origin and
   // frames the app: no new windows, no forms. What the app may connect to is in
   // api/tools.rs.
-  const author = _localMemberEmail || _cloudEmail || 'Owner', at = new URL(tool.web_url, location.href), home = at.origin;
+  // A name for the app's comments, never the address: the app's code is not amux's.
+  const author = (_localMemberEmail || _cloudEmail || 'Owner').split('@')[0], at = new URL(tool.web_url, location.href), home = at.origin;
   const shell = document.createElement('iframe');
   shell.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-pointer-lock');
   shell.allow = 'clipboard-read; clipboard-write; fullscreen';
@@ -44485,7 +44509,15 @@ function _renderFileBody(data, mode) {
   // Before the app list has loaded once, the file renders as it always did and
   // is re-rendered in its app if the list says it belongs to one: holding every
   // file for the list delayed every first open (file-view-bottom.spec.ts).
-  // On a phone the file shows in the built-in viewer; the ⋯ menu's Edit opens the app.
+  // On a phone a card offers the app: there is no preview of these to show first.
+  if (data && data.path && data.source !== 'git' && !asText && _toolPhone() && _fileQuickView !== data.path && _fileAppView !== data.path) {
+    if (_toolsCache === null) {
+      _toolsList().then(() => { if (_fileData === data && _toolUndrawn(data)) _renderFileBody(data, mode); });
+    } else {
+      const tool = _toolUndrawn(data);
+      if (tool) { _toolPhoneCard(data, body, tool); return; }
+    }
+  }
   if (data && data.path && !_toolQuick(data.path)) {
     if (_toolsCache === null) {
       _toolsList().then(() => { if (_fileData === data && _toolsFor(data.path).own.length) _renderFileBody(data, mode); });

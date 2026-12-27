@@ -22,10 +22,9 @@ test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ 
 
   await page.goto('/');
   await page.evaluate(p => (window as any).openFilePreview(p), file);
-  // A phone opens the built-in viewer first (test below); the switch opens the app.
+  // A phone shows a card first (test below); its button opens the app.
   if (await page.evaluate(() => (window as any)._toolPhone())) {
-    await expect(page.locator('#file-body')).toContainText('hello from disk');
-    await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
+    await page.locator('#file-body').getByRole('button', { name: /^Open in / }).click();
   }
   const app = inApp(page);
   await expect(app.locator('#doc')).toHaveValue('hello from disk');
@@ -53,9 +52,8 @@ test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ 
 
 // The owner, 2026-12-23: "on mobile it should use the lightweight non craft
 // version of everything with an option to switch". On a phone-width screen a
-// file in an app's format shows in the built-in viewer, and the switch opens
-// the app for that file.
-test('on a phone a file opens in the built-in viewer, and the switch opens its app', async ({ page }, info) => {
+// file in an app's own format shows a card, and its button opens the app.
+test('on a phone an app\'s own file opens as a card that offers the app', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'sets its own phone width; one project is enough');
   const home = String(info.project.metadata?.home || '');
   seedCraftFixture(home);
@@ -68,10 +66,20 @@ test('on a phone a file opens in the built-in viewer, and the switch opens its a
   await page.goto('/');
   await page.evaluate(() => (window as any)._toolsList());
   await page.evaluate(p => (window as any).openFilePreview(p), file);
-  await expect(page.locator('#file-body')).toContainText('hello from disk');
+  // Nothing here draws an app's own format: a card, never the file's insides unasked.
+  const body = page.locator('#file-body');
+  await expect(body).toContainText('This file has no preview');
+  await expect(body).not.toContainText('hello from disk');
   await expect(page.locator('#file-body iframe.file-tool-frame')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await body.getByRole('button', { name: 'Show file contents' }).click();
+  await expect(body).toContainText('hello from disk');
 
-  await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
+  // Opened afresh, the card is back, and its button opens the app.
+  await page.goto('/');
+  await page.evaluate(() => (window as any)._toolsList());
+  await page.evaluate(p => (window as any).openFilePreview(p), file);
+  await body.getByRole('button', { name: /^Open in / }).click();
   const app = inApp(page);
   await expect(app.locator('#doc')).toHaveValue('hello from disk');
 });
