@@ -5,6 +5,7 @@ workers parked on Claude's limit prompt back to work (owner, 2026-10-15:
 amux-app sat on the weekly-limit prompt while three switches failed). Loads the
 shipped script as a module; no network, no CLI."""
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -72,6 +73,20 @@ for _txt, _want in (("Resets Jan 2, 2027 at 1am (America/New_York)", "2027-01-02
     expect(rot.parse_reset(_txt, _at27) == _want, "reads %r (got %s)" % (_txt, rot.parse_reset(_txt, _at27)))
 _full, _ = rot.merge_window({"used_percentage": 96, "resets_at": "2027-01-02T01:00:00-05:00"}, 100, None, "usage-probe", _at27)
 expect(_full == {"used_percentage": 100, "resets_at": "2027-01-02T01:00:00-05:00"}, "a probe that names no reset keeps the known one")
+# A reset that cannot be read announces itself, with the words on the screen; a read one does not.
+def _unread(fn):
+    n = len(open(os.environ["CLAUDE_ROTATE_LOG"]).readlines())
+    fn()
+    return [json.loads(l) for l in open(os.environ["CLAUDE_ROTATE_LOG"]).readlines()[n:] if "claude_rotate_reset_unread" in l]
+_week = "Current week (all models)\n100%% used\n%s\n"
+_got = _unread(lambda: rot.parse_usage(_week % "Resets the 2nd of January", _at27))
+expect(len(_got) == 1 and _got[0]["text"] == "Resets the 2nd of January" and _got[0]["window"] == "seven_day",
+       "an unread reset is logged with its words: %s" % _got)
+expect(_unread(lambda: rot.parse_usage(_week % "Resets Jan 2, 2027 at 1am (America/New_York)", _at27)) == [], "a read one logs nothing")
+_got = _unread(lambda: rot.merge_window({"used_percentage": 96, "resets_at": "2027-01-02T01:00:00-05:00"}, 100, None, "usage-api", _at27))
+expect(len(_got) == 1 and _got[0]["used"] == 100 and _got[0]["kept"] == "2027-01-02T01:00:00-05:00" and _got[0]["source"] == "usage-api",
+       "a used window with no reset is logged with what was kept: %s" % _got)
+expect(_unread(lambda: rot.merge_window(None, 0, None, "usage-api", _at27)) == [], "an unused window has none to name")
 expect(rot.merge_window(_full, 84, "2027-01-01T07:00:00-05:00", "statusline", _at27) == (None, "other_account_window"),
        "so an older session's 84% cannot replace the 100%")
 # pin / unpin write and clear the one file the server reads too.

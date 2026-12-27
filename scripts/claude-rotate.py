@@ -246,8 +246,12 @@ def merge_window(known, used, reset, source, at=None):
         # One that names no reset keeps the known future one, or any later status
         # line would count as a new window and replace it.
         k_reset = _reset((known or {}).get("resets_at"))
-        if _reset(reset) is None and k_reset is not None and k_reset > at:
-            new["resets_at"] = known["resets_at"]
+        if _reset(reset) is None:
+            if k_reset is not None and k_reset > at:
+                new["resets_at"] = known["resets_at"]
+            if float(used or 0) > 0:  # an unused window has no reset to name
+                log("claude_rotate_reset_unread", measured=False, n_considered=1, source=source, used=used,
+                    got=reset, kept=new["resets_at"], why_unmeasured="a used window came with no readable reset")
         return new, "probe"
     known = known or {}
     k_reset, n_reset = _reset(known.get("resets_at")), _reset(reset)
@@ -877,6 +881,9 @@ def parse_usage(screen, at=None):
                 used = int(m.group(1))
             if l.startswith("Resets") and reset is None:
                 reset = parse_reset(l, at)
+                if reset is None:  # the CLI changed its wording again: say which words
+                    log("claude_rotate_reset_unread", measured=False, n_considered=1, window=key, text=l[:120],
+                        why_unmeasured="parse_reset does not read this form")
         if used is not None:
             out[key] = {"used_percentage": used, "resets_at": reset}
     return out
