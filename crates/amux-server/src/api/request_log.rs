@@ -4236,6 +4236,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/sessions/{name}/artifacts",
         methods: &["GET"],
     },
+    RouteEntry { path: "/api/sessions/{name}/monitoring", methods: &["GET"] },
+    RouteEntry { path: "/api/sessions/{name}/monitoring/moment", methods: &["GET"] },
     // -- the documents every worker made, by deepest folder (artifacts::all_artifacts)
     RouteEntry { path: "/api/artifacts", methods: &["GET"] },
     // -- what one artifact address names (artifact_address::resolve)

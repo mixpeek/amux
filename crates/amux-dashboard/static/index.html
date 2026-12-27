@@ -3664,6 +3664,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-dictation" onclick="setPeekTab('dictation')" title="Voice dictation — speak, get clean text"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Dictation</span><span class="peek-tab-count" id="peek-tab-dictation-count"></span></button>
     <button class="peek-tab" id="peek-tab-readalouds" onclick="setPeekTab('readalouds')" title="Past read-alouds — replay any; auto-clears after 30 days"><span class="tab-ico" data-ic="volume-2"></span><span class="tab-lbl">Read alouds</span><span class="peek-tab-count" id="peek-tab-readalouds-count"></span></button>
     <button class="peek-tab" id="peek-tab-issues" onclick="setPeekTab('issues')"><span class="tab-ico" data-ic="square-kanban"></span><span class="tab-lbl">Board</span><span class="peek-tab-count" id="peek-tab-issues-count"></span></button>
+    <button class="peek-tab" id="peek-tab-monitoring" onclick="setPeekTab('monitoring')" title="What this worker used, what it did and what failed, over time"><span class="tab-ico" data-ic="activity"></span><span class="tab-lbl">Monitoring</span></button>
     <button class="peek-tab" id="peek-tab-cost" onclick="setPeekTab('cost')" title="Token usage &amp; cost for this worker, by task"><span class="tab-ico" data-ic="dollar-sign"></span><span class="tab-lbl">Cost</span></button>
     <button class="peek-tab" id="peek-tab-transcript" onclick="setPeekTab('transcript')" title="Clean conversation transcript (from Claude Code's JSONL — gap-free, never torn)"><span class="tab-ico" data-ic="scroll-text"></span><span class="tab-lbl">Transcript</span></button>
     <button class="peek-tab" id="peek-tab-commits" onclick="setPeekTab('commits')"><span class="tab-ico" data-ic="git-commit"></span><span class="tab-lbl">Commits</span></button>
@@ -4087,6 +4088,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="peek-readalouds-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-readalouds-list" class="ra-list"></div>
   </div>
+  <div id="peek-monitoring-panel" class="peek-tasks-panel mon-panel"><div id="peek-monitoring-body"></div></div>
   <div id="peek-cost-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
     <div class="peek-tasks-add" style="gap:var(--space-2);padding:var(--space-2) var(--space-2-5);">
       <select id="peek-cost-days" onchange="_peekCostLoad()" class="lib-facet">

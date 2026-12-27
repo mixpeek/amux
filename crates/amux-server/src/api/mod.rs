@@ -376,6 +376,7 @@ pub(crate) mod usage_profiles;
 pub mod verify;
 pub mod why;
 pub mod worker_create;
+pub mod worker_monitor;
 pub(crate) mod worktree_profiles;
 pub mod outcome_plan;
 pub mod workspace_plan;
@@ -473,6 +474,8 @@ pub fn router_with_connector_transport(
         .route("/api/sessions/{name}/quota", axum::routing::get(agent_limit_resume::worker_quota))
         .route("/api/sessions/{name}/files-written", axum::routing::get(worker_files::files_written))
         .route("/api/sessions/{name}/artifacts", axum::routing::get(artifacts::worker_artifacts))
+        .route("/api/sessions/{name}/monitoring", axum::routing::get(worker_monitor::monitoring))
+        .route("/api/sessions/{name}/monitoring/moment", axum::routing::get(worker_monitor::moment))
         .route("/api/artifacts", axum::routing::get(artifacts::all_artifacts))
         .route("/api/artifacts/resolve", axum::routing::get(artifact_address::resolve))
         .route("/api/task-history", axum::routing::get(sessions_legacy::task_list))

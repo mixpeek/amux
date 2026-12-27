@@ -6735,6 +6735,7 @@
   .ht-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--space-2-5); }
   .ht-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
   .ht-top .metrics-card-title { margin: 0; }
+  .ht-top .btn { flex: none; }
   .ht-now { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ht-svg { display: block; width: 100%; height: 64px; margin: var(--space-1-5) 0; cursor: crosshair; touch-action: pan-y; }
   .ht-svg path { fill: none; stroke-width: 1.5; stroke-linecap: round; }
@@ -6749,6 +6750,12 @@
   .ht-high, .ht-new { color: var(--yellow); }
   .ht-moment { margin-top: var(--space-3); scroll-margin: var(--space-3); border-color: var(--accent); }
   .ht-moment .metrics-table-wrap { margin: var(--space-2) 0; }
+  /* A worker's Monitoring tab (monitoring.js). */
+  .mon-panel { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .mon-panel .ht-grid { margin-bottom: var(--space-4); }
+  .mon-panel .ht-moment { margin-bottom: var(--space-4); }
+  .mon-panel .metrics-table td { white-space: normal; }
+  .mon-panel .metrics-table td.mon-said { overflow-wrap: anywhere; min-width: 7rem; }
   .metrics-more { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
   .metrics-more summary { cursor: pointer; font-size: var(--fs-md); font-weight: 600; padding: var(--space-1) 0; }
   .metrics-todo { border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: var(--radius-lg); padding: var(--space-2-5) var(--space-3); margin-bottom: var(--space-4); }
