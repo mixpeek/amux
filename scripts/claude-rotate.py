@@ -25,8 +25,8 @@ Subcommands:
   history [H]    Per-account usage history from the amux DB over the last H
                  hours (default 168): latest reading, burn rate, hours to full.
   on | off       Opt this machine in to (or out of) automatic switching.
-  pin EMAIL      Keep the login on EMAIL: tick switches to it and never away
-                 from it, even spent. `unpin` lets it rotate again.
+  pin EMAIL      Keep the login on EMAIL while it has room: tick switches to it,
+                 and away from it only from 95% used. `unpin` lets it rotate again.
   usage          Read every account's usage from the usage API now.
   resets [EMAIL...]   Each account's free limit-reset grants, read in its
                  claude.ai browser profile (accounts.json browser_profile).
@@ -88,7 +88,7 @@ ACCOUNTS = os.path.join(DIR, "accounts.json")
 # auto rotate"): one email in its own file, so the amux server (POST
 # /api/usage/accounts/pin) and `pin`/`unpin` write it without racing the
 # accounts.json lock. While it names an account, tick moves the login to it
-# and never away from it, spent or not (its extra usage pays for the rest).
+# and away from it only while it is nearly full (decide, pin_yielded).
 PINNED_FILE = os.path.join(DIR, "pinned")
 
 
@@ -243,6 +243,11 @@ def merge_window(known, used, reset, source, at=None):
     if source in FIRST_HAND:
         # The account's own /usage screen or usage API: it outranks whatever a
         # status line left behind, including a higher number in the same window.
+        # One that names no reset keeps the known future one, or any later status
+        # line would count as a new window and replace it.
+        k_reset = _reset((known or {}).get("resets_at"))
+        if _reset(reset) is None and k_reset is not None and k_reset > at:
+            new["resets_at"] = known["resets_at"]
         return new, "probe"
     known = known or {}
     k_reset, n_reset = _reset(known.get("resets_at")), _reset(reset)
@@ -700,6 +705,18 @@ def reading_age_s(r, at=None):
         return None
 
 
+def pin_yielded(current, rows, pinned, target, reason):
+    """Say that a pin is set and not followed, each time a tick decides past it, a
+    tick that found nowhere to go included. None when the pin has room or is unset."""
+    row = next((r for r in rows if r["email"] == pinned), None) if pinned else None
+    used = max(row["five_hour"] or 0, row["weekly"] or 0) if row else 0
+    if used < HOT_AT:
+        return None
+    return log("claude_rotate_pin_yielded", measured=True, n_considered=len(rows), pinned=pinned, used=used,
+               current=current, target=target, reason=reason,
+               why="the pinned account is nearly full; it takes the login back once it is under %d%%" % PREEMPT_AT)
+
+
 def decide(current, rows, state, at=None, unreachable=(), pinned=None):
     """Return (target or None, reason). `unreachable` accounts are never targets.
     A `pinned` account wins over every rule below while it has room: on it, stay;
@@ -816,13 +833,16 @@ def parse_reset(text, at=None):
 
     2026-11-05, mixpeek-dev: the CLI moved to the comma form, every weekly
     reset parsed as None, and six of eight accounts sat at 100% with no reset,
-    so the rotator never tried them again after their week ended."""
+    so the rotator never tried them again after their week ended.
+
+    2026-12-27: a reset in the next year names it ("Resets Jan 2, 2027 at 1am") and
+    parsed as None, so an older session's 84% replaced a 100% reading."""
     at = at or now()
-    m = re.search(r"Resets\s+(?:([A-Z][a-z]{2})\s+(\d{1,2})(?:\s*,\s*|\s+at\s+))?"
+    m = re.search(r"Resets\s+(?:([A-Z][a-z]{2})\s+(\d{1,2})(?:,\s*(20\d\d))?(?:\s*,\s*|\s+at\s+))?"
                   r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?", text)
     if not m:
         return None
-    mon, day, hour, minute, ampm, zone = m.groups()
+    mon, day, year, hour, minute, ampm, zone = m.groups()
     tz = None
     if zone:
         try:
@@ -834,8 +854,8 @@ def parse_reset(text, at=None):
     hour = int(hour) % 12 + (12 if ampm == "pm" else 0)
     when = local.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
     if mon:
-        when = when.replace(month=MONTHS[mon], day=int(day))
-        if when < at - dt.timedelta(days=1):
+        when = when.replace(year=int(year) if year else when.year, month=MONTHS[mon], day=int(day))
+        if not year and when < at - dt.timedelta(days=1):
             when = when.replace(year=when.year + 1)
     elif when <= at:
         when += dt.timedelta(days=1)
@@ -1511,6 +1531,7 @@ def cmd_tick():
     dead = set(dead) | no_route
     pin = pinned_account()
     target, reason = decide(current, rows, state, unreachable=dead, pinned=pin)
+    pin_yielded(current, rows, pin, target, reason)
     skipped = sorted((backed_off(state) | dead) - {current})
     if not target:
         print(log("claude_rotate_hold", measured=True, n_considered=len(rows), current=current, reason=reason,

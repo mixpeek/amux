@@ -55,6 +55,25 @@ expect(rot.decide("b", [_room, row("b", 0, 20)], old, unreachable={"a"}, pinned=
 expect(rot.decide("b", [_room, row("b", 0, 99), row("c", 0, 10)], old, unreachable={"a"}, pinned="a")[0] == "c",
        "and not waited for once the current one is spent")
 expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned=None)[0] == "b", "unpinned, a spent account still rotates")
+# A pin that is set and not followed says so, with nowhere to go too.
+for _t, _why in (("b", "current_exhausted"), (None, "no_usable_account")):
+    _line = str(rot.pin_yielded("a", [_spent, row("b", 0, 20)], "a", _t, _why))
+    expect("claude_rotate_pin_yielded" in _line and '"pinned": "a"' in _line and '"used": 100' in _line and _why in _line,
+           "a yielding pin is logged with its account and usage (%s): %s" % (_why, _line))
+expect("claude_rotate_pin_yielded" in open(os.environ["CLAUDE_ROTATE_LOG"]).read(), "and it reaches the log file")
+expect(rot.pin_yielded("a", [_room], "a", None, "pinned") is None and rot.pin_yielded("a", [_spent], None, "b", "x") is None,
+       "a pin with room, or no pin, logs nothing")
+# 12-27: a reset in the next year names it, and parsed as None.
+import datetime as _dt27
+_at27 = _dt27.datetime(2026, 12, 27, 1, 24, tzinfo=_dt27.timezone(_dt27.timedelta(hours=-5)))
+for _txt, _want in (("Resets Jan 2, 2027 at 1am (America/New_York)", "2027-01-02T01:00:00-05:00"),
+                    ("Resets Jan 2 at 1am (America/New_York)", "2027-01-02T01:00:00-05:00"),
+                    ("Resets Dec 30, 10am (America/New_York)", "2026-12-30T10:00:00-05:00")):
+    expect(rot.parse_reset(_txt, _at27) == _want, "reads %r (got %s)" % (_txt, rot.parse_reset(_txt, _at27)))
+_full, _ = rot.merge_window({"used_percentage": 96, "resets_at": "2027-01-02T01:00:00-05:00"}, 100, None, "usage-probe", _at27)
+expect(_full == {"used_percentage": 100, "resets_at": "2027-01-02T01:00:00-05:00"}, "a probe that names no reset keeps the known one")
+expect(rot.merge_window(_full, 84, "2027-01-01T07:00:00-05:00", "statusline", _at27) == (None, "other_account_window"),
+       "so an older session's 84% cannot replace the 100%")
 # pin / unpin write and clear the one file the server reads too.
 rot.cli_email = lambda: "b"
 expect(rot.main(["x", "pin", "A@Example.com"]) == 0 and rot.pinned_account() == "a@example.com", "pin stores the email, lowercased")
