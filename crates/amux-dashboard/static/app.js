@@ -24323,7 +24323,7 @@ async function _chatCacheGet(name) {
 // old device-wide key turned every worker into a terminal, so it is dropped.
 const _WT_KEY = 'amux_worker_input';
 const _wtPickKey = name => _WT_KEY + ':' + name;
-try { localStorage.removeItem(_WT_KEY); } catch (e) {}
+try { localStorage.removeItem(_WT_KEY); } catch (e) { console.warn('[amux] could not clear the old device-wide terminal choice', e); }
 const _wt = { name: null, term: null, fit: null, search: null, out: null, send: null, ro: null, ws: null, id: null,
   gen: 0, state: '', ctrl: false, fails: 0, timer: 0, sizeTimer: 0, triedAt: 0, early: '', earlyAt: 0 };
 // Keys typed while the terminal is still opening wait for it, as a native one's do.
