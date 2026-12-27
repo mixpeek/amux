@@ -11,7 +11,8 @@ route and never touches the owner's browsers. Checks: discover lists the
 profile; an import with sites keeps only those sites' cookies (a parent
 domain's cookie included, a look-alike domain not) and says how many it
 left out; an import without sites keeps every cookie; the files are private
-to the owner; an existing profile is never overwritten.
+to the owner; an import into an existing profile adds to it and replaces no
+sign-in it has.
 """
 import json, os, shutil, socket, sqlite3, ssl, stat, subprocess, sys, tempfile, time, urllib.request
 
@@ -108,7 +109,12 @@ try:
 
     code, d = owner("POST", "/api/browser/import", {"browser_id": "firefox", "profile_name": "e2e.default-release",
                                                     "destination": "google-only", "sites": ["github.com"]})
-    check("an existing profile is never overwritten", code != 200 and sorted(c["name"] for c in cookies_of("google-only")[1]) == ["LSID", "SID"], (code, d))
+    check("an import into an existing profile adds to it", code == 200 and d.get("added_to_existing")
+          and sorted(c["name"] for c in cookies_of("google-only")[1]) == ["LSID", "SID", "user_session"], (code, d))
+    db = sqlite3.connect(os.path.join(prof, "cookies.sqlite")); db.execute("UPDATE moz_cookies SET value='changed'"); db.commit(); db.close()
+    code, d = owner("POST", "/api/browser/import", {"sources": [{"browser_id": "firefox", "profile_name": "e2e.default-release"}], "destination": "google-only"})
+    got = {c["name"]: c["value"] for c in cookies_of("google-only")[1]}
+    check("and never replaces a sign-in it has", code == 200 and got.get("SID") == "v-SID" and got.get("user_session") == "v-user_session", (code, d, got))
     check("the server logs each import with its sites", "sites=google.com" in open(os.path.join(TMP, "server.log"), errors="replace").read())
 finally:
     sp.terminate()

@@ -89774,6 +89774,19 @@ async function _bwNewProfile() {
   } catch(e) { showToast('Could not create profile'); }
 }
 
+// What an import could not decide or carry over, said where its result is.
+function _bwImportNotes(d) {
+  var out = '';
+  var both = d.both || [];
+  if (both.length) {
+    out += '. Signed in to more than once: ' + both.slice(0, 4).map(function (b) { return b.site + ' (used ' + b.used + ')'; }).join(', ')
+      + (both.length > 4 ? ' and ' + (both.length - 4) + ' more' : '');
+  }
+  var again = d.sign_in_again || [];
+  if (again.length) out += '. Sign in once here to ' + again.join(', ') + ': it does not accept a copied sign-in';
+  return out;
+}
+
 async function _bwImportProfile() {
   _bwStatus('Scanning for browsers...');
   let sources;
@@ -89792,9 +89805,9 @@ async function _bwImportProfile() {
 
   // Build the dialog HTML
   var html = '<div style="max-height:340px;overflow-y:auto;margin-bottom:var(--space-3);">';
-  html += '<div style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2-5);">Select a browser profile to import cookies from.</div>';
+  html += '<div style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2-5);">Select one or more. They become one amux profile. Where two are signed in to the same site, the higher one here is used.</div>';
 
-  // Radio list: one selection
+  // In list order: the server takes a site from the first one signed in to it.
   var idx = 0;
   for (var i = 0; i < sources.length; i++) {
     var src = sources[i];
@@ -89803,9 +89816,9 @@ async function _bwImportProfile() {
     html += '</div>';
     for (var j = 0; j < src.profiles.length; j++) {
       var p = src.profiles[j];
-      var rid = 'bwi-radio-' + idx;
+      var rid = 'bwi-src-' + idx;
       html += '<label for="' + rid + '" style="display:flex;align-items:center;gap:var(--space-1-5);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-md);cursor:pointer;border-radius:var(--radius-sm);" onmouseover="this.style.background=\'color-mix(in srgb, var(--on-solid) 6%, transparent)\'" onmouseout="this.style.background=\'\'">';
-      html += '<input type="radio" name="bwi-source" id="' + rid + '" value="' + esc(src.id) + '|' + esc(p.name) + '"' + (p.default && idx < 2 ? ' checked' : '') + '>';
+      html += '<input type="checkbox" name="bwi-source" id="' + rid + '" value="' + esc(src.id) + '|' + esc(p.name) + '"' + (p.default && idx < 2 ? ' checked' : '') + '>';
       html += '<span>' + esc(p.display_name);
       if (p.display_name !== p.name) html += ' <span style="color:var(--dim);font-size:var(--fs-xs);">(' + esc(p.name) + ')</span>';
       html += '</span></label>';
@@ -89814,7 +89827,7 @@ async function _bwImportProfile() {
     html += '</div>';
   }
   html += '</div>';
-  html += '<div style="margin-top:var(--space-1);"><label style="font-size:var(--fs-md);font-weight:500;">Destination profile name</label>';
+  html += '<div style="margin-top:var(--space-1);"><label style="font-size:var(--fs-md);font-weight:500;">Destination profile name <span class="bwi-sites-hint">(a name you already have is added to)</span></label>';
   html += '<input id="bwi-dest" class="bw-in" style="width:100%;box-sizing:border-box;margin-top:var(--space-1);" placeholder="e.g. chrome-default" value="imported-chrome"></div>';
   // Per site, as Athena imports: only the sign-ins a profile needs, not a whole browser's.
   html += '<div class="bwi-sites-row"><label for="bwi-sites" class="bwi-sites-label">Only these sites <span class="bwi-sites-hint">(optional, comma-separated)</span></label>';
@@ -89823,11 +89836,11 @@ async function _bwImportProfile() {
   var ok = await showFormModal('Import browser profile', html, 'Import');
   if (!ok) return;
 
-  var sel = document.querySelector('input[name="bwi-source"]:checked');
-  if (!sel) { showToast('No source profile selected'); return; }
-  var parts = sel.value.split('|');
-  var browserId = parts[0];
-  var profileName = parts[1];
+  var chosen = Array.prototype.map.call(document.querySelectorAll('input[name="bwi-source"]:checked'), function (x) {
+    var at = x.value.indexOf('|');
+    return { browser_id: x.value.slice(0, at), profile_name: x.value.slice(at + 1) };
+  });
+  if (!chosen.length) { showToast('No source profile selected'); return; }
   var dest = (document.getElementById('bwi-dest') || {}).value || '';
   dest = dest.trim();
   var sites = ((document.getElementById('bwi-sites') || {}).value || '').split(/[\s,]+/).map(function (x) { return x.trim(); }).filter(Boolean);
@@ -89838,7 +89851,7 @@ async function _bwImportProfile() {
     var r = await fetch('/api/browser/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ browser_id: browserId, profile_name: profileName, destination: dest, sites: sites })
+      body: JSON.stringify({ sources: chosen, destination: dest, sites: sites })
     });
     var d = await r.json();
     if (d.error) {
@@ -89848,6 +89861,7 @@ async function _bwImportProfile() {
     }
     var msg = 'Imported ' + d.imported_cookies + ' cookies' + (sites.length ? ' for ' + sites.join(', ') : '') + ' into profile "' + esc(d.profile) + '"';
     if (d.skipped_cookies) msg += ' (' + d.skipped_cookies + (sites.length ? ' for other sites left out)' : ' skipped)');
+    msg += _bwImportNotes(d);
     showToast(msg);
     _bwStatus(msg);
     await _bwLoadProfiles();

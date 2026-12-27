@@ -4,8 +4,8 @@
 //! Two endpoints, nested under `/api/browser/import`:
 //!
 //! - `GET  /discover` — scan for installed browsers and their profiles
-//! - `POST /`         — import cookies from a source browser profile into
-//!   an amux browser profile
+//! - `POST /`         — import cookies from one or more browser profiles into
+//!   an amux browser profile, new or existing (see [`merge`])
 //!
 //! Chrome/Chromium cookie decryption on macOS uses the keychain password
 //! (via `security find-generic-password`), PBKDF2-SHA1 key derivation, and
@@ -267,14 +267,25 @@ async fn discover() -> Response {
 
 #[derive(Deserialize)]
 struct ImportRequest {
+    #[serde(default)]
     browser_id: String,
+    #[serde(default)]
     profile_name: String,
+    /// Several profiles into one, the first chosen first. Empty: the one named above.
+    #[serde(default)]
+    sources: Vec<Source>,
     destination: String,
     /// Only these sites' cookies (Athena imports per chosen site): a cookie
     /// is kept when its domain is the site, a subdomain of it, or a parent
     /// domain that the site's pages also receive. Empty: every cookie.
     #[serde(default)]
     sites: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    browser_id: String,
+    profile_name: String,
 }
 
 /// Does a cookie set for `domain` reach pages of `site`?
@@ -302,7 +313,20 @@ struct ImportResult {
     profile: String,
     imported_cookies: usize,
     skipped_cookies: usize,
+    /// The profile was there already, and this added to it.
+    added_to_existing: bool,
+    /// Sites more than one of them is signed in to, and whose sign-in was taken.
+    both: Vec<Both>,
+    /// Sites that end a copied session: sign in to them once in amux.
+    sign_in_again: Vec<String>,
     warnings: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+struct Both {
+    site: String,
+    used: String,
+    left: Vec<String>,
 }
 
 async fn import(
@@ -319,13 +343,11 @@ async fn import(
     if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "browser_import_refused", "import browser sign-ins") {
         return *r;
     }
-    let session = headers
-        .get("x-amux-session")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let browser_id = body.browser_id.clone();
-    let profile_name = body.profile_name.clone();
+    let sources = if body.sources.is_empty() {
+        vec![Source { browser_id: body.browser_id, profile_name: body.profile_name }]
+    } else {
+        body.sources
+    };
     let destination = body.destination.trim().to_string();
 
     if destination.is_empty() {
@@ -347,7 +369,7 @@ async fn import(
 
     let sites: Vec<String> = body.sites.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let result = tokio::task::spawn_blocking(move || {
-        do_import(&browser_id, &profile_name, &destination, &sites, session.as_deref())
+        do_import(&sources, &destination, &sites)
     })
     .await;
 
@@ -366,13 +388,8 @@ async fn import(
     }
 }
 
-fn do_import(
-    browser_id: &str,
-    profile_name: &str,
-    destination: &str,
-    sites: &[String],
-    _session: Option<&str>,
-) -> Result<ImportResult, String> {
+/// One browser profile's cookies, and what to call it.
+fn read_source(browser_id: &str, profile_name: &str) -> Result<(String, Vec<ImportedCookie>), String> {
     let desc = BROWSERS
         .iter()
         .find(|b| b.id == browser_id)
@@ -417,108 +434,154 @@ fn do_import(
         read_firefox_cookies(&profile_dir)?
     };
 
-    let found = cookies.len();
-    let cookies: Vec<ImportedCookie> = if sites.is_empty() {
-        cookies
+    Ok((format!("{} / {}", desc.name, profile_name), cookies))
+}
+
+/// What the destination is called where a site was in it already.
+const ALREADY: &str = "the amux profile";
+
+/// Which site a cookie belongs to; a bare host (localhost, an address) is its own.
+fn site_key(domain: &str) -> String {
+    crate::integrations::browser_logins::site_of(domain)
+        .unwrap_or_else(|| domain.trim().trim_start_matches('.').to_ascii_lowercase())
+}
+
+/// Several profiles' cookies as one jar. A site comes whole from ONE of them, since half of
+/// one account's cookies and half of another's is signed in to neither: the first that is
+/// signed in there, else the first that has it. `kept` are sites the destination is signed
+/// in to already; nothing replaces those.
+fn merge(sources: Vec<(String, Vec<ImportedCookie>)>, kept: &[String]) -> (Vec<ImportedCookie>, Vec<Both>) {
+    use crate::integrations::browser_logins::is_login_cookie;
+    // site -> the sources holding it, in the order chosen, and whether each is signed in
+    let mut holders: std::collections::BTreeMap<String, Vec<(usize, bool)>> = Default::default();
+    for (i, (_, cookies)) in sources.iter().enumerate() {
+        for c in cookies {
+            let site = site_key(&c.domain);
+            let login = is_login_cookie(&site, &c.name);
+            let at = holders.entry(site).or_default();
+            match at.iter_mut().find(|(n, _)| *n == i) {
+                Some(h) => h.1 |= login,
+                None => at.push((i, login)),
+            }
+        }
+    }
+    let mut both = Vec::new();
+    let mut from: std::collections::HashMap<String, Option<usize>> = Default::default();
+    for (site, at) in holders {
+        let signed: Vec<usize> = at.iter().filter(|h| h.1).map(|h| h.0).collect();
+        let used = if kept.contains(&site) { None } else { signed.first().copied().or(at.first().map(|h| h.0)) };
+        // Only sign-ins are worth telling a person about; every profile holds the same trackers.
+        let left: Vec<String> = signed.iter().filter(|i| Some(**i) != used).map(|i| sources[*i].0.clone()).collect();
+        if !left.is_empty() {
+            both.push(Both { site: site.clone(), used: used.map_or(ALREADY.into(), |i| sources[i].0.clone()), left });
+        }
+        from.insert(site, used);
+    }
+    let mut jar = Vec::new();
+    for (i, (_, cookies)) in sources.into_iter().enumerate() {
+        jar.extend(cookies.into_iter().filter(|c| from.get(&site_key(&c.domain)).copied().flatten() == Some(i)));
+    }
+    (jar, both)
+}
+
+/// A file only its owner reads, whole or not at all.
+fn write_private(file: &Path, v: &impl Serialize) -> Result<(), String> {
+    use std::io::Write;
+    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let dir = file.parent().ok_or("no folder to write in")?;
+    // Made private from the start (0600), and removed by itself if anything fails.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("cannot write {name}: {e}"))?;
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| format!("cannot write {name}: {e}"))?;
+    tmp.write_all(&bytes).map_err(|e| format!("cannot write {name}: {e}"))?;
+    tmp.persist(file).map(|_| ()).map_err(|e| format!("cannot write {name}: {e}"))
+}
+
+fn do_import(sources: &[Source], destination: &str, sites: &[String]) -> Result<ImportResult, String> {
+    let read = sources.iter().map(|s| read_source(&s.browser_id, &s.profile_name)).collect::<Result<Vec<_>, _>>()?;
+    into_profile(&crate::config::amux_home(), read, destination, sites)
+}
+
+fn into_profile(home: &Path, mut read: Vec<(String, Vec<ImportedCookie>)>, destination: &str, sites: &[String]) -> Result<ImportResult, String> {
+    let names = read.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+    let found: usize = read.iter().map(|(_, c)| c.len()).sum();
+    if !sites.is_empty() {
+        for (_, cookies) in &mut read {
+            cookies.retain(|c| sites.iter().any(|s| cookie_for_site(&c.domain, s)));
+        }
+    }
+    let dest = home.join("playwright-auth").join("profiles").join(destination);
+    let pending = dest.join("cookies.json");
+    let existed = dest.exists();
+    // What the profile has: the sign-ins in its browser's jar, and an import that has not
+    // been opened yet, which joins this one as the first choice.
+    let kept = if existed {
+        super::browser::profile_jar(&dest)
+            .ok_or("this profile's own sign-ins could not be read, so nothing was added to it; try again, or use a new name")?
+            .signed_in_to()
     } else {
-        cookies
-            .into_iter()
-            .filter(|c| sites.iter().any(|s| cookie_for_site(&c.domain, s)))
-            .collect()
+        Vec::new()
     };
-    let imported_count = cookies.len();
-    let mut warnings = Vec::new();
-
-    // Write cookies into the amux Playwright profile
-    let home = crate::config::amux_home();
-    let dest_dir = home
-        .join("playwright-auth")
-        .join("profiles")
-        .join(destination);
-    if dest_dir.exists() {return Err("destination already exists; import into a new profile to preserve its current logins".into());}
-    let stage=dest_dir.with_file_name(format!(".{}-import-{}",destination,ulid::Ulid::new()));
-    std::fs::create_dir_all(&stage)
-        .map_err(|e| format!("cannot create destination profile: {e}"))?;
-
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup { fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);} }
-    let _cleanup=Cleanup(stage.clone());
-    // Write cookies as a Playwright-compatible cookies.json
-    let cookies_file = stage.join("cookies.json");
-    let json_cookies: Vec<Value> = cookies
-        .iter()
-        .map(|c| {
-            json!({
-                "name": c.name,
-                "value": c.value,
-                "domain": c.domain,
-                "path": c.path,
-                "expires": c.expires,
-                "httpOnly": c.http_only,
-                "secure": c.secure,
-                "sameSite": c.same_site,
-            })
-        })
-        .collect();
-
-    let skipped = found - imported_count;
-
-    std::fs::write(
-        &cookies_file,
-        serde_json::to_string_pretty(&json_cookies)
-            .map_err(|e| format!("JSON serialization failed: {e}"))?,
-    )
-    .map_err(|e| format!("cannot write cookies.json: {e}"))?;
-
-    // Also write a Playwright state.json that Playwright's storageState expects
-    let state_file = stage.join("state.json");
-    let state = json!({
-        "cookies": json_cookies,
-        "origins": [],
-    });
-    std::fs::write(
-        &state_file,
-        serde_json::to_string_pretty(&state).map_err(|e| format!("state JSON failed: {e}"))?,
-    )
-    .map_err(|e| format!("cannot write state.json: {e}"))?;
-
-    #[cfg(unix)] {
-        use std::os::unix::fs::PermissionsExt;
-        for p in [&cookies_file,&state_file] {std::fs::set_permissions(p,std::fs::Permissions::from_mode(0o600)).map_err(|e|format!("protecting cookie import: {e}"))?;}
+    let mut waiting = 0;
+    if pending.is_file() {
+        let old: Vec<ImportedCookie> = std::fs::read(&pending)
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+            .map_err(|e| format!("the last import into this profile could not be read: {e}"))?;
+        waiting = old.len();
+        read.insert(0, (ALREADY.into(), old));
     }
-    if dest_dir.exists(){let _=std::fs::remove_dir_all(&stage);return Err("destination appeared during import; refusing to replace it".into());}
-    std::fs::rename(&stage,&dest_dir).map_err(|e|format!("publishing cookie import: {e}"))?;
-    crate::integrations::browser::registry_register(&home,destination,"",&format!("Imported from {} / {}; pending first-launch validation",desc.name,profile_name)).map_err(|e|format!("registering imported profile: {e}"))?;
-    warnings.push("Cookies are installed and verified on first launch. This import does not include localStorage or IndexedDB; use a full Chrome profile snapshot for those logins.".into());
-    if imported_count == 0 {
-        warnings.push(if sites.is_empty() {
-            "no cookies found in the source profile".to_string()
-        } else {
-            format!("no cookies for {} in the source profile", sites.join(", "))
-        });
-    }
+    let (cookies, both) = merge(read, &kept);
+    let imported = cookies.len().saturating_sub(waiting);
+    let bound: std::collections::BTreeSet<String> =
+        cookies.iter().map(|c| site_key(&c.domain)).filter(|s| crate::integrations::browser_login_sync::is_session_bound(s)).collect();
 
+    // A new profile is built beside its place and moved in, so a failed import leaves none.
+    let stage = (!existed).then(|| dest.with_file_name(format!(".{destination}-import-{}", ulid::Ulid::new())));
+    match &stage {
+        None => write_private(&pending, &cookies)?,
+        Some(stage) => {
+            let made = std::fs::create_dir_all(stage)
+                .map_err(|e| format!("cannot create destination profile: {e}"))
+                .and_then(|_| write_private(&stage.join("cookies.json"), &cookies))
+                .and_then(|_| std::fs::rename(stage, &dest).map_err(|e| format!("publishing cookie import: {e}")));
+            if let Err(e) = made {
+                if let Err(left) = std::fs::remove_dir_all(stage) {
+                    warn!(error = %left, "browser import: a half-made profile was left behind");
+                }
+                return Err(e);
+            }
+        }
+    }
+    // An existing profile keeps the name a person gave it.
+    let label = if existed { String::new() } else { format!("Imported from {names}; pending first-launch validation") };
+    crate::integrations::browser::registry_register(home, destination, "", &label).map_err(|e| format!("registering imported profile: {e}"))?;
+
+    let mut warnings = vec!["Cookies are installed and verified the next time this profile opens. This import does not include localStorage or IndexedDB; use a full Chrome profile snapshot for those logins.".to_string()];
+    if imported == 0 && both.is_empty() {
+        let what = if sites.is_empty() { String::new() } else { format!(" for {}", sites.join(", ")) };
+        warnings.push(format!("no new cookies{what} found in {names}"));
+    }
     tracing::info!(
-        browser = browser_id,
-        profile = profile_name,
-        destination,
-        imported_count,
-        skipped = found - imported_count,
-        sites = %sites.join(","),
-        verdict = "browser_import_done",
-        "browser profile import complete"
+        from = %names, destination, imported_count = imported, skipped = found.saturating_sub(imported),
+        added_to_existing = existed, sites_in_both = both.len(), sites = %sites.join(","),
+        verdict = "browser_import_done", "browser profile import complete"
     );
-
     Ok(ImportResult {
         profile: destination.to_string(),
-        imported_cookies: imported_count,
-        skipped_cookies: skipped,
+        imported_cookies: imported,
+        skipped_cookies: found.saturating_sub(imported),
+        added_to_existing: existed,
+        both,
+        sign_in_again: bound.into_iter().collect(),
         warnings,
     })
 }
 
 // ── Cookie structures ──
 
+/// Written to a profile's cookies.json and read back when another import joins it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ImportedCookie {
     name: String,
     value: String,
@@ -891,6 +954,60 @@ fn read_firefox_cookies(profile_dir: &Path) -> Result<Vec<ImportedCookie>, Strin
 #[cfg(test)]
 mod site_filter_tests {
     use super::cookie_for_site;
+
+    use super::{into_profile, merge, ImportedCookie, ALREADY};
+
+    fn c(domain: &str, name: &str, value: &str) -> ImportedCookie {
+        ImportedCookie {
+            name: name.into(),
+            value: value.into(),
+            domain: domain.into(),
+            path: "/".into(),
+            expires: 4_000_000_000.0,
+            http_only: true,
+            secure: true,
+            same_site: "Lax".into(),
+        }
+    }
+    fn value(jar: &[ImportedCookie], name: &str) -> Vec<String> {
+        jar.iter().filter(|x| x.name == name).map(|x| x.value.clone()).collect()
+    }
+
+    #[test]
+    fn profiles_merge_a_whole_site_at_a_time_and_the_signed_in_one_wins() {
+        let work = ("work".to_string(), vec![c("github.com", "_octo", "w"), c(".linear.app", "session", "w"), c("app.linear.app", "prefs", "w")]);
+        let home = (
+            "home".to_string(),
+            vec![c("github.com", "user_session", "h"), c(".linear.app", "session", "h"), c("app.linear.app", "extra", "h"), c(".notion.so", "session_v2", "h")],
+        );
+        let (jar, both) = merge(vec![work, home], &[]);
+        assert_eq!(value(&jar, "user_session"), ["h"], "the profile signed in to GitHub is the one used for it");
+        assert!(value(&jar, "_octo").is_empty(), "and the other one's GitHub cookies do not mix in");
+        assert_eq!(value(&jar, "session"), ["w"], "both signed in: the first chosen");
+        assert!(value(&jar, "extra").is_empty(), "a subdomain goes with its site");
+        assert_eq!(value(&jar, "session_v2"), ["h"], "a site only one has comes along");
+        assert_eq!(both.len(), 1, "only a sign-in left out is told: {both:?}");
+        assert_eq!((both[0].site.as_str(), both[0].used.as_str(), both[0].left[0].as_str()), ("linear.app", "work", "home"));
+
+        let (jar, both) = merge(vec![("home".into(), vec![c(".notion.so", "session_v2", "h")])], &["notion.so".into()]);
+        assert!(jar.is_empty() && both[0].used == ALREADY, "a sign-in the profile has is never replaced");
+    }
+
+    #[test]
+    fn a_second_import_into_the_same_name_adds_to_it() {
+        let d = tempfile::tempdir().unwrap();
+        let one = into_profile(d.path(), vec![("A".into(), vec![c("github.com", "user_session", "a")])], "mine", &[]).unwrap();
+        assert!(!one.added_to_existing && one.imported_cookies == 1);
+        let second = vec![c("github.com", "user_session", "b"), c(".google.com", "SID", "b")];
+        let two = into_profile(d.path(), vec![("B".into(), second)], "mine", &[]).unwrap();
+        assert!(two.added_to_existing && two.imported_cookies == 1 && two.skipped_cookies == 1, "{}", serde_json::to_string(&two).unwrap());
+        assert_eq!(two.sign_in_again, ["google.com"], "a copied session Google ends is said, not counted as signed in");
+        let file = d.path().join("playwright-auth/profiles/mine/cookies.json");
+        let jar: Vec<ImportedCookie> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!((value(&jar, "user_session"), value(&jar, "SID")), (vec!["a".to_string()], vec!["b".to_string()]));
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+    }
 
     #[test]
     fn a_site_takes_its_own_its_subdomains_and_its_parents_cookies() {
