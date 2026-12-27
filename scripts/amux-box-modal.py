@@ -20,6 +20,7 @@ Commands (JSON on stdout; anything secret arrives on stdin, never argv):
   job-image                              stdin {"ref"}: an image from a registry, by digest, warmed; {"image_id","secs"}
   job-create                             stdin {"id","ref"|"image_id","ttl_s","cpu","memory_mb","gpu","volumes","tags"}: a machine
                                          with that image and nothing else: no secret, no port, no amux
+  freeze SANDBOX_ID                      its files as they are now, as an image: {"image_id","secs"}
   terminate SANDBOX_ID
 """
 import hashlib
@@ -235,6 +236,12 @@ def cmd_status(sid):
     out({"running": rc is None, "returncode": rc})
 
 
+def cmd_freeze(sid):
+    t = time.time()
+    img = modal.Sandbox.from_id(sid).snapshot_filesystem(timeout=1500)
+    out({"image_id": img.object_id, "secs": round(time.time() - t, 1)})
+
+
 def cmd_terminate(sid):
     sb = modal.Sandbox.from_id(sid)
     sb.terminate()
@@ -261,6 +268,8 @@ def main(argv):
         return cmd_exec(argv[1], rest)
     elif c == "status":
         cmd_status(argv[1])
+    elif c == "freeze":
+        cmd_freeze(argv[1])
     elif c == "terminate":
         cmd_terminate(argv[1])
     else:

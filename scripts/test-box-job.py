@@ -101,7 +101,8 @@ def modal(args, stdin="", timeout=0):
     calls.append((args[0], json.loads(stdin) if stdin else args[1:]))
     if world.get("fail") == args[0]:
         raise RuntimeError("no capacity")
-    return {"job-image": {"image_id": "im-1", "secs": 3}, "job-create": {"sandbox_id": "sb-1", "image_id": "im-1"}}.get(args[0], {})
+    return {"job-image": {"image_id": "im-1", "secs": 3}, "job-create": {"sandbox_id": "sb-1", "image_id": "im-1"},
+            "freeze": {"image_id": "im-frozen", "secs": 9}}.get(args[0], {})
 
 
 B.modal_call = modal
@@ -168,6 +169,34 @@ ok("a pass whose files did not come back is unmeasured", job("true", "--out", "n
 rc, r, _ = job(f"kill -TERM {os.getpid()}; sleep 1")
 ok("told to stop, it still ends its machine", r["answer"] == "unmeasured" and ("terminate", ["sb-1"]) in calls, r)
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+# ── a machine kept as an image, and machines that take one land check ──
+git_main = lambda *x: subprocess.run(["git", "-C", str(repo), *x], check=True, capture_output=True, text=True).stdout.strip()
+main_was = subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", "origin/main"], capture_output=True, text=True).stdout.strip()
+git_main("update-ref", "refs/remotes/origin/main", "HEAD")
+rc, r, _ = job("true", "--save-image", "warm")
+kept = J.images(B).get("warm") or {}
+ok("a pass on main is kept as an image, with the commit it holds", rc == 0 and kept.get("commit") == r["commit"] and kept["places"]["modal"]["image_id"] == "im-frozen", kept)
+ok("frozen before the machine ends", [c[0] for c in calls][-2:] == ["freeze", "terminate"], calls[-3:])
+calls.clear()
+job("exit 1", "--save-image", "warm2")
+ok("a failure is never kept", "warm2" not in J.images(B) and "freeze" not in dict(calls))
+git_main("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "not on main")
+ok("a commit that is not on main is never kept: every land would run what it left", "origin/main" in refused(J.main, ["job", "--image", "img", "--dir", str(repo), "--save-image", "warm", "--", "true"], B))
+git_main("reset", "-q", "--hard", "HEAD^")
+ok("nor with files sent beside it", "--save-image" in refused(J.main, ["job", "--image", "img", "--dir", str(repo), "--put", str(side), "--save-image", "warm", "--", "true"], B))
+ok("nor over an image from a registry", "registry" in refused(J.main, ["job", "--image", "warm", "--dir", str(repo), "--save-image", "img", "--", "true"], B))
+if main_was:
+    git_main("update-ref", "refs/remotes/origin/main", main_was)
+
+got = {}
+J.registration = lambda name, slug: got.update(name=name, slug=slug) or "ONE-TIME-REG"
+real, J.cmd_job = J.cmd_job, lambda a, B, stdin=b"": got.update(a=a, stdin=stdin) or 0
+J.main(["runner", "--image", "warm", "--idle", "120"], B)
+J.cmd_job = real
+ok("a runner's registration goes in on stdin and nowhere else", got["stdin"] == b"ONE-TIME-REG\n" and "ONE-TIME" not in json.dumps(vars(got["a"])), got)
+ok("it ends when no check comes, and never runs without the guard", "seq 1 120" in got["a"].command[0] and "land_runner_job_refused" in got["a"].command[0])
+ok("its script is a script", subprocess.run(["bash", "-n"], input=got["a"].command[0], text=True).returncode == 0)
 
 for k in ("OPENAI_API_KEY", "GH_TOKEN", "DB_PASSWORD"):
     ok(f"{k} is refused", "carries no credential" in refused(J.main, ["job", "--image", "img", "--env", f"{k}=x", "--", "true"], B))

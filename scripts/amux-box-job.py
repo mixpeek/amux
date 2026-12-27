@@ -4,7 +4,9 @@
     amux box image connect ghcr.io/mixpeek/amux-land-runner[:TAG] [--name land]   add an image, pinned to its digest
     amux box image ls | preload NAME | rm NAME
     amux box job --image land [--dir REPO] [--ref COMMIT] [--size l] [--ttl 40m] [--out PATH]... [--dest DIR]
-                 [--volume NAME:/PATH[:rw]] [--env K=V] [--put PATH[:FOLDER]]... [--stage NAME] -- COMMAND
+                 [--volume NAME:/PATH[:rw]] [--env K=V] [--put PATH[:FOLDER]]... [--stage NAME]
+                 [--save-image NAME] -- COMMAND      the machine's files after a pass, kept as an image. Only of a commit on main
+    amux box runner --image land-warm [--count N] [--idle 300]     machines that each take one waiting land check, then end
 
 The machine gets the commit, the image and the command. It gets no key, sign-in, setting or worker of ours, and no
 address. The answer is `pass`, `fail` or `unmeasured`: a machine that never started, died or ran out of time answers
@@ -14,6 +16,7 @@ Loaded by scripts/amux-box.py, which it is handed as B: prices, the day's limit,
 every box uses. Verdicts: box_job_started, box_job_done, box_image_connected, box_image_preloaded.
 """
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -114,6 +117,19 @@ def look_up(ref: str, fetch=urllib.request.urlopen) -> dict:
         raise SystemExit(f"amux box image: {host} gave no digest for {ref}, so it cannot be pinned")
     shown = "docker.io" if host == "registry-1.docker.io" else host
     return {"ref": f"{shown}/{name}", "tag": tag, "digest": top, "bytes": sum(x.get("size", 0) for x in m.get("layers") or [])}
+
+
+def keep_image(B, name, parent, sha, sid, run_s):
+    """A finished machine as an image, so that the next one starts where this one ended. It lives in the place that
+    made it; a registry holds only its parent. The caller has checked that `sha` is on main: a land reads what is in here."""
+    got = B.modal_call(["freeze", sid], timeout=1800)
+    digest = "sha256:" + hashlib.sha256(got["image_id"].encode()).hexdigest()
+    have, now = images(B), int(time.time())
+    have[name] = {"ref": f"modal/{name}", "tag": "", "digest": digest, "bytes": 0, "made_from": parent, "commit": sha,
+                  "versions": [{"digest": digest, "commit": sha, "at": now, "by": B.env("AMUX_SESSION") or "owner"}] + (have.get(name) or {}).get("versions", [])[:9],
+                  "places": {"modal": {"image_id": got["image_id"], "digest": digest, "at": now, "secs": got["secs"]}}}
+    save_images(B, have)
+    B.say(f"verdict=box_image_saved name={name} commit={sha[:12]} built_s={run_s} freeze_s={got['secs']} image={got['image_id']}")
 
 
 def pinned(img) -> str:
@@ -274,7 +290,7 @@ def on_job(B, sid, command, stdin=b"", timeout=600, log=None):
     return r.returncode, r.stdout or b"", False
 
 
-def cmd_job(a, B):
+def cmd_job(a, B, stdin=b""):
     if not a.command:
         raise SystemExit("amux box job: say what to run after --")
     env = dict(kv.partition("=")[::2] for kv in a.env)
@@ -297,6 +313,14 @@ def cmd_job(a, B):
             raise SystemExit(f"amux box job: --volume {v!r}: NAME:/PATH, or NAME:/PATH:rw to let it write")
         vols.append({"name": name, "path": path, "write": mode == "rw"})
     sha = commit_of(a.dir, a.ref) if a.dir else ""
+    if a.save_image:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", a.save_image) or a.save_image == a.image:
+            raise SystemExit("amux box job: --save-image takes a new name: lowercase letters, digits, dots and dashes")
+        if (have.get(a.save_image) or {}).get("ref", "modal/").split("/")[0] != "modal":
+            raise SystemExit(f"amux box job: {a.save_image} is an image from a registry; pick another name")
+        # What is kept here is run by every land that starts from it, so only main may write it.
+        if not sha or a.put or git(a.dir, "merge-base", "--is-ancestor", sha, "origin/main").returncode != 0:
+            raise SystemExit("amux box job: --save-image needs --dir and a --ref that is on origin/main, with nothing sent beside it")
     ttl, (cpu, mem) = B.parse_ttl(a.ttl), B.MODAL_SIZES[a.size]
     q = B.modal_quote(cpu, mem, a.gpu)
     if a.dry_run:
@@ -343,10 +367,12 @@ def cmd_job(a, B):
         B.say(f"verdict=box_job_started id={jid} stage={a.stage or '-'} image={a.image}@{img['digest'][7:19]} commit={sha[:12] or '-'} start_s={start_s} log={log}")
         t1 = time.time()
         with open(log, "wb") as f:
-            _, _, late = on_job(B, sid, script(a.command, env), timeout=max(60, st["expires"] - int(time.time())), log=f)
+            _, _, late = on_job(B, sid, script(a.command, env), stdin=stdin, timeout=max(60, st["expires"] - int(time.time())), log=f)
         run_s = round(time.time() - t1, 1)
         rc, mark, _ = on_job(B, sid, f"cat {MARK}", timeout=120) if not late else (1, b"", True)
         answer, why = verdict(mark, rc, late)
+        if a.save_image and answer == "pass":
+            keep_image(B, a.save_image, pinned(img), sha, sid, run_s)
         if a.out and answer != "unmeasured":
             rc, data, _ = on_job(B, sid, f"cd {WORK} && tar -cf - {' '.join(shlex.quote(o) for o in a.out)}", timeout=900)
             if rc == 0:
@@ -378,6 +404,53 @@ def cmd_job(a, B):
     return EXIT[answer]
 
 
+# ── Runners ─────────────────────────────────────────────────────────────────
+
+RUNNER_LABEL = "amux-land"
+# One job, then the end. Nothing taken within the idle time also ends it. The registration works once, comes on stdin,
+# and is gone from the machine before a job starts. The image's own hook refuses every job but a dispatched land.yml.
+RUNNER = """set -u
+read -r reg
+export ACTIONS_RUNNER_INPUT_JITCONFIG="$reg" HOME=/home/runner RUSTUP_HOME=/home/runner/.rustup CARGO_HOME=/home/runner/.cargo
+grep -q land_runner_job_refused "${ACTIONS_RUNNER_HOOK_JOB_STARTED:?no guard}" || { echo verdict=box_runner_no_guard; exit 3; }
+chown runner /home/runner /home/runner/land-state 2>/dev/null
+setpriv --reuid=runner --regid=runner --init-groups bash -c 'cd /home/runner && exec ./run.sh' > /tmp/runner.log 2>&1 &
+p=$!; unset ACTIONS_RUNNER_INPUT_JITCONFIG reg
+for i in $(seq 1 IDLE_S); do
+  grep -q "Running job:" /tmp/runner.log && break
+  kill -0 $p 2>/dev/null || break
+  sleep 1
+done
+if ! grep -q "Running job:" /tmp/runner.log; then kill $p 2>/dev/null; tail -5 /tmp/runner.log; echo verdict=box_runner_idle; exit 0; fi
+echo "verdict=box_runner_took_job waited_s=$i"
+wait $p; rc=$?; tail -5 /tmp/runner.log; exit $rc"""
+
+
+def registration(name, slug):
+    """GitHub's one-time registration for one runner, asked with the owner's sign-in as scripts/land-runner/provision.py does."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{slug}/actions/runners/generate-jitconfig", "-f", f"name={name}", "-F", "runner_group_id=1",
+                        "-f", f"labels[]={RUNNER_LABEL}", "-f", "work_folder=_work", "--jq", ".encoded_jit_config"], capture_output=True, text=True, timeout=60, env=env)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise SystemExit(f"amux box runner: GitHub gave no registration: {(r.stderr or r.stdout).strip()[-200:]}")
+    return r.stdout.strip()
+
+
+def cmd_runner(a, B):
+    if a.count > 1:   # each is a process of its own, so one that dies takes no other with it
+        me = [sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--size", a.size, "--ttl", a.ttl, "--idle", str(a.idle)]
+        kids = [subprocess.Popen(me) for _ in range(min(a.count, 8))]
+        return max(k.wait() for k in kids)
+    name = f"amux-box-{secrets.token_hex(4)}"
+    img = images(B).get(a.image)
+    if not img:
+        raise SystemExit(f"amux box runner: no image named {a.image}")
+    reg = registration(name, "mixpeek/amux")
+    job = argparse.Namespace(image=a.image, dir="", ref="", size=a.size, gpu="", ttl=a.ttl, stage="land-runner", owner="", log="", dest="", out=[],
+                             volume=[], env=[], put=[], dry_run=False, save_image="", command=[RUNNER.replace("IDLE_S", str(max(30, min(a.idle, 1800))))])
+    return cmd_job(job, B, stdin=(reg + "\n").encode())
+
+
 def main(argv, B):
     p = argparse.ArgumentParser(prog="amux box", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -402,7 +475,14 @@ def main(argv, B):
     for f in ("--out", "--volume", "--env", "--put"):
         j.add_argument(f, action="append", default=[])
     j.add_argument("--dry-run", action="store_true")
+    j.add_argument("--save-image", default="", help="keep the machine's files after a pass, as an image of this name")
+    r = sub.add_parser("runner")
+    r.add_argument("--image", required=True)
+    r.add_argument("--count", type=int, default=1)
+    r.add_argument("--size", default="l")
+    r.add_argument("--ttl", default="60m")
+    r.add_argument("--idle", type=int, default=300, metavar="SECONDS", help="end when no check came in this long")
     cut = argv.index("--") if "--" in argv else len(argv)
     a = p.parse_args(argv[:cut])
     a.command = argv[cut + 1:]
-    return cmd_image(a, B) if a.cmd == "image" else cmd_job(a, B)
+    return {"image": cmd_image, "job": cmd_job, "runner": cmd_runner}[a.cmd](a, B)
