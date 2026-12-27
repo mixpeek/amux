@@ -72,8 +72,23 @@ jobs:
         run: scripts/mac-server-build.sh fetch "$RUNNER_TEMP/warm" main
       - name: Unpack it, if this workflow made it on main
         run: scripts/mac-server-build.sh unpack "$RUNNER_TEMP/warm"
+      # Three of the builds that failed on 2026-12-26 and 27 were read: each was stopped with exit 143, five to nine
+      # minutes into a cold compile, and the warm one read finished in under three. This machine has 16 GB and the server
+      # is one compile that needs more, as rust-nightly-deep.yml and tools-build.yml found. The memory lines say whether
+      # that was it: the last one before a build is stopped is what it had left.
+      - name: Add swap for a cold compile
+        run: |
+          sudo fallocate -l 16G /swap-mac-server
+          sudo chmod 600 /swap-mac-server
+          sudo mkswap /swap-mac-server > /dev/null
+          sudo swapon /swap-mac-server
+          free -m
       - name: Build
-        run: scripts/mac-server-build.sh build "$RUNNER_TEMP/out"
+        run: |
+          ( while sleep 15; do free -m | awk -v t="$(date +%T)" '/Mem:/{m=$3"/"$2} /Swap:/{s=$3"/"$2} END{print "verdict=mac_server_memory at=" t " used_mb=" m " swap_mb=" s}'; done ) &
+          meter=$!
+          trap 'kill "$meter" 2> /dev/null || true' EXIT
+          scripts/mac-server-build.sh build "$RUNNER_TEMP/out"
       - name: Attest the server
         id: server
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
