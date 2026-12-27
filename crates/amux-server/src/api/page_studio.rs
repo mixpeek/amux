@@ -280,7 +280,9 @@ fn sync_routes(dir: &Path, doc: &Value, have: &[(String, Vec<String>)]) -> Resul
     if before == 0 && made == 0 {
         return Ok(());
     }
-    write(&file, &serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?)
+    write(&file, &serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?)?;
+    pages::refresh_api_guide(dir);
+    Ok(())
 }
 
 /// Whole or not at all: a page is served from this file while it is written.

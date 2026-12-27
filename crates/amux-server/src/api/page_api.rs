@@ -1551,6 +1551,8 @@ async fn dispatch(state: &AppState, call: Admitted<'_>, body_str: String) -> Res
 
     let d = page_dir.to_path_buf();
     let call_id = match tokio::task::spawn_blocking(move || {
+        // A worker edits routes.json by hand too, and its message sends it to CLAUDE.md.
+        pages::refresh_api_guide(&d);
         ensure_api_tables(&d)?;
         insert_call(&d, &req)
     })
@@ -1922,7 +1924,10 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
         dir.join("routes.json"),
         serde_json::to_string_pretty(&cfg).unwrap_or_default(),
     ) {
-        Ok(()) => Json(json!({ "ok": true, "routes": cfg.routes.len() })).into_response(),
+        Ok(()) => {
+            pages::refresh_api_guide(&dir);
+            Json(json!({ "ok": true, "routes": cfg.routes.len() })).into_response()
+        }
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -2243,7 +2248,7 @@ pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str)
 
 // ── CLAUDE.md contract addendum for API pages ──
 
-pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String {
+pub(crate) fn api_contract_section(routes: &[RouteSpec]) -> String {
     let mut s = String::from("\n## API endpoints\n\n\
         This page exposes API endpoints with six handler types:\n\n\
         - **worker**: requests are delivered to you for AI-powered processing\n\

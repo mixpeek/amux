@@ -452,12 +452,59 @@ Nothing a person outside the company reads is sent from a page without the owner
     );
 
     if let Some(cfg) = super::page_api::load_routes_pub(dir) {
-        if !cfg.routes.is_empty() {
-            out.push_str(&super::page_api::api_contract_section(name, &cfg.routes));
-        }
+        out = with_api_guide(&out, &cfg.routes);
     }
-
     out
+}
+
+const API_GUIDE: [&str; 2] =
+    ["<!-- amux: API guide, rewritten when the routes change -->", "<!-- amux: end of API guide -->"];
+
+/// `text` with amux's own block about the app's routes put in, replaced or taken out.
+/// Everything outside the two marks belongs to the worker and the owner.
+fn with_api_guide(text: &str, routes: &[super::page_api::RouteSpec]) -> String {
+    let [start, end] = API_GUIDE;
+    let (before, after) = match text.split_once(start) {
+        // The last end mark: a route's description may hold one.
+        Some((b, rest)) => match rest.rsplit_once(end) {
+            Some((_, a)) => (b.trim_end(), a.trim()),
+            // A block with its end cut off cannot be told from the text after it.
+            None => return text.to_string(),
+        },
+        None => (text.trim_end(), ""),
+    };
+    let mut out = format!("{before}\n");
+    if !routes.is_empty() {
+        let guide = super::page_api::api_contract_section(routes);
+        out.push_str(&format!("\n{start}\n{}\n{end}\n", guide.trim()));
+    }
+    if !after.is_empty() {
+        out.push_str(&format!("\n{after}\n"));
+    }
+    out
+}
+
+/// Bring the app's CLAUDE.md up to date with its routes. It is written when the app is made,
+/// before there are any, so without this its worker is never told how sign-in or the API work.
+/// A failure is logged: the routes themselves are already saved.
+pub(crate) fn refresh_api_guide(dir: &Path) {
+    let file = dir.join("CLAUDE.md");
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let routes = match super::page_api::load_routes_pub(dir) {
+        Some(c) => c.routes,
+        None if dir.join("routes.json").exists() => return,
+        None => Vec::new(),
+    };
+    let next = with_api_guide(&text, &routes);
+    if next.trim_end() == text.trim_end() {
+        return;
+    }
+    let part = dir.join(format!(".CLAUDE.md.{}", ulid::Ulid::new()));
+    if let Err(e) = std::fs::write(&part, next).and_then(|()| std::fs::rename(&part, &file)) {
+        let left = std::fs::remove_file(&part).err().filter(|e| e.kind() != std::io::ErrorKind::NotFound).map(|e| e.to_string());
+        tracing::warn!(target: "amux::pages", dir = %dir.display(), error = %e, copy_left_behind = ?left, measured = true, n_considered = routes.len(),
+            verdict = "page_api_guide_not_written", "an app's worker was not told about its routes");
+    }
 }
 
 /// POST /api/pages {name, html?, instructions?, seed_sql?, description?, worker?}
@@ -771,7 +818,11 @@ fn schedule_ask_delivery(state: AppState, name: String) {
         let worker = worker_for(&name);
         let upto = asks.iter().map(|a| a.0).max().unwrap_or(0);
         let d = dir.clone();
-        let _ = tokio::task::spawn_blocking(move || take_snapshot(&d, "before-asks")).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            refresh_api_guide(&d);
+            take_snapshot(&d, "before-asks")
+        })
+        .await;
         let text = delivery_text(&name, &dir, &asks);
         let guard = format!("page:{name}");
         let out = super::session_verbs::deliver_automated(&state, &worker, &text, &guard).await;
@@ -1000,6 +1051,7 @@ async fn restore(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Res
         }
         if src.join("routes.json").is_file() {
             std::fs::copy(src.join("routes.json"), dir.join("routes.json")).map_err(|e| e.to_string())?;
+            refresh_api_guide(&dir);
         }
         // The sections go with the HTML they made; `undo` holds the ones replaced.
         if src.join("studio.json").is_file() {

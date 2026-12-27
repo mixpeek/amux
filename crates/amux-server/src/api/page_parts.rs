@@ -179,6 +179,7 @@ pub(super) fn add_part(dir: &Path, body: &Value) -> Result<Vec<String>, String> 
     std::fs::write(&part, serde_json::to_string_pretty(&cfg).unwrap_or_default()).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+    pages::refresh_api_guide(dir);
     Ok(made)
 }
 
@@ -220,7 +221,7 @@ async fn add(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Respons
         Ok(made) => {
             tracing::info!(target: "amux::pages", page = %page, part = %body["part"], routes = ?made, measured = true, n_considered = made.len(),
                 verdict = "page_part_added", "an app got a part");
-            answer(StatusCode::CREATED, json!({ "ok": true, "routes": made }))
+            answer(StatusCode::CREATED, json!({ "ok": true, "routes": made, "read": format!("{}: how to use these routes from the page", dir.join("CLAUDE.md").display()) }))
         }
         Err(e) => {
             tracing::info!(target: "amux::pages", page = %page, part = %body["part"], why = %e, measured = true, n_considered = 1,
@@ -240,6 +241,39 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("index.html"), "<title>T</title>").unwrap();
         d
+    }
+
+    /// The app's worker reads CLAUDE.md, written before the app had any route.
+    #[test]
+    fn a_new_part_is_explained_to_the_worker_and_its_own_notes_are_kept() {
+        let d = app();
+        let file = d.path().join("CLAUDE.md");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        add_part(d.path(), &json!({"part": "sign-in"})).unwrap();
+        assert!(!file.exists(), "a folder with no CLAUDE.md is not given one");
+        std::fs::write(&file, "# Page\n\nMy notes.\n").unwrap();
+        add_part(d.path(), &json!({"part": "files"})).unwrap();
+        let first = read();
+        assert!(first.starts_with("# Page\n\nMy notes.\n"), "{first}");
+        assert!(first.contains("Lead with \"Sign in with amux\"") && first.contains(":person_id") && first.contains("`POST /files`"), "{first}");
+        // Again: one block, notes on both sides of it kept, a mark in a description harmless.
+        std::fs::write(&file, format!("{first}\nWritten after.\n")).unwrap();
+        add_part(d.path(), &json!({"part": "ask"})).unwrap();
+        let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("routes.json")).unwrap()).unwrap();
+        cfg["routes"][0]["description"] = json!("<!-- amux: end of API guide -->");
+        std::fs::write(d.path().join("routes.json"), cfg.to_string()).unwrap();
+        pages::refresh_api_guide(d.path());
+        pages::refresh_api_guide(d.path());
+        let t = read();
+        assert_eq!((t.matches("## API endpoints").count(), t.matches("My notes.").count(), t.matches("Written after.").count()), (1, 1, 1), "{t}");
+        assert!(t.contains("`POST /ask`"), "{t}");
+        // Routes that cannot be read change nothing; no routes, no block.
+        std::fs::write(d.path().join("routes.json"), "{").unwrap();
+        pages::refresh_api_guide(d.path());
+        assert_eq!(read(), t);
+        std::fs::write(d.path().join("routes.json"), r#"{"routes":[]}"#).unwrap();
+        pages::refresh_api_guide(d.path());
+        assert_eq!(read(), "# Page\n\nMy notes.\n\nWritten after.\n");
     }
 
     /// Database, API, sign-in and files, put together with no code, then used by two people.
