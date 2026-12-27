@@ -2,7 +2,7 @@
 """A land-review round whose reviewers all timed out reviews nothing, so the next
 round still reads the whole change (2026-12-24: round 2 read only what had moved
 since a timed-out round 1, and passed a change nobody had reviewed)."""
-import os, subprocess, sys, tempfile, glob, json
+import os, subprocess, sys, tempfile, glob, json, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import land_review as lr  # noqa: E402
@@ -14,7 +14,8 @@ def git(repo, *a):
 
 def main():
     tmp = tempfile.mkdtemp(prefix="lr-rounds-")
-    lr.STATE_DIR, lr.LOG = os.path.join(tmp, "state"), os.path.join(tmp, "log")
+    lr.STATE_DIR, lr.LOG, lr.SCOPE_ENV = (os.path.join(tmp, x) for x in ("state", "log", "amux.env"))
+    os.environ.pop(lr.STREAM_KEY, None)
     repo = os.path.join(tmp, "r")
     os.makedirs(repo)
     git(repo, "init", "-q")
@@ -102,6 +103,16 @@ def main():
     r = lr.run(repo, base, first, "standard", "k2", "m", base)
     assert (r["verdict"], r["mode"], seen) == ("review_pass", "full", ["blast"]), (r, seen)
 
+    # A gate that waited for a review whose part stayed silent takes that answer; one that comes later asks again.
+    dead["on"] = True
+    came = time.time()
+    lr.run(repo, base, first, "standard", "k5", "m", base)
+    seen.clear()
+    r = lr._run(repo, base, first, "standard", "k5", "m", base, came)
+    assert (r["verdict"], r["missing_parts"], seen) == ("review_unmeasured", 1, []), (r, seen)
+    r = lr.run(repo, base, first, "standard", "k5", "m", base)
+    assert (r["verdict"], seen) == ("review_unmeasured", ["blast", "blast"]), (r, seen)
+
     # A verifier that skips a finding has not refuted it.
     def skips(_repo, prompt, schema, _model, _effort="", _info=None):
         if schema is lr.VOTE_SCHEMA:
@@ -126,6 +137,79 @@ def main():
     assert len(args) == sum(lr.HUNTERS.values()), args
     for a in args:
         assert "--model claude-" in a and "--effort " in a, a
+    # The real call: what each try took, when a try is ended, and a cost that is never 0 when nobody knows it.
+    say = lambda t, **k: "print(json.dumps(dict({'type': %r}, **%r)), flush=True)" % (t, k)
+    done = say("result", structured_output={"findings": [], "summary": ""}, total_cost_usd=0.5)
+
+    def program(*lines):
+        with open(fake, "w") as f:
+            f.write("#!%s\nimport json, time\n%s\n" % (sys.executable, "\n".join(lines)))
+    ask = lambda: lr.ask(repo, "p", {}, ("m", "high"), "hunt 1")
+    limits = lr.CALL_TIMEOUT_S, lr.QUIET_S
+    assert limits == (1800, 600), limits
+    program("time.sleep(.5)", say("system"), "time.sleep(.5)", say("stream_event"), done)
+    got, cost, err, calls = ask()
+    c = calls[0]
+    assert (got["findings"], cost, err, len(calls)) == ([], 0.5, None, 1), (got, cost, err, calls)
+    assert .5 <= c["start_s"] < c["first_s"] <= c["secs"] and c["cost_usd"] == 0.5 and c["quiet_s"] >= .5, c
+    # A turn after the answer keeps the answer and has the last word on the cost, unless it failed.
+    program(done, say("result", result="also done", total_cost_usd=0.75))
+    assert ask()[:3] == ({"findings": [], "summary": ""}, 0.75, None)
+    program(done, say("result", result="refused", is_error=True, total_cost_usd=0.75))
+    assert "refused" in ask()[2]
+    # Working past the silence limit is not silence.
+    lr.CALL_TIMEOUT_S, lr.QUIET_S = 60, 3
+    program(*[x for _ in range(5) for x in (say("stream_event"), "time.sleep(1)")], done)
+    assert ask()[2] is None, "a working reviewer was cut off"
+    program(say("system"), "time.sleep(60)")
+    t = time.time()
+    got, cost, err, calls = ask()
+    assert "sent nothing for 3 s" in err and len(calls) == 2 and time.time() - t < 30, (err, calls)
+    assert all(x["cost_usd"] is None and "first_s" not in x for x in calls), calls
+    lr.CALL_TIMEOUT_S, lr.QUIET_S = 3, 60
+    program("while True:", "    " + say("stream_event"), "    time.sleep(.2)")
+    assert "ran out of time after 3 s" in ask()[2]
+    r = lr.run(repo, base, first, "quick", "k6", "m", base)
+    assert (r["verdict"], r["cost_unknown"]) == ("review_unmeasured", 2), r
+    assert "2 tries of unknown cost" in lr.render(r), lr.render(r)
+    said = open(lr.LOG).read()
+    assert "verdict=review_try part=hunt_1 try=1 call=stream ok=true start_s=" in said and "ok=false" in said and "cost_usd=unknown" in said
+    lr.CALL_TIMEOUT_S, lr.QUIET_S = limits
+
+    # A stream this file cannot read is asked again the old way, so a CLI update cannot stop every land.
+    how = lambda calls: ["stream" if c["stream"] else "json" for c in calls]
+    lines = lambda: [l for l in open(lr.LOG).read().splitlines() if "review_stream_unread" in l]
+    old = ["import sys", "if 'stream-json' not in sys.argv:", "    print(json.dumps({'structured_output': {'findings': [], 'summary': 'old'}, 'total_cost_usd': 0.25})); sys.exit()"]
+    for name, new, want in (
+            ("a result without the answer", [say("system", subtype="init"), say("result", subtype="success", result="SECRET words", total_cost_usd=0.5)],
+             "exit=0 events=result/success,system/init result_keys=result,subtype,total_cost_usd,type"),
+            ("no result at all", [say("system", subtype="init"), say("a type with SECRET words")], "exit=0 events=?,system/init result_keys=-"),
+            ("an option the CLI no longer has", ["sys.stderr.write('unknown option SECRET'); sys.exit(1)"], "exit=1 events=- result_keys=-")):
+        program(*old, *new)
+        before = len(lines())
+        got, cost, err, calls = ask()
+        assert (got or {}).get("summary") == "old" and err is None and how(calls) == ["stream", "json"], (name, got, err, calls)
+        assert len(lines()) == before + 1 and lines()[-1].endswith("verdict=review_stream_unread " + want), (name, lines()[-1])
+        assert "SECRET" not in lines()[-1]
+    # A try that was cut off says nothing about the stream: the second reads it too.
+    lr.CALL_TIMEOUT_S, lr.QUIET_S = 60, 2
+    program(*old, say("system"), "time.sleep(60)")
+    before = len(lines())
+    assert how(ask()[3]) == ["stream", "stream"] and len(lines()) == before
+    # The old call says nothing until its end, so only the whole limit holds for it. The switch asks that way at once.
+    program(*[l.replace("    print", "    time.sleep(3.5); print") for l in old], say("system"))
+    for place in ("environment", "scope file"):
+        if place == "environment":
+            os.environ[lr.STREAM_KEY] = "0"
+        else:
+            del os.environ[lr.STREAM_KEY]
+            with open(lr.SCOPE_ENV, "w") as f:
+                f.write("OTHER=1\n%s='0'\n" % lr.STREAM_KEY)
+        got, cost, err, calls = ask()
+        assert (got or {}).get("summary") == "old" and cost == 0.25 and how(calls) == ["json"], (place, err, calls)
+    os.remove(lr.SCOPE_ENV)
+    assert lr.stream_wanted()
+    lr.CALL_TIMEOUT_S, lr.QUIET_S = limits
     # A state saved before this fix: an incremental round built on a timed-out one covers nothing.
     old = [{"head": first, "mode": "full", "measured": False}, {"head": second, "mode": "incremental", "measured": True}]
     assert lr.counted(old) == [], lr.counted(old)

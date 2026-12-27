@@ -968,6 +968,8 @@ def review_is_retried_once(tmp):
                 v = left.pop(0)
                 if v == "crash":
                     raise RuntimeError("no login")
+                if v == "silent":
+                    return {"verdict": "review_unmeasured", "missing_parts": 1, "calls": [{"cost_usd": None}, {"cost_usd": None}], "errors": []}
                 return {"verdict": v, "secs": 10, "cost_usd": 1.0, "calls": [v], "errors": [], "open": [], "blocking": []}
             return lg.review_twice(review), len(ran)
         r, n = answers("review_unmeasured", "review_pass")
@@ -975,6 +977,9 @@ def review_is_retried_once(tmp):
         check("review: both tries' time, cost and calls are in the receipt", (r["secs"], r["cost_usd"], len(r["calls"])), (20, 2.0, 2))
         r, n = answers("crash", "review_unmeasured", "review_pass")
         check("review: a second silence is not asked a third time", (r["verdict"], n), ("review_unmeasured", 2))
+        r, n = answers("silent", "review_pass")
+        check("review: a reviewer asked twice inside it is not asked again here", (r["verdict"], n), ("review_unmeasured", 1))
+        check("review: and the receipt says how many tries have no known cost", r["cost_unknown"], 2)
         check("review: and it still blocks the land", r["verdict"] in lg.BLOCKING, True)
         for v in ("review_pass", "review_blocking", "review_capped"):
             check("review: %s is not asked again" % v, answers(v, "review_pass")[1], 1)

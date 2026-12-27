@@ -4528,9 +4528,9 @@ def gate(a):
 
 
 def review_twice(review):
-    """review(), and once more when it could not measure the change. Its state
-    keeps the reviewers that did answer, so the second run asks only the others.
-    A second silence still blocks the land: nobody has read that part."""
+    """review(), and once more when it broke. A reviewer that gave no answer was asked
+    twice inside it already, so that review is not run again. Unmeasured still blocks the land:
+    nobody has read that part."""
     secs = cost = 0.0
     calls = []
     for n in (1, 2):
@@ -4543,7 +4543,10 @@ def review_twice(review):
         if r.get("verdict") != "review_unmeasured":
             break
         log("verdict=land_review_unmeasured_try try=%d of=2 errors=%s" % (n, json.dumps(r.get("errors") or [])[:300]))
-    r.update(gate_tries=n, secs=round(secs, 1), cost_usd=round(cost, 4), calls=calls)
+        if r.get("missing_parts"):
+            break
+    r.update(gate_tries=n, secs=round(secs, 1), cost_usd=round(cost, 4), calls=calls,
+             cost_unknown=sum(1 for c in calls if isinstance(c, dict) and c.get("cost_usd", 0) is None))
     return r
 
 

@@ -32,7 +32,7 @@ State: ~/.amux/land-gate/reviews/<key hash>.json. Log: ~/.amux/logs/land-gate.lo
 The verdict line is computed from the run: `review_pass`, `review_blocking`,
 `review_capped` or `review_unmeasured` (a hunter or the verifier did not run).
 """
-import argparse, concurrent.futures, contextlib, fcntl, fnmatch, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, contextlib, fcntl, fnmatch, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 MAX_ROUNDS = 3
 HUNTERS = {"quick": 1, "standard": 2, "deep": 3}
@@ -43,7 +43,16 @@ TIERS = list(HUNTERS)
 # settings named. These are the values it was running then.
 HUNT = {t: ("claude-opus-4-6", "high") for t in TIERS}
 VOTE = {t: ("claude-opus-4-6", "high") for t in TIERS}
-CALL_TIMEOUT_S = int(os.environ.get("AMUX_LAND_REVIEW_TIMEOUT_S", "900"))
+# One try at one part. At 900 s, 44 tries were cut off on 2026-12-26 while the slowest that did
+# answer took 860 to 886 s. A try that sends nothing at all for QUIET_S is dead and ends then.
+CALL_TIMEOUT_S = int(os.environ.get("AMUX_LAND_REVIEW_TIMEOUT_S", "1800"))
+QUIET_S = int(os.environ.get("AMUX_LAND_REVIEW_QUIET_S", "600"))
+# A try reads the CLI's events as they come. If a CLI update changed them, every review would end
+# unmeasured, and so would the land that repairs this file. So a try that ended by itself without an
+# answer is followed by one that asks for a single JSON result, as every try did before 2026-12-26.
+# AMUX_LAND_REVIEW_STREAM=0, in the environment or in ~/.amux/amux.env (Scope tab, global), asks that way at once.
+STREAM_KEY = "AMUX_LAND_REVIEW_STREAM"
+SCOPE_ENV = os.path.expanduser("~/.amux/amux.env")
 MAX_DIFF_CHARS = 180_000
 STATE_DIR = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_HOME", "~/.amux/land-gate"))
 LOG = os.path.expanduser("~/.amux/logs/land-gate.log")
@@ -182,10 +191,29 @@ def review_md(repo, ref, files):
     return "\n\n".join(out)
 
 
+def stream_wanted():
+    on = os.environ.get(STREAM_KEY, "")
+    if not on:
+        with contextlib.suppress(OSError), open(SCOPE_ENV) as f:
+            for line in f:
+                k, eq, val = line.strip().removeprefix("export ").partition("=")
+                if eq and k.strip() == STREAM_KEY:
+                    on = val.strip().strip("'\"")
+    return on.lower() not in ("0", "off", "false", "no")
+
+
+def names(xs):
+    """Names of events and keys for the log: words only, so no text of a review can be among them."""
+    return ",".join(sorted({x if re.fullmatch(r"[\w/-]{1,40}", x) else "?" for x in map(str, xs)})) or "-"
+
+
 def claude(repo, prompt, schema, model, effort="", info=None):
     """One fresh-context, read-only Claude Code run. Returns (parsed or None,
-    cost, error); `info`, a dict, receives what it took. The child gets no amux
-    session identity, so its hooks do not report as the lane that called it."""
+    cost, error); `info`, a dict, receives what it took: start_s until the CLI
+    said anything, first_s until the model did, quiet_s its longest silence, secs
+    until the end, and cost_usd, None when it ended before it could say. info["stream"]
+    False asks for one JSON result; info["unread"] says a stream ended with no answer in it. The child
+    gets no amux session identity, so its hooks do not report as the lane that called it."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("AMUX_SESSION", "AMUX_WORKER", "TMUX", "TMUX_PANE", "CLAUDECODE")}
     cmd = [os.environ.get("AMUX_LAND_REVIEW_CLAUDE", "claude"), "-p", prompt,
@@ -193,32 +221,84 @@ def claude(repo, prompt, schema, model, effort="", info=None):
            "--allowedTools", "Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git show:*)",
            "Bash(git log:*)", "Bash(git blame:*)", "Bash(git grep:*)",
            "--disallowedTools", "Edit", "Write", "NotebookEdit",
-           "--output-format", "json", "--json-schema", json.dumps(schema)]
+           "--json-schema", json.dumps(schema)]
     if model:
         cmd += ["--model", model]
     if effort:
         cmd += ["--effort", effort]
     t0, info = time.time(), info if info is not None else {}
-    info.update(model=model, effort=effort)
+    stream = info.setdefault("stream", True)
+    cmd += ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] if stream else ["--output-format", "json"]
+    info.update(model=model, effort=effort, cost_usd=0.0)
     try:
         # Its own process group: a timeout must end the CLI's children too.
         p = subprocess.Popen(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+                             stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
     except OSError as e:
         return None, 0.0, "claude did not run: %s" % e
-    try:
-        so, se = p.communicate(timeout=CALL_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
+    info["cost_usd"] = None   # only the last event says it
+    seen, events = {"at": t0, "tail": "", "err": ""}, set()
+
+    def read_whole():
+        said = p.stdout.read()
+        seen["tail"] = said[-400:]
+        with contextlib.suppress(ValueError):
+            d = json.loads(said)
+            if isinstance(d, dict):
+                seen["result"] = d
+
+    def read_events():
+        for line in p.stdout:
+            now = time.time()
+            info["quiet_s"] = max(info.get("quiet_s", 0), round(now - seen["at"], 1))
+            seen["at"], seen["tail"] = now, (seen["tail"] + line)[-400:]
+            info.setdefault("start_s", round(now - t0, 1))
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            events.add("/".join(str(e[k]) for k in ("type", "subtype") if e.get(k)))
+            if e.get("type") != "system":
+                info.setdefault("first_s", round(now - t0, 1))
+            if e.get("type", "result") == "result":
+                # Background work can start another turn after the answer; its result has the whole cost and no answer.
+                was = seen.get("result") or {}
+                if "structured_output" in was:
+                    e.setdefault("structured_output", was["structured_output"])
+                seen["result"] = e
+
+    def read_errors():
+        for line in p.stderr:
+            seen["err"] = (seen["err"] + line)[-400:]
+    readers = [threading.Thread(target=r, daemon=True) for r in (read_events if stream else read_whole, read_errors)]
+    for r in readers:
+        r.start()
+    cut = ""
+    while p.poll() is None and not cut:
+        now = time.time()
+        if now - t0 >= CALL_TIMEOUT_S:
+            cut = "claude ran out of time after %d s" % CALL_TIMEOUT_S
+        elif stream and now - seen["at"] >= QUIET_S:
+            cut = "claude sent nothing for %d s" % QUIET_S
+        else:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=min(1, CALL_TIMEOUT_S, QUIET_S))
+    if cut:
         with contextlib.suppress(OSError):
             os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
-        info["secs"] = round(time.time() - t0, 1)
-        return None, 0.0, "claude ran out of time after %d s" % CALL_TIMEOUT_S
+        p.wait()
+    for r in readers:
+        r.join(60)
     info["secs"] = round(time.time() - t0, 1)
-    try:
-        d = json.loads(so)
-    except ValueError:
-        return None, 0.0, "claude printed no JSON (exit %d): %s" % (p.returncode, (se or so)[-400:])
+    info["quiet_s"] = max(info.get("quiet_s", 0), round(time.time() - seen["at"], 1)) if cut else info.get("quiet_s", 0)
+    d = seen.get("result")
+    if stream and not cut and not isinstance((d or {}).get("structured_output"), dict):
+        info["unread"] = True
+        log("verdict=review_stream_unread exit=%d events=%s result_keys=%s" % (p.returncode, names(events), names(d or {})))
+    if d is None:
+        return None, 0.0, cut or "claude printed no result (exit %d): %s" % (p.returncode, seen["err"] or seen["tail"])
     cost = float(d.get("total_cost_usd") or 0)
     info.update(turns=d.get("num_turns"), out_tokens=(d.get("usage") or {}).get("output_tokens"),
                 cost_usd=round(cost, 4))
@@ -230,13 +310,17 @@ def claude(repo, prompt, schema, model, effort="", info=None):
 def ask(repo, prompt, schema, pin, label):
     """claude(), and once more when it did not answer. Returns (parsed or None,
     cost, error, [what each try took])."""
-    calls, total, err = [], 0.0, None
+    calls, total, err, stream = [], 0.0, None, stream_wanted()
     for n in (1, 2):
-        info = {"part": label, "try": n}
+        info = {"part": label, "try": n, "stream": stream}
         parsed, cost, err = claude(repo, prompt, schema, pin[0], pin[1], info)
         total += cost
         info["ok"] = err is None
         calls.append(info)
+        spent, stream = info.get("cost_usd", cost), stream and not info.get("unread")
+        log("verdict=review_try part=%s try=%d call=%s ok=%s start_s=%s first_s=%s quiet_s=%s secs=%s cost_usd=%s" % (
+            label.replace(" ", "_"), n, "stream" if info["stream"] else "json", str(err is None).lower(), *(info.get(k, "-") for k in ("start_s", "first_s", "quiet_s", "secs")),
+            "unknown" if spent is None else spent))
         if err is None:
             return parsed, total, None, calls
         log("verdict=review_part_retry part=%s try=%d error=%s" % (label, n, json.dumps(err[:200])))
@@ -455,13 +539,15 @@ def _run(repo, base, head, tier, key, model, rubric_ref, t0):
         n = HUNTERS[tier]
         focuses = [FOCUS[0] + "\n\n" + FOCUS[1]] if n == 1 else FOCUS[:n]
         now = patches(repo, base, head, reviewable)
-        cache = st.setdefault("parts", {})
+        cache, silent = st.setdefault("parts", {}), st.setdefault("silent", {})
 
         def hunt_one(k):
             pk = hashlib.sha1("|".join([focuses[k], "%s/%s" % hunt, since or ""] + sorted(
                 f + patch_key(now.get(f, "")) for f in reviewable)).encode()).hexdigest()
             if pk in cache:  # answered in a round whose other hunters did not
                 return pk, cache[pk], 0.0, None, []
+            if silent.get(pk, 0) >= t0:  # asked twice, for nothing, while this call waited for that review
+                return pk, None, 0.0, "hunt %d: no answer in the review this one waited for" % (k + 1), []
             return (pk,) + ask(repo, hunt_prompt(focuses[k], ctx), FINDINGS_SCHEMA, hunt, "hunt %d" % (k + 1))
         with concurrent.futures.ThreadPoolExecutor(len(focuses)) as ex:
             results = list(ex.map(hunt_one, range(len(focuses))))
@@ -471,6 +557,8 @@ def _run(repo, base, head, tier, key, model, rubric_ref, t0):
             if err:
                 missing += 1
                 out["errors"].append(err)
+                if calls:
+                    silent[pk] = time.time()
                 continue
             cache[pk] = parsed
             out.setdefault("summaries", []).append(str(parsed.get("summary", ""))[:600])
@@ -511,6 +599,7 @@ def _run(repo, base, head, tier, key, model, rubric_ref, t0):
             out["missing_parts"] = missing
             return finish(st, out, head, t0)
     st.pop("parts", None)
+    st.pop("silent", None)
     for c in cands:
         vs = votes.get(c["id"], [])
         # A verifier that answered and skipped this id has not refuted it.
@@ -535,6 +624,7 @@ def _run(repo, base, head, tier, key, model, rubric_ref, t0):
 def finish(st, out, head, t0):
     out["secs"] = round(time.time() - t0, 1)
     out["cost_usd"] = round(out["cost_usd"], 4)
+    out["cost_unknown"] = sum(1 for c in out.get("calls", []) if c.get("cost_usd", 0) is None)
     if out.get("mode") not in ("nothing_to_review", "reused"):
         st["rounds"].append({"head": head, "at": time.time(), "mode": out.get("mode"), "tier": out["tier"],
                              "new": len(out["new"]), "measured": out["measured"]})
@@ -551,11 +641,11 @@ def finish(st, out, head, t0):
     else:
         out["verdict"] = "review_pass"
     log("verdict=%s key=%s round=%d mode=%s new=%d open=%d blocking=%d closed=%d outside_diff=%d cost_usd=%.2f secs=%.0f measured=%s "
-        "hunter=%s verifier=%s calls=%d retries=%d waited_s=%s"
+        "hunter=%s verifier=%s calls=%d retries=%d waited_s=%s cost_unknown=%d"
         % (out["verdict"], st["key"], out["round"], out.get("mode"), len(out["new"]), len(open_),
            len(out["blocking"]), len(out["closed"]), out.get("outside_diff", 0), out["cost_usd"], out["secs"],
            str(out["measured"]).lower(), out.get("hunter"), out.get("verifier"),
-           len(out.get("calls", [])), sum(1 for c in out.get("calls", []) if not c.get("ok")), out.get("waited_s", 0)))
+           len(out.get("calls", [])), sum(1 for c in out.get("calls", []) if not c.get("ok")), out.get("waited_s", 0), out["cost_unknown"]))
     return out
 
 
@@ -582,9 +672,10 @@ def render(out):
     elif mode == "nothing_to_review":
         lines.append("review: nothing reviewable changed (only ignored paths)")
     else:
-        lines.append("review: round %d (%s, %s tier), %d new, %d closed as fixed, $%.2f, %.0fs"
+        lines.append("review: round %d (%s, %s tier), %d new, %d closed as fixed, $%.2f%s, %.0fs"
                      % (out["round"], mode, out["tier"], len(out["new"]), len(out["closed"]),
-                        out["cost_usd"], out["secs"]))
+                        out["cost_usd"], " and %d tries of unknown cost" % out["cost_unknown"] if out.get("cost_unknown") else "",
+                        out["secs"]))
     for e in out["errors"]:
         lines.append("  UNMEASURED  %s" % e)
     if not out["measured"]:
