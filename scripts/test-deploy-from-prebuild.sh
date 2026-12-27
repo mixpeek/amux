@@ -16,7 +16,7 @@ export HOME="$TMP/home"; REPO="$TMP/repo"; INSTALL="$TMP/bin/server"
 mkdir -p "$HOME/.cargo/bin" "$HOME/.amux" "$TMP/bin" "$REPO/crates" "$REPO/scripts"
 printf '#!/bin/sh\nexit 1\n' > "$HOME/.cargo/bin/security"; chmod +x "$HOME/.cargo/bin/security"
 git init -q -b main "$REPO"
-cp "$ROOT"/scripts/{rust-auto-build.sh,rust-prebuild.sh,deploy-hosted-setting.sh} "$REPO/scripts/"
+cp "$ROOT"/scripts/{rust-auto-build.sh,rust-prebuild.sh,deploy-hosted-setting.sh,deploy_urgent.py,release_priority.py,worker_priority.py} "$REPO/scripts/"
 cat > "$REPO/scripts/safe-cargo.sh" <<'EOF'
 #!/bin/bash
 d="$CARGO_TARGET_DIR/deploy"; mkdir -p "$d"; src=$(cat crates/*.rs)
@@ -24,6 +24,23 @@ d="$CARGO_TARGET_DIR/deploy"; mkdir -p "$d"; src=$(cat crates/*.rs)
 echo "$(git rev-parse HEAD)" >> "$COMPILES"; printf '%s' "$src" > "$d/src"
 printf '#!/bin/sh\necho "%s"\n' "$(tail -1 crates/a.rs)" > "$d/amux-server"; chmod +x "$d/amux-server"
 EOF
+# GitHub's side, for case 10: it has a file for the commit named in $HOSTED_READY and for no other.
+cat > "$REPO/scripts/deploy_hosted.py" <<'EOF'
+import os, sys
+a = sys.argv; get = lambda k: a[a.index(k) + 1]
+ready = open(os.environ["HOSTED_READY"]).read().split() if os.path.exists(os.environ["HOSTED_READY"]) else []
+if a[1] == "newest":
+    t = get("--target")
+    if t in ready:
+        d = os.path.expanduser("~/.amux/hosted-server/" + t); os.makedirs(d, exist_ok=True); open(d + "/amux-server.zst", "w").write("x")
+        print(t, t)
+elif get("--sha") in ready:
+    os.makedirs(os.path.dirname(get("--out")), exist_ok=True)
+    open(get("--out"), "w").write("#!/bin/sh\necho hosted\n"); os.chmod(get("--out"), 0o755); sys.exit(10)
+else:
+    os.execvp(a[a.index("--") + 1], a[a.index("--") + 1:])
+EOF
+export HOSTED_READY="$TMP/hosted-ready"
 chmod +x "$REPO"/scripts/*.sh; printf '[workspace]\n' > "$REPO/Cargo.toml"
 commit() { # <file> <text>: a commit on main, now what origin/main names; prints it
   printf '%s\n' "$2" > "$REPO/$1"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "$2"
@@ -96,5 +113,45 @@ grep -q "ACTIVATION ROLLED BACK sha=$A" "$TMP/log" && grep -q "PREBUILT $A did n
 grep -q "ACTIVATION ROLLED BACK sha=$B" "$TMP/log" && ok "and the newest is tried after it" || bad "the newest never got its turn"
 rm -f "$TMP/stuck"; : > "$TMP/log"; launch; launch
 [ "$(grep -c deploy_from_prebuild_started "$TMP/log")" = 0 ] && ok "a finished build is tried once: at most one restart each" || bad "tried again"
+
+# 6. Held after a restart: it waits, and is not tried. Nothing newer is compiled meanwhile, a tip
+# whose checks still run included. When its time comes it goes live, compiling nothing.
+hold() { launch AMUX_RS_BUILD_COOLDOWN=1800 "$@"; }
+restarted() { echo $(( $(date +%s) - $1 )) > "$TMP/stamp.adopted_at"; }
+was=$(live); A=$(commit crates/a.rs "// fourteen"); prebuild "$A"; B=$(commit crates/a.rs "// fifteen"); echo "$B pending" >> "$TMP/verdicts"
+: > "$COMPILES"; : > "$TMP/log"; restarted 60; hold; hold; sleep 3
+[ "$(live)" = "$was" ] && [ "$(grep -c "PREBUILT $A waits for its time .*verdict=deploy_from_prebuild_waits" "$TMP/log")" = 2 ] && ok "a held build waits, pass after pass" || bad "held: live $(live), $(grep -c waits "$TMP/log") waits"
+[ "$(cat "$HOME/.amux/prebuild-done.deployed" 2>/dev/null)" != "$A" ] && ok "and is not marked as tried" || bad "marked as tried while it was held"
+[ ! -s "$COMPILES" ] && ! grep -q "PREBUILD $B" "$TMP/log" && ok "no compile of a newer commit starts meanwhile" || bad "compiled meanwhile: $(cat "$COMPILES")"
+echo "$B green" >> "$TMP/verdicts"; restarted 2000; hold
+[ "$(healthy)" = "$A " ] && [ ! -s "$COMPILES" ] && ok "when its time comes it goes live, and nothing was compiled" || bad "after the hold: $(healthy) compiled $(cat "$COMPILES")"
+restarted 2000; hold; [ "$(live)" = "$B" ] && ok "and the newest follows" || bad "the newest: $(live)"
+
+# 7. A revert lands while it waits: the newest goes out at once, the held build does not.
+A=$(commit crates/a.rs "// sixteen"); prebuild "$A"; B=$(commit crates/a.rs "Revert \"sixteen\""); : > "$TMP/log"; restarted 60; hold
+[ "$(healthy)" = "$B " ] && grep -q "verdict=deploy_from_prebuild_urgent" "$TMP/log" && ok "something urgent past it is not kept waiting" || bad "urgent: $(healthy)"
+
+# 8. A compile gave way to GitHub's file of a newer commit: that file is the finished build, though
+# the build folder holds the older one.
+A=$(commit crates/a.rs "// eighteen"); C=$(commit crates/a.rs "// nineteen"); git -C "$TMP/src" checkout -q --detach "$A"
+mkdir -p "$HOME/.amux/hosted-server/$C"; echo x > "$HOME/.amux/hosted-server/$C/amux-server.zst"; echo "$C" > "$HOME/.amux/prebuild-done"; echo "$C $C" > "$HOME/.amux/prebuild-done.hosted"
+B=$(commit crates/a.rs "// twenty"); echo "$B pending" >> "$TMP/verdicts"; : > "$COMPILES"; : > "$TMP/log"; restarted 60; hold; sleep 2
+grep -q "PREBUILT $C waits for its time" "$TMP/log" && [ ! -s "$COMPILES" ] && ok "a file from GitHub that a compile gave way to waits the same way" || bad "hosted file: compiled $(cat "$COMPILES")"
+
+# 9. Never for ever.
+hold AMUX_DEPLOY_PREBUILT_HOLD_MAX_S=0; sleep 2; grep -q "$C was never started on .*verdict=deploy_from_prebuild_wait_expired" "$TMP/log" && ok "a build nothing starts on lets the others go after a bound" || bad "no bound"
+
+# 10. GitHub finishes a later commit while a build waits: it takes the same wait over, and goes live
+# when that ends, in one restart. Not one that has no verified file, or whose checks have not passed.
+H=(AMUX_DEPLOY_HOSTED=1 AMUX_TEST_HOSTED_MAC=1 AMUX_DEPLOY_NEWER_ASK_S=0)
+A=$(commit crates/a.rs "// twenty-one"); prebuild "$A"; B=$(commit crates/a.rs "// twenty-two"); C=$(commit crates/a.rs "// twenty-three"); echo "$C pending" >> "$TMP/verdicts"
+: > "$COMPILES"; : > "$TMP/log"; restarted 60; hold "${H[@]}"
+[ "$(cat "$HOME/.amux/prebuild-done")" = "$A" ] && ok "without a verified file nothing takes its place" || bad "taken by $(cat "$HOME/.amux/prebuild-done")"
+echo "$A 1000" > "$HOME/.amux/prebuild-done.waiting"; echo "$B $C" > "$HOSTED_READY"; hold "${H[@]}" AMUX_DEPLOY_PREBUILT_HOLD_MAX_S=9999999999
+[ "$(cat "$HOME/.amux/prebuild-done")" = "$B" ] && grep -q "PREBUILT $B takes the place of $A, .*verdict=deploy_from_prebuild_newer" "$TMP/log" && ok "the newest green one takes its place, and a pending one does not" || bad "place: $(cat "$HOME/.amux/prebuild-done")"
+[ "$(cat "$HOME/.amux/prebuild-done.waiting")" = "$B 1000" ] && ok "and the wait does not start again" || bad "waiting: $(cat "$HOME/.amux/prebuild-done.waiting")"
+restarted 2000; hold "${H[@]}" AMUX_DEPLOY_PREBUILT_HOLD_MAX_S=9999999999
+sleep 2   # the pending tip may be compiled from here on: nothing waits any more
+[ "$(healthy)" = "$B " ] && ! grep -qE "$A|$B" "$COMPILES" && [ "$("$INSTALL")" = hosted ] && ok "it goes live in one restart, and nothing was compiled" || bad "takeover: $(healthy) compiled $(cat "$COMPILES")"
 [ "$fails" = 0 ] && echo "test-deploy-from-prebuild: passed"
 exit "$fails"

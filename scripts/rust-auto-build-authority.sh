@@ -456,14 +456,25 @@ self_heal_launcher() {
 # builder then finds nothing left to compile and installs it as it installs any other:
 # signature, health check, rollback. Its one restart is per finished build: each is tried
 # once, whatever comes of it. AMUX_DEPLOY_FROM_PREBUILD=0 turns it off.
+#
+# WAITING IS NOT TRYING. At 20:08 on 2026-12-26 the hold after a restart refused 8f5aa0a9f with
+# 180 s to go. It was already marked as tried, so the next pass compiled a newer commit here for
+# 55 minutes at load 100 to 250, and the finished build went live 80 minutes late. The builder
+# itself now marks it, when it starts on it. Until then every pass names it again, and so
+# starts no compile of anything newer.
 finished_prebuild() {
-  local mark="$HOME/.amux/prebuild-done" p live
+  local mark="$HOME/.amux/prebuild-done" p live hp="" hc="" u="$WORK/scripts/deploy_urgent.py" first=""
   [ "${AMUX_DEPLOY_PREBUILD:-1}" = 1 ] && [ "${AMUX_DEPLOY_FROM_PREBUILD:-1}" = 1 ] || return 0
   p=$(cat "$mark" 2>/dev/null || true)
   [[ "$p" =~ ^[0-9a-f]{40}$ ]] && [ "$p" != "$tip" ] && [ "$(cat "$mark.deployed" 2>/dev/null || true)" != "$p" ] || return 0
   [ ! -d "${AMUX_RS_BUILD_LOCK:-$HOME/.amux/rust-build.lock}" ] || return 0
   # Still what the build folder holds: a later build there has begun to overwrite it.
-  [ "$(git -C "${AMUX_DEPLOY_SRC:-$HOME/.amux/deploy-build-src}" rev-parse HEAD 2>/dev/null || true)" = "$p" ] || return 0
+  # GitHub's file for it, downloaded and verified, is as good (deploy_hosted.py keeps it, and the
+  # builder checks it again); after a compile gave way to it, the folder holds the older commit.
+  read -r hp hc < "$mark.hosted" 2>/dev/null || true
+  [ "$hp" = "$p" ] || hc="$p"
+  [ -s "${AMUX_DEPLOY_HOSTED_DIR:-$HOME/.amux/hosted-server}/$hc/amux-server.zst" ] \
+    || [ "$(git -C "${AMUX_DEPLOY_SRC:-$HOME/.amux/deploy-build-src}" rev-parse HEAD 2>/dev/null || true)" = "$p" ] || return 0
   git -C "$REPO" merge-base --is-ancestor "$p" "$tip" 2>/dev/null || return 0
   # The tip needs no compile past this build: go to it directly.
   compile_inputs_differ "$p" "$tip" || return 0
@@ -472,14 +483,51 @@ finished_prebuild() {
   [[ "$live" =~ ^[0-9a-f]{40}$ ]] && [ "$live" != "$p" ] && git -C "$REPO" merge-base --is-ancestor "$live" "$p" 2>/dev/null || return 0
   compile_inputs_differ "$live" "$p" || return 0
   [ "$(ci_verdict "$p")" = green ] || return 0
+  # (-B: a __pycache__ left in $WORK would make it "dirty", and a dirty $WORK refuses every deploy.)
+  # Something urgent landed after it (a revert, a red main made green, a change set to First):
+  # that goes out now, and not behind a build it may be undoing.
+  if [ -f "$u" ]; then
+    first=$(python3 -B "$u" "$REPO" "$live" "$tip" "${AMUX_DEPLOY_RED_FILE:-}" 2>/dev/null || true)
+    if [ -n "$first" ] && [ -z "$(python3 -B "$u" "$REPO" "$live" "$p" "${AMUX_DEPLOY_RED_FILE:-}" 2>/dev/null || true)" ]; then
+      say "PREBUILT $p steps aside for the newest commit: $first verdict=deploy_from_prebuild_urgent"
+      return 0
+    fi
+  fi
   echo "$p"
+}
+
+# A NEWER ONE TAKES ITS PLACE IN THE SAME WAIT. While <sha> waits for its time, GitHub may finish
+# a later commit. Installing the older would restart the server and begin the later one's wait
+# from nothing. So the newest green commit after <sha> whose hosted file is downloaded and verified
+# becomes the finished build. The hold runs from the last restart and the bound from the first
+# build that waited, so neither starts again. Asked at most every 2 minutes.
+newer_takes_the_wait() { # <sha>
+  local p="$1" c t="" got="" asked=0 f="$HOME/.amux/prebuild-done.newer_asked" w="" since=""
+  asked=$(cat "$f" 2>/dev/null || echo 0); case "$asked" in ''|*[!0-9]*) asked=0 ;; esac
+  [ $(( $(date +%s) - asked )) -ge "${AMUX_DEPLOY_NEWER_ASK_S:-120}" ] || return 0
+  date +%s > "$f"
+  { [ -f "$WORK/scripts/deploy_hosted.py" ] && bash -n "$WORK/scripts/deploy-hosted-setting.sh" 2>/dev/null \
+      && . "$WORK/scripts/deploy-hosted-setting.sh" && deploy_hosted_head_start 0 >/dev/null; } || return 0
+  for c in $(git -C "$REPO" rev-list --first-parent -n "${CI_DEPTH:-40}" "$p..$tip" 2>/dev/null); do
+    if [ "$(ci_verdict "$c")" = green ]; then t="$c"; break; fi
+  done
+  [ -n "$t" ] && compile_inputs_differ "$p" "$t" || return 0
+  sed 1d "${AMUX_RS_BUILD_STAMP:-$HOME/.amux/rust-build-stamp}.includes" > "$f.includes" 2>/dev/null || : > "$f.includes"
+  got=$(bounded "${AMUX_DEPLOY_NEWER_FETCH_S:-300}" python3 -B "$WORK/scripts/deploy_hosted.py" newest --repo "$REPO" --sha "$p" --target "$t" --includes "$f.includes" 2>/dev/null || true)
+  [[ "$got" =~ ^$t\ [0-9a-f]{40}$ ]] || return 0
+  [ "$(ci_verdict "$t")" = green ] || return 0
+  read -r w since < "$HOME/.amux/prebuild-done.waiting" 2>/dev/null || true
+  echo "$got" > "$HOME/.amux/prebuild-done.hosted"
+  echo "$t ${since:-$(date +%s)}" > "$HOME/.amux/prebuild-done.waiting"
+  echo "$t" > "$HOME/.amux/prebuild-done"
+  say "PREBUILT $t takes the place of $p, which it contains, in the same wait: its hosted file is here and verified verdict=deploy_from_prebuild_newer"
 }
 
 target="$tip"
 from_prebuild=$(finished_prebuild || true)
 if [ -n "$from_prebuild" ]; then
   target="$from_prebuild"
-  echo "$target" > "$HOME/.amux/prebuild-done.deployed"
+  export AMUX_DEPLOY_ATTEMPT_FILE="$HOME/.amux/prebuild-done.deployed"
   gate_state deploy_from_prebuild "$tip" waiting "$target" "$(git -C "$REPO" rev-list --first-parent --count "$target..$tip" 2>/dev/null || echo 0)"
   say "PREBUILT $target is finished, green and newer than the live server; installing it before the newest commit $tip verdict=deploy_from_prebuild_started"
 elif [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
@@ -600,6 +648,24 @@ linger() {
 if [ -n "$from_prebuild" ]; then
   live=$(curl -sk --max-time 4 "${AMUX_RS_HEALTH_URL:-https://localhost:${AMUX_RS_PORT:-8824}/api/health}" 2>/dev/null \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit_full") or "")' 2>/dev/null || true)
+  tried=$(cat "$HOME/.amux/prebuild-done.deployed" 2>/dev/null || true)
+  if [ "$live" != "$target" ] && [ "$tried" != "$target" ]; then
+    # The builder would not start on it yet. Bounded, so that a build nothing ever starts on
+    # does not keep every newer commit from the server.
+    waiting="$HOME/.amux/prebuild-done.waiting"; since=""; w=""
+    read -r w since < "$waiting" 2>/dev/null || true
+    case "$since" in ''|*[!0-9]*) w="" ;; esac
+    [ "$w" = "$target" ] || { since=$(date +%s); echo "$target $since" > "$waiting"; }
+    if [ $(( $(date +%s) - since )) -lt "${AMUX_DEPLOY_PREBUILT_HOLD_MAX_S:-5400}" ]; then
+      say "PREBUILT $target waits for its time ($(( $(date +%s) - since ))s so far, builder rc=$rc); nothing newer is compiled here meanwhile verdict=deploy_from_prebuild_waits"
+      newer_takes_the_wait "$target" || true
+      exit "$rc"
+    fi
+    echo "$target" > "$HOME/.amux/prebuild-done.deployed"
+    say "WARN PREBUILT $target was never started on in $(( $(date +%s) - since ))s; the newest commit goes first now verdict=deploy_from_prebuild_wait_expired"
+    next_pass "a finished prebuild waited too long"
+  fi
+  echo "$target" > "$HOME/.amux/prebuild-done.deployed"
   if [ "$live" = "$target" ]; then
     at=$(cat "$PUSHED_AT/$target" 2>/dev/null || true); from="the push"
     case "$at" in ''|*[!0-9]*) at=$(git -C "$REPO" log -1 --format=%ct "$target"); from="its commit time" ;; esac

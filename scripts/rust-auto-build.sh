@@ -704,7 +704,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
     if [ "$elapsed" -lt "$COOLDOWN_S" ]; then
       remaining=$(( COOLDOWN_S - elapsed ))
       # Could not be asked: not urgent, and the hold is bounded anyway.
-      _urgent=$(python3 "$REPO/scripts/deploy_urgent.py" "$REPO" "$last" "$built_sha" "${AMUX_DEPLOY_RED_FILE:-}" 2>> "$LOG" || true)
+      _urgent=$(python3 -B "$REPO/scripts/deploy_urgent.py" "$REPO" "$last" "$built_sha" "${AMUX_DEPLOY_RED_FILE:-}" 2>> "$LOG" || true)
       if [ -z "$_urgent" ]; then
         echo "== $(date '+%F %T') COOLDOWN $built_sha — last adoption ${elapsed}s ago, waiting ${remaining}s more (cooldown=${COOLDOWN_S}s, $_hold_why) verdict=deploy_held_to_batch" >> "$LOG"
         exit 0
@@ -967,6 +967,8 @@ fi
     fi
     echo "== WARN no prebuilt binary for $built_sha after ${_waited}s; compiling here verdict=deploy_prebuilt_timeout"
   fi
+  # Every hold is behind it: from here on the launcher's finished build has had its try.
+  [ -z "${AMUX_DEPLOY_ATTEMPT_FILE:-}" ] || echo "$built_sha" > "$AMUX_DEPLOY_ATTEMPT_FILE" 2>/dev/null || true
   echo "== $(date '+%F %T') building $built_sha (trigger: $head, previous stamp: ${last:-none})"
   # What stood between the launcher waking and this line. 194 s of it had no name on 2026-12-26:
   # GitHub's file for 255b664c9 was ready and the deploy had not begun.
@@ -1277,7 +1279,10 @@ fi
     esac
     grep -aE '^== .*verdict=deploy_|^== deploy hosted detail' "$BUILD_OUT" || true
     if [ "$_rc" = 11 ]; then
-      # Not a failure of this commit: no retry stamp, no cooldown. The next pass deploys the newer one.
+      # Not a failure of this commit: no retry stamp, no cooldown. The newer one is a finished
+      # build from here on, so while it waits for its time nothing newer is compiled either.
+      sed -n 's/.*verdict=deploy_superseded to=\([0-9a-f]\{40\}\) file=\([0-9a-f]\{40\}\).*/\1 \2/p' "$BUILD_OUT" | tail -1 > "$HOME/.amux/prebuild-done.hosted"
+      cut -d' ' -f1 "$HOME/.amux/prebuild-done.hosted" > "$HOME/.amux/prebuild-done"
       echo "== $(date '+%F %T') SUPERSEDED $built_sha: a newer commit's hosted build is ready verdict=deploy_build_superseded"
       exit 0
     fi

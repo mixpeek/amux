@@ -517,7 +517,7 @@ class Newer(threading.Thread):
         self.gh = gh or GitHub(self.stop)
         self.gate = gate or os.environ.get("AMUX_ACTIVATION_GATE_STATE") or os.path.expanduser("~/.amux/activation-gate.json")
         self.every = env_s("AMUX_DEPLOY_NEWER_POLL_S", 30) if every is None else every
-        self.ready, self.coming, self.target, self.refused = False, False, "", set()
+        self.ready, self.coming, self.target, self.commit, self.refused = False, False, "", "", set()
 
     def green(self):
         """The gate's target when it is a later commit than ours, else ''."""
@@ -552,7 +552,7 @@ class Newer(threading.Thread):
             if h.ready:
                 # Asked again: the download took a while, and the gate may have changed its mind.
                 if self.green() == t:
-                    self.target, self.ready = c, True
+                    self.target, self.commit, self.ready = c, t, True
                 return
             self.refused.add(c)     # once: a refused file is reported by the pass that wants it
 
@@ -568,6 +568,17 @@ class Newer(threading.Thread):
             until = time.time() + self.every
             while time.time() < until and not self.stop.is_set() and (woken or not self.wake.is_set()):
                 time.sleep(0.2)
+
+
+def newest(repo, sha, target, includes, cache, gh=None):
+    """While the finished build of `sha` waits for its time: is GitHub's file for `target`, a later
+    commit the launcher found green, here and verified? "<target> <commit GitHub built>" or ""."""
+    if sha == target or git(repo, "merge-base", "--is-ancestor", sha, target).returncode != 0:
+        return ""
+    n = Newer(repo, sha, includes, cache, gh)
+    n.green = lambda: target
+    n.look()
+    return "%s %s" % (n.commit, n.target) if n.ready else ""
 
 
 # ---- the local side --------------------------------------------------------------------
@@ -640,8 +651,9 @@ def race(hosted, command, head_start, sha, newer=None):
             halt()
             if local:
                 stop_tree(local)
-            say("deploy of %s gives way: %s is newer, green, and its hosted file is here and verified "
-                "verdict=deploy_superseded" % (sha, newer.target))
+            # `file` names the commit GitHub built, which may be an earlier one of the same program.
+            say("deploy of %s gives way: a newer commit is green and its hosted file is here and verified "
+                "verdict=deploy_superseded to=%s file=%s" % (sha, newer.commit, newer.target))
             return report(hosted, "superseded", 11, local_t0, t0, sha)
         if local is None:
             # From the push when that is known: a head start already used up is not given twice.
@@ -701,13 +713,27 @@ def main(argv):
     r.add_argument("--includes", default="")
     r.add_argument("--head-start", type=float, default=0)
     r.add_argument("command", nargs=argparse.REMAINDER)
+    w = sub.add_parser("newest")
+    for o in ("--repo", "--sha", "--target"):
+        w.add_argument(o, required=True)
+    w.add_argument("--includes", default="")
     a = ap.parse_args(argv)
-    command = a.command[1:] if a.command[:1] == ["--"] else a.command
-    if not re.fullmatch("[0-9a-f]{40}", a.sha) or not command:
-        ap.error("--sha is 40 hex digits and a build command follows --")
     inc = []
     if a.includes and os.path.isfile(a.includes):
         inc = [l.strip() for l in open(a.includes) if l.strip()]
+    if a.cmd == "newest":
+        if not all(re.fullmatch("[0-9a-f]{40}", x) for x in (a.sha, a.target)):
+            ap.error("--sha and --target are 40 hex digits")
+        cache = os.environ.get("AMUX_DEPLOY_HOSTED_DIR") or os.path.expanduser("~/.amux/hosted-server")
+        os.makedirs(cache, mode=0o700, exist_ok=True)
+        try:
+            print(newest(a.repo, a.sha, a.target, inc, cache))
+        except (Refused, Unavailable) as e:
+            print("deploy_hosted newest: %s %s" % (e.reason, e.detail), file=sys.stderr)
+        return 0
+    command = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not re.fullmatch("[0-9a-f]{40}", a.sha) or not command:
+        ap.error("--sha is 40 hex digits and a build command follows --")
     shas = candidates(a.repo, a.sha, inc) if inc else [a.sha]
     cache = os.environ.get("AMUX_DEPLOY_HOSTED_DIR") or os.path.expanduser("~/.amux/hosted-server")
     os.makedirs(cache, mode=0o700, exist_ok=True)

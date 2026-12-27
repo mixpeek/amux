@@ -112,7 +112,10 @@ if [ "$rc" = 10 ] && [ "${#RACE[@]}" -gt 0 ]; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
   say "done elapsed_s=$(( $(date +%s) - t0 )) source=hosted verdict=prebuild_done"
 elif [ "$rc" = 11 ] && [ "${#RACE[@]}" -gt 0 ]; then
-  # A newer green commit's hosted file is here: nothing was built, and nothing failed.
+  # A newer green commit's hosted file is here: nothing was built, and nothing failed. That one is
+  # the finished build now, so while it waits for its time nothing newer is compiled either.
+  sed -n 's/.*verdict=deploy_superseded to=\([0-9a-f]\{40\}\) file=\([0-9a-f]\{40\}\).*/\1 \2/p' "$OUT" | tail -1 > "$DONE.hosted"
+  cut -d' ' -f1 "$DONE.hosted" > "$DONE"; rm -f "$FAILED"
   say "given up elapsed_s=$(( $(date +%s) - t0 )) for a newer hosted build verdict=prebuild_superseded"
 elif [ "$rc" = 0 ]; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"

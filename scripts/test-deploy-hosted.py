@@ -338,7 +338,7 @@ class GivesWay(unittest.TestCase):
         rc, log, took = self.go({self.old: "failure", self.new: "success"}, "echo $$ > '%s'; sleep 300 & wait" % pidf)
         self.assertEqual(rc, 11, log)
         self.assertLess(took, 60)
-        self.assertRegex(log, "verdict=deploy_superseded")
+        self.assertRegex(log, "verdict=deploy_superseded to=%s file=%s\n" % (self.new, self.new))
         self.assertIn("source=superseded", log)
         self.assertFalse(os.path.exists(self.out), "something was put in place")
         self.assertEqual(os.listdir(self.cache), [self.new], "the newer file is not there for the next pass")
@@ -410,11 +410,23 @@ class GivesWay(unittest.TestCase):
         self.assertEqual(rc, 0, log)
         self.assertLess(took, 30, "nothing is coming, so the compile starts at once")
 
+    def test_a_newer_file_for_a_build_that_waits(self):
+        self.gh_says(0, answer(sourceRepositoryDigest=self.new))
+        ask = lambda runs, sha=None, target=None: H.newest(self.repo, sha or self.old, target or self.new, [], self.cache, ManyGitHub(runs, self.good))
+        ready = {self.old: "success", self.new: "success"}
+        self.assertEqual(ask(ready), "%s %s" % (self.new, self.new))
+        self.assertEqual(os.listdir(self.cache), [self.new])
+        self.assertEqual(ask({self.new: None}), "", "still building")
+        self.assertEqual(ask(ready, target=self.side), "", "not built")
+        self.assertEqual(ask({self.old: "success", self.side: "success"}, sha=self.new, target=self.side), "", "it does not contain the one that waits")
+        self.gh_says(0, "[]")
+        self.assertEqual(ask(ready), "", "not verified")
+
     def test_the_builders_take_11_as_no_failure(self):
         for f, word in (("rust-prebuild.sh", "prebuild_superseded"), ("rust-auto-build.sh", "deploy_build_superseded")):
             s = open(os.path.join(HERE, f)).read()
             i = s.index(word)
-            self.assertRegex(s[max(0, i - 420):i], r'rc" = 11')
+            self.assertIn('rc" = 11', s[max(0, i - 1200):i])
 
 
 class WhichCommit(unittest.TestCase):
