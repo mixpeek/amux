@@ -185,6 +185,9 @@ impl Rig {
             // The inbox watcher reads Gmail with the fixture grant: Google
             // answers the fake token 401 and the client refreshes again.
             .envs(self.no_external_probes.then_some(("AMUX_EMAIL_EVENTS_SECS", "0")))
+            // The CRM's clock (crm_watch.rs, crm_hub.rs) reads Gmail in its first second, so
+            // it rotated the grant before the test asked for it: "user-grant (stored)".
+            .envs(self.no_external_probes.then_some(("AMUX_CRM_WATCH_SECS", "0")))
             .env("AMUX_RS_PORT", self.port.to_string())
             // Auth off, so it must be loopback-only: bind 127.0.0.1, never
             // the default of every interface.
