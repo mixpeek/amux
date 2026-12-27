@@ -11315,6 +11315,11 @@ body.nav-side .cv-me-name { display:inline; }
 .nav-back-btn:hover { border-color: var(--border); }
 .nav-back-btn[hidden] { display: none; }
 @media (max-width: 600px) { .nav-back-btn { min-width: 44px; min-height: 44px; } }
+/* Forward sits beside Back in the side-tab frame, and both stay drawn (dimmed with nowhere to go)
+   so the title never moves. A narrow screen has no room for it: the swipe and the held ‹ go forward. */
+.btn.nav-fwd-btn { justify-content: center; min-width: 32px; min-height: 32px; padding: 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); color: var(--text); font-size: var(--fs-3xl); line-height: 1; flex-shrink: 0; }
+.btn.nav-fwd-btn[hidden], body:not(.nav-side) .btn.nav-fwd-btn { display: none; }
+.nav-back-btn:disabled, .btn.nav-fwd-btn:disabled { opacity: .35; cursor: default; border-color: transparent; }
 /* The breadcrumb (owner, 2026-12-24: "proper breadcrumbs/back handling"): one
    trail, built by app.js _navTrail, in the header's page title, beside a
    worker's name and in Settings. Every crumb above the last opens its layer.
@@ -11342,7 +11347,7 @@ body.nav-side .page-title.has-trail { display: flex; }
    so no trail: the ‹ names where it goes. */
 body:not(.nav-side) :is(.peek-trail, .settings-trail) { display: none !important; }
 body:not(.nav-side) .nav-back-btn:not([hidden]) { gap: var(--space-0-5); }
-body:not(.nav-side) .nav-back-lbl { display: inline; font-size: var(--fs-md); max-width: 28vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body:not(.nav-side) .nav-back-btn:not(.nav-at-tab) .nav-back-lbl { display: inline; font-size: var(--fs-md); max-width: 28vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-history-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 200px; max-width: min(360px, 90vw);
   max-height: 60vh; overflow-y: auto; padding: var(--space-1); background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }

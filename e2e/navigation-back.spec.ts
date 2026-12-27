@@ -99,14 +99,14 @@ async function tree() {
   return root;
 }
 
-test('a tab shows no ‹, a layer below it does, and with no history ‹ goes up a layer and says so', async ({ page }) => {
+test('a tab and a layer below it both have ‹, and with no history ‹ goes up a layer and says so', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => (window as any).switchView('board'));
   await settled(page);
   await page.evaluate(() => (window as any).switchView('scheduler'));
   await settled(page);
-  await expect(page.locator('#nav-back-btn'), 'a tab is the top: the tab bar leaves it').toBeHidden();
-  // The browser's Back still walks the history between tabs.
+  await expect(page.locator('#nav-back-btn'), 'a tab has it too (owner, 2026-12-26)').toBeEnabled();
+  // The browser's Back walks the same history between tabs.
   await browserBack(page);
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('board');
 
@@ -231,9 +231,12 @@ test('a worker: its tabs and a folder in its Files tab are layers, and the addre
   await expect.poll(folder).toBe(join(root, 'src'));
   await reloadKeeps(page, [workers, 'nav-w', 'Files']);
   await expect.poll(folder, { timeout: 15_000 }).toBe(join(root, 'src'));
-  // With no history after the reload, ‹ goes up to the page above.
+  // The history survives the reload (owner, 2026-12-26), so ‹ steps out of the folder as before it.
   await pressBack(page);
-  await trailIs(page, [workers, 'nav-w']);
+  await trailIs(page, [workers, 'nav-w', 'Files']);
+  await expect.poll(folder).not.toBe(join(root, 'src'));
+  await pressBack(page);
+  await trailIs(page, [workers, 'nav-w', other.label]);
 });
 
 test('a board card: its trail, ‹ closes it, the browser Back reopens nothing, and its address reopens it', async ({ page, request }) => {
@@ -492,7 +495,7 @@ test('Home: a conversation and the Work side are layers, and Back returns to the
     await pressBack(page);
   } else {
     await trailIs(page, ['Home']);
-    await expect(page.locator('.nav-back-btn:visible'), 'no ‹ on the Home header').toHaveCount(0);
+    await expect(page.locator('#nav-back-btn'), '‹ on the Home header steps out of the worker').toBeEnabled();
     expect(await page.evaluate(() => location.hash)).toBe('#view=home&at=' + encodeURIComponent('work:zz-photos'));
     await browserBack(page);
     expect(await page.evaluate(() => location.hash), 'Back steps from the worker to the Work list').toBe('#view=home&at=work');

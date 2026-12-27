@@ -2424,6 +2424,9 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | / | `go` | onclick |
 | app.js | m | `go` | addEventListener |
 | app.js | … | `go` | onclick |
+| index.html | Forward | `navForward` | onclick |
+| index.html | Forward | `navForward` | onclick |
+| index.html | Forward | `navForward` | onclick |
 | index.html | Continue all limited workers | `openBulkActions` | onclick |
 | app.js | + | `openChipPicker` | onclick |
 | app.js | + | `openCustomChipForm` | onclick |

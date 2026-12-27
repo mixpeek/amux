@@ -252,6 +252,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div class="header-row">
   <div class="header-brand" style="display:flex;gap:var(--space-2);align-items:center;">
     <button id="nav-back-btn" class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
+    <button class="btn btn-text nav-fwd-btn" type="button" aria-label="Forward" title="Forward" onclick="navForward()" hidden>&#x203a;</button>
     <!-- Hidden on desktop (owner, 2026-10-20: "hide the magnifying glass at the top"), where Cmd-K opens search; shown on phones (owner, 2026-12-11), which have no Cmd-K, in the slot the brand "a" (About) held there: the phone bar was full. About stays in Settings and in search. app.css .header-search-btn. -->
     <div class="page-title" id="page-title"></div>
     <button class="btn header-search-btn" id="cmdk-btn" onclick="event.stopPropagation();_cmdkOpenFrom('button')" aria-label="Search amux (Cmd-K)" title="Search amux (⌘K)"><svg class="ic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
@@ -3551,6 +3552,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <!-- The same Back as the header's, which this overlay covers (owner,
            2026-10-29: "make sure the back button is throughout amux"). -->
       <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
+      <button class="btn btn-text nav-fwd-btn" type="button" aria-label="Forward" title="Forward" onclick="navForward()" hidden>&#x203a;</button>
       <!-- Where this worker sits, before and after its name (app.js _navTrailRender). A phone shows the ‹ with its label instead. -->
       <nav class="nav-trail peek-trail" id="peek-trail" aria-label="Where you are" hidden></nav>
       <h2 id="peek-title" style="margin:0;font-size:var(--fs-xl);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;">peek</h2>
@@ -4557,6 +4559,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="file-overlay" class="file-overlay" style="z-index:300;">
   <div class="file-overlay-header">
     <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
+    <button class="btn btn-text nav-fwd-btn" type="button" aria-label="Forward" title="Forward" onclick="navForward()" hidden>&#x203a;</button>
     <div class="file-title-wrap">
       <h2 id="file-title">file</h2>
       <div class="file-meta-row"><div id="file-subpath" class="file-subpath"></div><span id="file-fresh" class="file-fresh" role="status" hidden></span><span id="file-nav-count" class="file-nav-count" hidden></span></div>

@@ -26454,8 +26454,9 @@ function _syncUrlHash() {
       // The Apps tab keeps the internal view id 'pages' (saved tab order,
       // hidden tabs and prefs name it), but its address is #view=apps.
       // An app being managed keeps its own readable form, &app=<name>&tab=<tab>.
-      const sub = activeView === 'pages' ? _navSubGet('pages') : '';
-      hash = '#view=' + encodeURIComponent(_viewHashName(activeView)) + (activeView === 'pages' ? (sub && '&' + sub) : at(activeView));
+      // So does a CRM record, &person=<id>.
+      const own = activeView === 'pages' || activeView === 'crm', sub = own ? _navSubGet(activeView) : '';
+      hash = '#view=' + encodeURIComponent(_viewHashName(activeView)) + (own ? (sub && '&' + sub) : at(activeView));
     }
     history.replaceState(null, '', location.pathname + location.search + hash);
   } catch (_) {}
@@ -77866,8 +77867,9 @@ toggleSettings = function() {
 // phone's swipe and ⌘[ left amux instead of returning to the last place.
 // Now a change of PLACE (a tab, a worker, a card, a file) is one history entry,
 // and the same history drives:
-//   - the ‹ button at the left of the header, shown only when there is
-//     somewhere to go back to (no new bar);
+//   - the ‹ › buttons at the left of the header, on every page and tab (owner,
+//     2026-12-26: "a back button so we can go backwards across pages and
+//     tabs"); a narrow screen draws ‹ alone, when there is somewhere to go;
 //   - a long press or right click on it: the recent places, newest first,
 //     which is the breadcrumb trail without taking a row;
 //   - the browser's Back/Forward, and the go_back/go_forward hotkeys
@@ -77878,8 +77880,27 @@ toggleSettings = function() {
 // Browser history entries store an ABSOLUTE index (base + position). When the
 // list is capped and its oldest place dropped, base moves instead of every
 // stored index going stale (land review F1, 2026-10-28).
-const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: false, inputAt: 0, notedAt: 0, replaceNext: false, cardSeen: '', settingsSeen: false };
+const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: false, inputAt: 0, notedAt: 0, replaceNext: false, cardSeen: '', settingsSeen: false, resumed: false, restoreSeq: 0, clicked: null };
 let _NAV_MAX = 50;   // let, so a test can lower the cap
+// The places survive a reload of the same window. The browser keeps its entries
+// through one; with the list gone, Back landed on an entry nothing could name and
+// did nothing, after every new version of amux. The entry's own index says which
+// place it is, so a new address typed in the same window starts afresh. A framed
+// amux (an in-page tab, a Split pane) shares this storage with the page around
+// it, so only the window's own page keeps a list.
+const _NAV_KEEP = 'amux_nav_places';
+function _navKeep() {
+  if (window !== window.top) return;
+  try { sessionStorage.setItem(_NAV_KEEP, JSON.stringify({ list: _nav.list, pos: _nav.pos, base: _nav.base })); } catch (e) { console.warn('[nav] places not kept for a reload', e); }
+}
+(function _navResume() {
+  if (window !== window.top) return;
+  try {
+    const at = (history.state || {}).amuxNav, k = JSON.parse(sessionStorage.getItem(_NAV_KEEP) || 'null');
+    if (typeof at !== 'number' || !k || !Array.isArray(k.list) || !k.list[at - k.base]) return;
+    Object.assign(_nav, { list: k.list, base: k.base, pos: at - k.base, resumed: true, bootUntil: Date.now() + 8000 });
+  } catch (e) { console.warn('[nav] places from before the reload not read', e); }
+})();
 
 function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed || (typeof _settingsWindowMode === 'function' && _settingsWindowMode())); }
 
@@ -78045,19 +78066,80 @@ const _navSubs = {
     set: s => _gmOpenAt(s),
     crumbs: s => [{ label: _gmOpenPlace() === s ? _gmOpenSubject() : 'Conversation', sub: s }],
   },
+  // Messages: the open conversation. The list beside it already names it, so no crumb.
+  messages: {
+    get: () => {
+      if (_msgMode !== 'messages' || !_cv.sel) return '';
+      return _cvMobile() && !document.getElementById('messages-view').classList.contains('cv-open') ? '' : _cv.sel;
+    },
+    set: s => { if (s) _cvSelect(s); else if (_cvMobile()) _cvBack(); },
+    crumbs: s => [{ label: _cvFindName(s), sub: s }],
+    noTrail: () => true,
+  },
+  // CRM: the record open beside the list, in its own readable address (&person=PPL-12, _crmDeepLink).
+  // On a phone the record is a dialog over the list, which Back already closes.
+  crm: {
+    get: () => (_crm.open && _crmPaneOn() ? (_crm.open.kind === 'sequence' ? 'seq' : _crm.open.kind) + '=' + _crm.open.id : ''),
+    set: s => {
+      const m = /^(seq|person|company)=(.+)$/.exec(s || '');
+      if (m) _crmOpen(m[1] === 'seq' ? 'sequence' : m[1], m[2]); else if (_crm.open) _crmClose();
+    },
+    crumbs: s => [{ label: s.split('=')[1] || 'Record', sub: s }],
+    noTrail: () => true,
+  },
   // Apps: the app being managed and its tab, app=<name>&tab=<tab> (apps-manage.js).
   pages: {
-    get: () => (window.AmuxApps ? window.AmuxApps.address(document.getElementById('apps-detail')) : ''),
+    // An app open inside amux is &open=<id>.
+    get: () => (/^app:/.test(_pagesCur || '') ? 'open=' + _pagesCur.slice(4) : window.AmuxApps ? window.AmuxApps.address(document.getElementById('apps-detail')) : ''),
     set: s => {
+      const o = /^open=([a-z0-9-]{3,64})$/.exec(s || '');
+      if (o) { if (s !== _navSubs.pages.get()) _pubOpenInternal(o[1]); return; }
       const m = /^app=(@?[a-z0-9-]+)(?:&tab=([a-z]+))?$/.exec(s || '');
       // Anything else is an open app's own page (&open=<id>&at=<path>), which _pagesEnter reads.
       if ((s && !m) || s === _navSubs.pages.get()) return;
       if (m) { _appManage(m[1], m[2] || 'overview'); return; }
       _pagesLeave(); _pagesList(); _pubList();
     },
-    crumbs: s => (window.AmuxApps ? window.AmuxApps.crumbs(document.getElementById('apps-detail'), s) : []),
+    crumbs: s => {
+      if (/^open=/.test(s)) { const l = _pubLinks.find(x => x.id === s.slice(5)); return [{ label: l ? _pubName(l) : 'App', sub: s }]; }
+      return window.AmuxApps ? window.AmuxApps.crumbs(document.getElementById('apps-detail'), s) : [];
+    },
   },
 };
+// A view's own sub-pages (Board's Needs you, a CRM section, Metrics' Workers) are
+// places too: `page` is the lit one of the buttons the side tree lists (_NAV_PAGES),
+// and going back presses it. Views whose _navSubs entry already names them are left out.
+const _NAV_PAGE_OWN = ['home', 'social', 'map'];
+function _navPageBtns(view) {
+  const sel = _NAV_PAGE_OWN.includes(view) ? '' : _NAV_PAGES[view];
+  return sel ? [...(document.getElementById(view + '-view') || document).querySelectorAll(sel)] : [];
+}
+function _navPageKey(b) {
+  const d = b.dataset;
+  return b.id || d.tab || d.v || d.group || d.f || d.t || d.cat || d.mode || _navNodeLabel(b);
+}
+function _navPageBtn(view) {
+  const btns = _navPageBtns(view), c = _nav.clicked;
+  // A section that loads before it lights its button (CRM) is still the one just pressed.
+  if (c && c.view === view && Date.now() - c.at < 3000) { const b = btns.find(x => _navPageKey(x) === c.key); if (b) return b; }
+  return btns.find(_navNodeOn) || null;
+}
+function _navPageInto(v) {
+  const b = _navPageBtn(v.id);
+  if (b) { v.page = _navPageKey(b); v.pageLabel = _navNodeLabel(b).replace(/\s+\d[\d,]*\+?$/, ''); }
+  return v;
+}
+// Before the press changes it, the entry on screen learns which sub-page it is: a view
+// that drew its buttons after the entry was made left it without one.
+document.addEventListener('click', e => {
+  const view = activeView || 'sessions', b = e.target.closest && e.target.closest('button');
+  if (!b || peekSession || !_navEnabled()) return;
+  const here = _nav.list[_nav.pos];
+  if (here && here.k === 'view' && here.id === view && !here.page) _navPageInto(here);
+  if (!_navPageBtns(view).includes(b)) return;
+  _nav.clicked = { view, key: _navPageKey(b), at: Date.now() };
+  _navSoon();
+}, true);
 function _navSubKey(p) { return p.k === 'peek' ? 'peek:' + (p.tab || 'terminal') : p.id; }
 function _navSubGet(key) {
   const s = _navSubs[key];
@@ -78081,12 +78163,12 @@ function _navCurrent() {
   if (peekSession) { const p = { k: 'peek', id: peekSession, tab: _peekTab || 'terminal', under: activeView || '' }; p.sub = _navSubGet(_navSubKey(p)); return p; }
   const v = { k: 'view', id: activeView || 'sessions' };
   v.sub = _navSubGet(v.id);
-  return v;
+  return _navPageInto(v);
 }
 // Same entry: the same layer at every depth. A worker on another tab, or a
 // folder deeper in Files, is a new place.
 function _navSame(a, b) {
-  return !!a && !!b && a.k === b.k && a.id === b.id && (a.k !== 'peek' || (a.tab || 'terminal') === (b.tab || 'terminal')) && (a.sub || '') === (b.sub || '');
+  return !!a && !!b && a.k === b.k && a.id === b.id && (a.k !== 'peek' || (a.tab || 'terminal') === (b.tab || 'terminal')) && (a.sub || '') === (b.sub || '') && (a.page || '') === (b.page || '');
 }
 // The same thing at the top, whatever the layer below.
 function _navSameTop(a, b) { return !!a && !!b && a.k === b.k && a.id === b.id; }
@@ -78126,7 +78208,7 @@ function _navLabel(p) {
   }
   if (p.k === 'card') return 'Card ' + _navCardLabel(p.id);
   const sub = _navSubLabel(p.id, p.sub);
-  return _navTabLabel(p.id) + (sub ? ' › ' + sub : '');
+  return _navTabLabel(p.id) + (p.pageLabel ? ' › ' + p.pageLabel : '') + (sub ? ' › ' + sub : '');
 }
 // The last word of a place, for the phone's "‹ Files" (the rest does not fit).
 function _navShortLabel(p) {
@@ -78135,7 +78217,8 @@ function _navShortLabel(p) {
   if (p.k === 'settings') return _navSettingsLabel(p.id);
   if (p.k === 'card') return p.id;
   if (p.k === 'peek') return _navSubLabel(_navSubKey(p), p.sub) || (p.tab && p.tab !== 'terminal' ? _navPeekTabLabel(p.tab) : p.id);
-  return _navSubLabel(p.id, p.sub) || _navTabLabel(p.id);
+  // From one sub-page to another of the same view, the view's name says nothing.
+  return _navSubLabel(p.id, p.sub) || (p.id === activeView && !peekSession && !boardDetailId && !_navSubGet(p.id) && p.pageLabel) || _navTabLabel(p.id);
 }
 
 // THE TRAIL: where you are, from the tab down, built from what is on screen.
@@ -78253,23 +78336,34 @@ function _navRender() {
   const prev = _nav.pos > 0 ? _nav.list[_nav.pos - 1] : null;
   const trail = _navTrail();
   const parent = trail.length > 1 ? trail[trail.length - 2] : null;
-  // A tab is the top: the tab bar is how you leave it, so its header shows no
-  // ‹ (the browser's Back, a swipe and ⌘[ still walk the history). Any layer
-  // below a tab shows one, and with no history it goes up a layer.
-  const top = trail.length <= 1;
+  // Every page has it, a tab too (owner, 2026-12-26): the Mac and phone apps
+  // have no browser Back to fall back on. Beside the side tabs the pair is
+  // always drawn, dimmed with nowhere to go, so nothing moves. A narrow header
+  // draws ‹ only when it goes somewhere, and on a tab without the name.
+  const top = trail.length <= 1, wide = document.body.classList.contains('nav-side');
   const to = prev ? _navShortLabel(prev) : parent ? parent.label : '';
   const keys = ' (' + (_HK_IS_MAC ? '⌘[' : 'Ctrl+[') + '). Hold for history';
   document.querySelectorAll('.nav-back-btn').forEach(b => {
-    const show = !top && !!(prev || parent);
-    b.hidden = !show;
-    if (!show) return;
+    const can = !!(prev || parent);
+    b.hidden = !can && !wide;
+    b.disabled = !can;
+    b.classList.toggle('nav-at-tab', top);
+    if (!can) { b.title = 'Back'; b.setAttribute('aria-label', 'Back'); return; }
     b.title = 'Back to ' + (prev ? _navLabel(prev) : parent.label) + keys;
     b.setAttribute('aria-label', 'Back to ' + to);
     let l = b.querySelector('.nav-back-lbl');
     if (!l) { l = document.createElement('span'); l.className = 'nav-back-lbl'; b.appendChild(l); }
     l.textContent = to;
   });
+  const next = _nav.list[_nav.pos + 1];
+  document.querySelectorAll('.nav-fwd-btn').forEach(b => {
+    b.hidden = !wide;
+    b.disabled = !next;
+    b.title = next ? 'Forward to ' + _navLabel(next) + ' (' + (_HK_IS_MAC ? '⌘]' : 'Ctrl+]') + ')' : 'Forward';
+    b.setAttribute('aria-label', next ? 'Forward to ' + _navShortLabel(next) : 'Forward');
+  });
   _navTrailRender(trail);
+  _navKeep();
 }
 
 // Record the current place once the action that changed it has settled.
@@ -78321,7 +78415,7 @@ function _navNote() {
   // the home folder, a worker reopening on its saved tab, a reload restoring
   // a chat) updates the entry; only a move made by a click or a key adds one.
   const asked = _nav.inputAt > _nav.notedAt && Date.now() - _nav.inputAt < 5000;
-  const settle = here && (_navSameTop(cur, here) || (_nav.pos === 0 && !_nav.inputAt && Date.now() < (_nav.bootUntil || 0))) && !asked;
+  const settle = here && (_navSameTop(cur, here) || ((_nav.pos === 0 || _nav.resumed) && !_nav.inputAt && Date.now() < (_nav.bootUntil || 0))) && !asked;
   if (_navSame(cur, here) || settle || _nav.replaceNext) {
     const replaced = _nav.replaceNext && !_navSame(cur, here);
     _nav.replaceNext = false;
@@ -78362,6 +78456,18 @@ function _navNote() {
 // to the layer it names.
 function _navRestore(p) {
   _nav.restoring = true;
+  _nav.clicked = null;
+  const seq = ++_nav.restoreSeq, began = Date.now();
+  let pressed = null;
+  // Press the sub-page's button, once, when the view has drawn it.
+  const page = () => {
+    if (!p.page || activeView !== p.id || pressed) return;
+    const b = _navPageBtns(p.id).find(x => _navPageKey(x) === p.page);
+    if (b && !_navNodeOn(b)) { pressed = b; b.click(); } else if (b) pressed = b;
+  };
+  // A view that loads first (CRM, Apps, Messages) shows its layer late. Until it does, or
+  // someone moves on, the entry keeps its place instead of taking on the half-drawn one.
+  const there = () => p.k !== 'view' || ((!p.page || (_navPageBtn(p.id) && _navPageKey(_navPageBtn(p.id)) === p.page)) && (!p.sub || p.sub === _navSubGet(p.id)));
   try {
     if (_navSettingsOpen() && p.k !== 'settings') closeSettings();
     const fo = document.getElementById('file-overlay');
@@ -78373,6 +78479,7 @@ function _navRestore(p) {
       if (_navSettingsPane() !== p.id) _settingsTab(p.id);
     } else if (p.k === 'view') {
       if (activeView !== p.id) switchView(p.id);
+      page();
       const s = _navSubs[p.id];
       if (s && (p.sub || '') !== _navSubGet(p.id) && (p.sub || p.id !== 'files')) s.set(p.sub || '');
     } else if (p.k === 'peek') {
@@ -78393,7 +78500,13 @@ function _navRestore(p) {
   } finally {
     clearTimeout(_nav.timer);
     // A move made while this restore settled was ignored; look again.
-    setTimeout(() => { _nav.restoring = false; _navNote(); }, 400);
+    const settle = () => {
+      if (seq !== _nav.restoreSeq) return;   // a later Back owns the wait
+      if (!there() && Date.now() - began < 3000 && _nav.inputAt <= began) { page(); setTimeout(settle, 100); return; }
+      if (!there()) _navBeacon('nav_restore_late', { place: p.id, page: p.page || '', waited_ms: Date.now() - began });
+      _nav.restoring = false; _navNote();
+    };
+    setTimeout(settle, 400);
   }
 }
 
@@ -78473,6 +78586,7 @@ window.addEventListener('popstate', e => {
   _navSuppressHash();   // this move restores the place itself; the hashchange that may follow must not open it again
   _navBeacon(to < from ? 'nav_back' : 'nav_forward', { place: _nav.list[to].k, steps: to - from });
   _navRestore(_nav.list[to]);
+  _navRender();   // the buttons answer now, not once the view has settled
 });
 
 // A DIALOG CLOSES ON BACK. Opening one adds an entry at the same address, so
@@ -78600,7 +78714,7 @@ function _navBindOne(b) {
 // The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
 for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
   'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
-  '_ldGo', '_gmOpenThread', '_gmBack', '_reclaimOpen', '_htSelect', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
+  '_ldGo', '_gmOpenThread', '_gmBack', '_cvSelect', '_cvBack', '_crmOpen', '_crmClose', '_pubOpenInternal', '_pagesClose', '_reclaimOpen', '_htSelect', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {
@@ -78620,7 +78734,7 @@ if (document.readyState !== 'loading') setTimeout(() => { _navBindButton(); _nav
 async function _handleDeeplink(hash) {
   // A link or a reload that lands on a layer: the boot's first place gives way
   // to it, so the ‹ goes up from it rather than back to a place never seen.
-  try { if (!_nav.inputAt && _nav.pos <= 0 && _nav.base === 0 && hash && hash.indexOf('=') > 0) _nav.bootUntil = Date.now() + 8000; } catch (e) { /* called before the history exists */ }
+  try { if (!_nav.inputAt && ((_nav.pos <= 0 && _nav.base === 0) || _nav.resumed) && hash && hash.indexOf('=') > 0) _nav.bootUntil = Date.now() + 8000; } catch (e) { /* called before the history exists */ }
   // #view=<tab> (or ?view=<tab>) — land on a top-level view directly. Rig
   // deeplink like #peek= below: simulator verification needs to reach a TAB on
   // real WebKit without tap automation (the Groups tab shipped with no way to

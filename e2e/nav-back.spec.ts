@@ -27,23 +27,88 @@ async function go(page: Page, v: string) {
   await page.waitForFunction(x => !_nav.restoring && _nav.list[_nav.pos] && _nav.list[_nav.pos].id === x, v);
 }
 
-// A tab is the top layer (docs/ux/navigation-audit.md, 2026-12-24): its header
-// shows no ‹, since the tab bar is how you leave it. The history between tabs
-// is still there: navBack, ⌘[ and the browser's Back walk it.
-test('back returns to the previous tab, and a tab itself shows no back button', async ({page}) => {
-  const back = page.locator('#nav-back-btn');
-  await expect(back).toBeHidden();
-  const start = await view(page);
+// The owner, 2026-12-26: "a back button so we can go backwards across pages and
+// tabs". A tab has ‹ too: the Mac and phone apps have no browser Back. Beside the
+// side tabs ‹ › are always drawn, dimmed with nowhere to go, so the title never
+// moves; a narrow header draws ‹ alone, once it goes somewhere.
+const wide = (page: Page) => page.evaluate(() => document.body.classList.contains('nav-side'));
+const noBack = async (page: Page) => (await wide(page)) ? expect(page.locator('#nav-back-btn')).toBeDisabled() : expect(page.locator('#nav-back-btn')).toBeHidden();
+
+test('‹ on a tab returns to the previous tab, and › goes forward again', async ({page}) => {
+  const back = page.locator('#nav-back-btn'), fwd = page.locator('.header-row .nav-fwd-btn');
+  await noBack(page);
+  const start = await view(page), side = await wide(page);
+  const titleX = () => page.evaluate(() => document.getElementById('page-title')!.getBoundingClientRect().x);
+  const x0 = await titleX();
   await go(page, 'board');
   await go(page, 'scheduler');
-  await expect(back).toBeHidden();
-  await page.evaluate(() => (window as any).navBack());
+  await expect(back).toHaveAttribute('title', /^Back to Board/);
+  if (side) { await expect(fwd).toBeDisabled(); expect(await titleX()).toBe(x0); } else await expect(fwd).toBeHidden();
+  // It joins the header's one row and nothing leaves the screen.
+  const box = (await back.boundingBox())!, bell = (await page.locator('#notif-btn').boundingBox())!;
+  expect(Math.abs(box.y + box.height / 2 - bell.y - bell.height / 2)).toBeLessThan(14);
+  expect(await page.evaluate(() => { const r = document.querySelector('.header-row')!; return [...r.querySelectorAll('button')].filter(b => b.getClientRects().length && b.getBoundingClientRect().right > innerWidth + 1).map(b => b.id || b.className); })).toEqual([]);
+  if (!side) { expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
+  await back.click();
   await expect.poll(() => view(page)).toBe('board');
-  await page.evaluate(() => (window as any).navBack());
+  if (side) await expect(fwd).toHaveAttribute('title', /^Forward to Scheduler/);
+  await back.click();
   await expect.poll(() => view(page)).toBe(start);
-  // Forward goes the other way.
-  await page.evaluate(() => (window as any).navForward());
+  await noBack(page);
+  if (side) await fwd.click(); else await page.evaluate(() => (window as any).navForward());
   await expect.poll(() => view(page)).toBe('board');
+});
+
+test('Back still works after a reload', async ({page}) => {
+  await go(page, 'board');
+  await go(page, 'scheduler');
+  await page.reload();
+  await page.waitForFunction(() => typeof _nav === 'object' && _nav.pos === 2 && !_nav.restoring);
+  await expect.poll(() => view(page)).toBe('scheduler');
+  await page.locator('#nav-back-btn').click();
+  await expect.poll(() => view(page)).toBe('board');
+  await page.waitForFunction(() => !_nav.restoring);
+  await page.goBack();
+  await page.waitForFunction(() => _nav.pos === 0);
+  expect(await view(page)).not.toBe('board');
+});
+
+test('a view\'s own sub-pages are steps, and Back from another tab returns to the one left', async ({page}) => {
+  const lit = () => page.evaluate(() => (window as any)._navCurrent().page);
+  await go(page, 'board');
+  const first = await lit();
+  expect(first).toBeTruthy();
+  const other = first === 'needsyou' ? 'active' : 'needsyou';
+  // Pressed as the person's click is: a phone folds these into a menu.
+  await page.evaluate(t => (document.querySelector('.board-quick-filters button[data-tab="' + t + '"]') as HTMLElement).click(), other);
+  await page.keyboard.press('Shift');
+  await page.waitForFunction(t => !_nav.restoring && _nav.list[_nav.pos].page === t, other);
+  await go(page, 'scheduler');
+  await page.locator('#nav-back-btn').click();
+  await expect.poll(() => view(page)).toBe('board');
+  expect(await lit()).toBe(other);
+  await page.waitForFunction(() => !_nav.restoring);
+  await page.locator('#nav-back-btn').click();
+  await expect.poll(lit).toBe(first);
+  expect(await view(page)).toBe('board');
+});
+
+test('Messages: each conversation opened is a step with an address', async ({page}) => {
+  await go(page, 'board');
+  await go(page, 'messages');
+  const cur = () => page.evaluate(() => (window as any)._navCurrent().sub);
+  const open = async (c: string) => {
+    await page.keyboard.press('Shift');   // a person's input: only that adds a step
+    await page.evaluate(x => (window as any)._cvSelect(x), c);
+    await page.waitForFunction(x => !_nav.restoring && _nav.list[_nav.pos].sub === x, c);
+  };
+  await page.waitForTimeout(1200);   // the view's own first pick settles in place
+  await open('@mentions');
+  await open('@later');
+  expect(await page.evaluate(() => location.hash)).toBe('#view=messages&at=%40later');
+  await page.evaluate(() => (window as any).navBack());
+  await expect.poll(cur).toBe('@mentions');
+  expect(await view(page)).toBe('messages');
 });
 
 test('back closes a file and returns to where it was opened from', async ({page}) => {
@@ -102,7 +167,7 @@ test('back still lands on the right place after the oldest places are dropped', 
   await expect.poll(() => view(page)).toBe('files');
   await page.evaluate(() => (window as any).navBack());
   await expect.poll(() => view(page)).toBe('calendar');
-  await expect(page.locator('#nav-back-btn')).toBeHidden();
+  await noBack(page);
 });
 
 // Owner, 2026-10-29: "when i click a file i should have the same back button -

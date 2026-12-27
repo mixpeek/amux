@@ -49,9 +49,10 @@ brings the layer back.
 | 17 | Home: a conversation | same entry | left Home | none | chat id from localStorage only | invisible to Back | entry; `#view=home&at=o:<id>` or `chat:<id>`; trail `Home › Conversation` |
 | 18 | Home: the Work side | same entry | left Home | none | localStorage only | same | entry `&at=work`; trail `Home › Work` |
 | 19 | Home: a worker embedded in Work (`?peekEmbed=` iframe) | same entry; inside the iframe there is no history (`_navEnabled` false) | left Home | none | no | same | entry `&at=work:<name>`; trail `Home › Work › title`; on a narrow screen it opens the worker itself (row 2) |
-| 20 | Messages: a conversation | same entry | left Messages | none | only from a `#messages=` link | invisible to Back | open: Messages restores its own last conversation; a `_navSubs` entry is the next step |
+| 20 | Messages: a conversation | same entry | left Messages | none | only from a `#messages=` link | invisible to Back | fixed 2026-12-26: `_navSubs.messages`, `&at=<conversation>`; no crumb, the list beside it names it |
 | 21 | Apps: managing an app, and each of its tabs | same entry | left the tab | none | `&app=`, `&tab=` | invisible to Back | fixed: `_navSubs.pages`; the address keeps its readable form |
-| 21b | Apps: an open app, CRM: a record's drawer, Tasks: a task | same entry | left the tab | none | only from their links (`&open=`, `&seq=`, `#task=`) | invisible to Back | open: each is one `_navSubs` entry (get, set, crumbs) |
+| 21b | Apps: an open app, CRM: a record | same entry | left the tab | none | only from their links (`&open=`, `&seq=`) | invisible to Back | fixed 2026-12-26: `_navSubs.pages` and `_navSubs.crm`, in those same addresses |
+| 21c | Tasks: a task | same entry | left the tab | none | only from its link (`#task=`) | none: a task unfolds in its own list | unchanged |
 | 22 | A dialog (`showConfirm`, `.modal-overlay`, `.board-edit-overlay`, any full backdrop on `<body>`) | under it | navigated the page under the open dialog, which stayed open | n/a | n/a | Back did not close the dialog | Back closes the dialog and goes nowhere else; closing it by its own button takes the entry off |
 | 23 | Presentation mode | own entry already (`amuxPresent`) | closed it | n/a | n/a | none | unchanged |
 | 24 | ⌘K, the notification panel, ⋯ menus | n/a | not dialogs (no full backdrop) | n/a | n/a | none | unchanged: Escape and an outside click close them |
@@ -67,7 +68,7 @@ Found while auditing, fixed here:
 
 Counted: 25 layer rows; 28 defects. Fixed here, 24: rows 1, 2, 3 and 5 one each, rows 4, 8 and
 9 two each, row 7 three, rows 10, 11, 13, 14, 15, 17, 18, 19 and 22 one each, and two in the
-Escape finder. Still open, 4: the layers in rows 20 and 21.
+Escape finder. The other 4, rows 20 and 21, were fixed by 2026-12-26.
 
 ## The model
 
@@ -91,8 +92,17 @@ One history, extended rather than duplicated:
    nothing behind (a link or a reload), the ‹ goes up one layer, replacing the entry, and beacons
    `verdict=nav_back_fallback` (`nav_back_nowhere` if there is no layer above). It never leaves
    amux.
-6. **A tab shows no ‹.** Its tab bar is how you leave it. Back, the swipe and ⌘[ still walk the
-   history from a tab.
+6. **Every page has ‹, a tab too** (owner, 2026-12-26: "a back button so we can go backwards
+   across pages and tabs"). This replaces "a tab shows no ‹": the Mac and phone apps have no
+   browser Back, so on a tab there was nothing to press. Beside the side tabs `‹ ›` are always
+   drawn and dimmed when there is nowhere to go, so the title never moves. A narrow header draws
+   `‹` alone, only when it goes somewhere, and on a tab without the name.
+   - **A view's own sub-pages are steps.** `page` on a place is the lit button among the ones the
+     side tree lists (`_NAV_PAGES`); going back presses it. It is in history, not in the address.
+   - **The history survives a reload** (`_navKeep`, session storage, read back through the entry's
+     own index). Before, every new version of amux emptied it and Back did nothing.
+   - **A view that loads first is waited for**, up to 3 s, before its entry is rewritten
+     (`verdict=nav_restore_late` when it never got there).
 7. **A dialog closes on Back** and goes nowhere else. Opening one adds an entry at the same
    address; closing it any other way takes the entry off.
 8. **One trail, one helper.** `_navTrail()` builds the crumbs from what is on screen and
@@ -138,13 +148,11 @@ view does not offer, a tab the owner hid stays hidden, and a view with no button
 sub-pages. A view whose sub-pages should be in the tree adds one selector to `_NAV_PAGES`.
 Its tests are the two page-tree tests in `e2e/page-system.spec.ts`.
 
-Still open: board, scheduler, CRM and the other variable-only sub-pages are in the tree but not
-in the address (`_navSubs`), so a reload lands on the view's default sub-page.
+Still open: board, scheduler, CRM and the other variable-only sub-pages are in the tree and in
+history but not in the address, so a pasted link lands on the view's default sub-page.
 
 ## Still open
 
-- Rows 20 and 21: Messages conversation, an open app, a CRM drawer and a task each need one
-  `_navSubs` entry.
 - Row 16: when the Social post view lands, give it a crumb or let it be a dialog.
 - The file viewer shows its folder as a subpath line, not the trail.
 - A worker's Files tab keeps its own "← <tab>" button (bbb5732b7), which returns to the tab
