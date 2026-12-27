@@ -243,7 +243,14 @@ const config = defineConfig({
   // ("Dashboard client unit tests" in rust.yml).
   // e2e/intent has its own config (intent.config.ts: stand-in model, seeded household).
   testIgnore: ['**/lifecycle/live-*.spec.ts', '**/*.test.mjs', '**/intent/**'],
-  timeout: 30_000,
+  // A LOADED HOST IS NOT A BROKEN PAGE. The land gate's machine runs eight lands at
+  // once, and on 2026-12-26 between 3 and 16 tests of unrelated features failed in
+  // each land there, nearly all on the 30 s test budget or the 5 s default of one
+  // expect(), a different set each time; three lands of one lane were refused by
+  // them. Larger budgets cost a passing test nothing and hide no wrong answer: the
+  // assertion still runs and still fails (AMUX-4983 below, which gave ios-safari 90 s).
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
   retries: 0,
   use: {
     // AMUX-4984. A failure used to leave NOTHING but its error string, so an
@@ -360,9 +367,7 @@ const config = defineConfig({
     // the next step is instrumenting the launch itself — the config already
     // prints host load every run for exactly that reason (AMUX-3605/3646,
     // load averages in the thirties on 28 cores).
-    // Only the timeout here: a `use` key in this spread replaces the one
-    // above, seed included.
-    ...(t.name === 'ios-safari' ? { timeout: 90_000 } : {}),
+    // Every project has that budget now (`timeout` above).
   })).map(checkSeeded),
   // Only the servers this run uses: `--project=desktop` started all three.
   webServer: TARGETS.filter((t) => !selected.length || selected.includes(t.name)).map((t) => ({
