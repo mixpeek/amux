@@ -31,14 +31,29 @@ use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// `<model substring, (input, cache_read, cache_write, output)>` in USD per
-/// million tokens. Substring match, longest concern first is not needed — the
-/// families are disjoint. `~/.amux/prices.json` overrides any row (py:18077),
-/// so a price change is config, never a redeploy.
+/// million tokens. Substring match, the longest name first (`prices`), so a model
+/// with its own price is not charged its family's. `~/.amux/prices.json` overrides
+/// any row (py:18077), so a price change is config, never a redeploy.
+///
+/// Claude: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27. One
+/// row per family charged every Opus the retired Opus 4 price: $17.69 for a
+/// claude-opus-5-6 request Claude Code itself put at $4.71. The write price is the
+/// 5-minute cache's; `claude_turn_cost_usd` adds the rest of a 1-hour write.
 const MODEL_PRICES_DEFAULT: &[(&str, [f64; 4])] = &[
-    ("opus", [15.0, 1.50, 18.75, 75.0]),
-    ("sonnet", [3.0, 0.30, 3.75, 15.0]),
-    ("haiku", [0.80, 0.08, 1.00, 4.0]),
-    ("fable", [3.0, 0.30, 3.75, 15.0]),
+    ("opus-5-6", [4.0, 0.20, 5.0, 20.0]),
+    ("opus-5-5", [4.0, 0.20, 5.0, 20.0]),
+    ("opus-4-1", [15.0, 1.50, 18.75, 75.0]),
+    ("opus-4-2025", [15.0, 1.50, 18.75, 75.0]), // Opus 4, by its dated name
+    ("opus", [5.0, 0.50, 6.25, 25.0]),          // Opus 4.5 to 5
+    ("sonnet-5-6", [2.0, 0.10, 2.50, 10.0]),
+    ("sonnet-5-5", [2.0, 0.10, 2.50, 10.0]),
+    ("sonnet-5", [2.0, 0.20, 2.50, 10.0]),
+    ("sonnet", [3.0, 0.30, 3.75, 15.0]), // Sonnet 4 to 4.6
+    ("haiku-5-5", HAIKU_5_5),
+    ("haiku", [1.0, 0.10, 1.25, 5.0]), // Haiku 4.5
+    ("fable-5-2", [8.0, 0.20, 10.0, 40.0]),
+    ("fable-5-1", [10.0, 0.25, 12.50, 50.0]),
+    ("fable", [10.0, 1.0, 12.50, 50.0]), // Fable 5
     // Google's Gemini API list price for gemini-4-neon (standard tier, as
     // reported 2026-11): $3 input, $0.15 cached input, $15 output. Gemini has
     // no cache-write charge, so a write is priced as input. Unpriced, one
@@ -65,6 +80,9 @@ const MODEL_PRICES_DEFAULT: &[(&str, [f64; 4])] = &[
     ("deepseek", [0.0, 0.0, 0.0, 0.0]),
     ("phi", [0.0, 0.0, 0.0, 0.0]),
 ];
+/// Haiku 5.5, for a prompt of up to `HAIKU_5_5_LONG` tokens. Past it, five times this.
+const HAIKU_5_5: [f64; 4] = [0.10, 0.01, 0.125, 0.50];
+const HAIKU_5_5_LONG: i64 = 100_000;
 const PRICE_DEFAULT: [f64; 4] = [3.0, 0.30, 3.75, 15.0];
 
 /// py:18114 — `<synthetic>` turns carry usage that was never billed.
@@ -73,42 +91,31 @@ fn model_is_skipped(model: &str) -> bool {
 }
 
 pub(crate) fn prices(home: &Path) -> Vec<(String, [f64; 4])> {
-    let mut table: Vec<(String, [f64; 4])> = MODEL_PRICES_DEFAULT
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), *v))
+    let user = std::fs::read_to_string(home.join("prices.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<HashMap<String, serde_json::Value>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(k, v)| {
+            // A malformed row is ignored, not fatal.
+            let rates: Vec<f64> = v.as_array()?.iter().map(|x| x.as_f64()).collect::<Option<_>>()?;
+            Some((k.to_lowercase(), rates.try_into().ok()?))
+        })
         .collect();
-    let Ok(text) = std::fs::read_to_string(home.join("prices.json")) else {
-        return table;
-    };
-    let Ok(user) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return table;
-    };
-    let Some(obj) = user.as_object() else {
-        return table;
-    };
-    for (k, v) in obj {
-        let Some(arr) = v.as_array() else { continue };
-        if arr.len() != 4 {
-            continue;
-        }
-        let mut rates = [0.0f64; 4];
-        let mut ok = true;
-        for (i, x) in arr.iter().enumerate() {
-            match x.as_f64() {
-                Some(f) => rates[i] = f,
-                None => ok = false,
-            }
-        }
-        if !ok {
-            continue;
-        }
-        let key = k.to_lowercase();
-        match table.iter_mut().find(|(t, _)| *t == key) {
-            Some(row) => row.1 = rates,
-            None => table.push((key, rates)),
-        }
+    price_table(user)
+}
+
+/// The owner's rows, then the built-in ones, each longest name first, so the first
+/// match is the closest one. An owner's `opus` outranks a built-in `opus-5-6`: it
+/// is a price somebody chose.
+fn price_table(mut user: Vec<(String, [f64; 4])>) -> Vec<(String, [f64; 4])> {
+    let mut built_in: Vec<(String, [f64; 4])> =
+        MODEL_PRICES_DEFAULT.iter().map(|(k, v)| ((*k).to_string(), *v)).collect();
+    for rows in [&mut user, &mut built_in] {
+        rows.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
     }
-    table
+    user.extend(built_in);
+    user
 }
 
 /// The rate for a model, or `None` when nobody has told us one.
@@ -169,8 +176,23 @@ pub(crate) fn turn_cost_usd(table: &[(String, [f64; 4])], model: &str, t: [i64; 
     let Some(p) = price_for_model(table, model) else {
         return 0.0;
     };
+    let long = p == HAIKU_5_5 && t[0] + t[1] + t[2] > HAIKU_5_5_LONG;
     (t[0] as f64 * p[0] + t[1] as f64 * p[1] + t[2] as f64 * p[2] + t[3] as f64 * p[3])
+        * if long { 5.0 } else { 1.0 }
         / 1_000_000.0
+}
+
+/// The same for a Claude turn, whose cache writes last 5 minutes or an hour. An
+/// hour costs twice the input price, and Claude Code uses it for most requests.
+/// `hour` is how many of the written tokens (`t[2]`) were for an hour.
+fn claude_turn_cost_usd(table: &[(String, [f64; 4])], model: &str, t: [i64; 4], hour: i64) -> f64 {
+    let hour = hour.clamp(0, t[2]);
+    let Some(p) = price_for_model(table, model) else {
+        return 0.0;
+    };
+    let long = p == HAIKU_5_5 && t[0] + t[1] + t[2] > HAIKU_5_5_LONG;
+    turn_cost_usd(table, model, t)
+        + hour as f64 * (2.0 * p[0] - p[2]).max(0.0) * if long { 5.0 } else { 1.0 } / 1_000_000.0
 }
 
 /// A single row destined for the `token_ledger` table. Shared by all three
@@ -201,6 +223,35 @@ pub(crate) fn read_cursors(store: &SharedStore) -> anyhow::Result<HashMap<String
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
     })?;
     Ok(rows.flatten().collect())
+}
+
+/// Claude models released after the price table was last read: they take the price of
+/// their family, or of Sonnet, which is a guess. Opus 5.5 and 5.6 were charged that
+/// way at nearly four times their price, and no line said so.
+fn guessed_by_family<'a>(table: &[(String, [f64; 4])], models: impl Iterator<Item = &'a str>) -> std::collections::BTreeSet<&'a str> {
+    // What the bare family rows were written for.
+    const KNOWN: &[&str] = &["opus-4-5", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "sonnet-4", "haiku-4-5", "fable-5"];
+    models
+        .filter(|m| m.contains("claude"))
+        .filter(|m| match table.iter().find(|(k, _)| k != "_default" && m.contains(k.as_str())) {
+            Some((k, _)) if ["opus", "sonnet", "haiku", "fable"].contains(&k.as_str()) => !KNOWN.iter().any(|n| {
+                // `opus-5` is Opus 5 and not an Opus 5.7; `-20251101` is a date.
+                m.split_once(n).is_some_and(|(_, rest)| rest.is_empty() || rest.starts_with("-20") || (*n == "sonnet-4" && rest.starts_with('-')))
+            }),
+            Some(_) => false,
+            None => true,
+        })
+        .collect()
+}
+
+fn warn_priced_by_family<'a>(table: &[(String, [f64; 4])], models: impl Iterator<Item = &'a str>, n: usize) {
+    static TOLD: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    for m in guessed_by_family(table, models) {
+        if TOLD.lock().unwrap_or_else(|e| e.into_inner()).insert(m.to_string()) {
+            tracing::warn!(verdict = "claude_model_priced_by_family", model = m, measured = true, n_considered = n,
+                "no price is known for {m}, so it is charged its family's. Add it to MODEL_PRICES_DEFAULT or ~/.amux/prices.json");
+        }
+    }
 }
 
 /// Warn about rows that took the default price because no table entry names
@@ -507,7 +558,7 @@ fn parse_from_with_skills(
             conversation: conversation.clone(),
             model: model.clone(),
             tokens,
-            cost: turn_cost_usd(table, &model, tokens),
+            cost: claude_turn_cost_usd(table, &model, tokens, u["cache_creation"]["ephemeral_1h_input_tokens"].as_i64().unwrap_or(0)),
             message_id,
             request_id: e["requestId"]
                 .as_str()
@@ -650,6 +701,7 @@ pub async fn index_once_at(
         return Ok(0);
     }
     let expected: usize = pending.iter().map(|(_, _, _, t, _)| t.len()).sum();
+    warn_priced_by_family(&prices(home), pending.iter().flat_map(|p| p.3.iter()).map(|t| t.model.as_str()), expected);
 
     let inserted = store
         .write_async(move |conn| {
@@ -1136,10 +1188,7 @@ mod tests {
     use super::*;
 
     fn table() -> Vec<(String, [f64; 4])> {
-        MODEL_PRICES_DEFAULT
-            .iter()
-            .map(|(k, v)| (k.to_string(), *v))
-            .collect()
+        price_table(Vec::new())
     }
 
     // ---- claim windows (AMUX-4750) --------------------------------------
@@ -1320,11 +1369,11 @@ mod tests {
         let t = table();
         assert_eq!(
             price_for_model(&t, "claude-opus-5"),
-            Some([15.0, 1.50, 18.75, 75.0])
+            Some([5.0, 0.50, 6.25, 25.0])
         );
         assert_eq!(
             price_for_model(&t, "claude-haiku-4-5-20251001"),
-            Some([0.80, 0.08, 1.00, 4.0])
+            Some([1.0, 0.10, 1.25, 5.0])
         );
         // SAME VENDOR, unlisted: still approximated, which is AMUX-4583's case
         // and the reason the fallback survives at all. The name must not
@@ -1374,8 +1423,37 @@ mod tests {
             );
         }
 
-        // 1M output tokens on opus = $75 exactly.
-        assert!((turn_cost_usd(&t, "opus", [0, 0, 0, 1_000_000]) - 75.0).abs() < 1e-9);
+        // 1M output tokens on opus = $25 exactly.
+        assert!((turn_cost_usd(&t, "opus", [0, 0, 0, 1_000_000]) - 25.0).abs() < 1e-9);
+    }
+
+    /// What Claude Code itself said four requests cost, to the cent and past it.
+    #[test]
+    fn a_claude_turn_costs_what_claude_code_says_it_cost() {
+        let t = table();
+        let near = |got: f64, said: f64| assert!((got - said).abs() < 1e-6, "{got} is not {said}");
+        // req_011CiRVTHkv8uqbGW42H3Nfg: a 5-minute write.
+        near(claude_turn_cost_usd(&t, "claude-opus-5-6", [4, 7_971, 940_848, 442], 0), 4.7146902);
+        // The same written for an hour, and half of it.
+        near(claude_turn_cost_usd(&t, "claude-opus-5-6", [4, 7_971, 940_848, 442], 940_848), 4.7146902 + 940_848.0 * 3.0 / 1e6);
+        near(claude_turn_cost_usd(&t, "claude-opus-5-6", [0, 0, 1_000_000, 0], 500_000), 6.5);
+        // Haiku 5.5 costs five times as much past a 100,000-token prompt.
+        near(turn_cost_usd(&t, "claude-haiku-5-5", [100_000, 0, 0, 1_000]), 0.0105);
+        near(turn_cost_usd(&t, "claude-haiku-5-5", [100_001, 0, 0, 1_000]), 0.0525005);
+        // Each version its own price, and the retired ones theirs.
+        for (m, out) in [("claude-opus-5", 25.0), ("claude-opus-4-1-20250805", 75.0), ("claude-opus-4-20250514", 75.0), ("claude-opus-4-5-20251101", 25.0),
+            ("claude-sonnet-5-6", 10.0), ("claude-sonnet-4-5-20250929", 15.0), ("claude-fable-5-2", 40.0), ("claude-fable-5", 50.0)] {
+            near(turn_cost_usd(&t, m, [0, 0, 0, 1_000_000]), out);
+        }
+    }
+
+    #[test]
+    fn a_claude_model_with_no_price_of_its_own_is_named() {
+        let t = table();
+        let known = ["claude-opus-5-6", "claude-opus-5", "claude-opus-4-5-20251101", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-fable-5", "gpt-5.5"];
+        assert!(guessed_by_family(&t, known.into_iter()).is_empty(), "{:?}", guessed_by_family(&t, known.into_iter()));
+        let new = ["claude-opus-5-7", "claude-haiku-6", "claude-nova-1"];
+        assert_eq!(guessed_by_family(&t, new.into_iter()).len(), 3);
     }
 
     #[test]
