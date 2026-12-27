@@ -56,7 +56,9 @@ const say = t => { document.getElementById('status').textContent = t; };
 let name = 'untitled', changed = false, opens = 0;
 const c = document.getElementById('c');
 c.addEventListener('dragover', e => e.preventDefault());
-c.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; name = f.name; doc.value = await f.text(); changed = false; say('opened ' + name + ' x' + (++opens)); });
+let pointer = false;   // as craft-ui does, a drop waits for a pointer: MaterialCraft stayed blank on a phone
+document.addEventListener('mousemove', () => { pointer = true; });
+c.addEventListener('drop', async e => { if (!pointer) { say('waits for a pointer'); return; } const f = e.dataTransfer.files[0]; name = f.name; doc.value = await f.text(); changed = false; say('opened ' + name + ' x' + (++opens)); });
 addEventListener('beforeunload', e => { if (changed) e.preventDefault(); });
 doc.addEventListener('input', () => { changed = true; });
 const down = (n, t) => { const u = URL.createObjectURL(new Blob([t])), a = document.createElement('a'); a.href = u; a.download = n; document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(u); };

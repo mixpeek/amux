@@ -62,9 +62,13 @@
   const drop = (name, bytes) => {
     const dt = new DataTransfer(), r = dropOn.getBoundingClientRect();
     dt.items.add(new File([bytes], name));
-    for (const type of ['dragenter', 'dragover', 'drop']) {
-      dropOn.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
-    }
+    const at = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    // The pointer first. The apps' shared UI library (craft-ui, `waiting_for_pointer`)
+    // holds a dropped file until it knows where the pointer is, and on a phone, or
+    // with the mouse outside the app, nothing had told it: MaterialCraft read the
+    // file and stayed on its blank project.
+    dropOn.dispatchEvent(new MouseEvent('mousemove', at));
+    for (const type of ['dragenter', 'dragover', 'drop']) dropOn.dispatchEvent(new DragEvent(type, { ...at, dataTransfer: dt }));
   };
   add.call(window, 'message', ev => {
     if (own || !ready || ev.origin !== location.origin || ev.source !== parent) return;
