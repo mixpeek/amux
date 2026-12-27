@@ -169,6 +169,7 @@ if [[ "$(cat /etc/amux/edge 2>/dev/null)" == aws-alb ]]; then
     failed=1; say "WARN verdict=edge_alb_network_unknown: /etc/amux/alb-edge names no load balancer subnet; web rules left as they are"
   fi
   if [[ -e /etc/amux/egress ]]; then bash "$(dirname "$(readlink -f "$0")")/egress.sh" || failed=1; else failed=1; say "WARN verdict=egress_unset: /etc/amux/egress is missing"; fi
+  chmod 700 /etc/amux || failed=1   # how this server is set up. Root alone reads it here, and a worker could list the names
   web_open=$(ufw status 2>/dev/null | grep -cE '^(80|443|8443)/tcp( \(v6\))? +ALLOW +Anywhere' || true)
   say "verdict=edge_hardened edge=aws-alb from=\"${nets[*]:-unknown}\" web_rules_open_to_anyone=$web_open ssh=$([[ $SSH_OFF == 1 ]] && echo off || echo on) metadata=$meta failed=$failed changes=\"${notes[*]:-none}\""
   [[ $failed == 0 && "$web_open" == 0 && "$meta" == root_only ]]; exit $?

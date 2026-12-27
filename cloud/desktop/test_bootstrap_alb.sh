@@ -98,6 +98,7 @@ for pass in first second; do
   ok "$pass: the workers' user can sign in or use sudo" '[[ "$(passwd -S amux | cut -d" " -f2)" =~ ^L ]] && ! id -nG amux | grep -qwE "sudo|docker|adm"'
   ok "$pass: the firewall opens more than the load balancer's network" '! grep -E "^ufw allow" $CALLS | grep -vqE "^ufw allow proto tcp from 10.9.[12].0/24 to any port 443,8443 comment amux-alb$" && grep -q "from 10.9.1.0/24" $CALLS && grep -q "from 10.9.2.0/24" $CALLS'
   ok "$pass: sshd is still on" 'grep -q "systemctl disable --now ssh.service" $CALLS && grep -q "systemctl mask ssh.socket" $CALLS && grep -q "ufw --force delete allow 22/tcp" $CALLS'
+  ok "$pass: somebody besides root can list how the server is set up" '[[ "$(stat -c "%U %a" /etc/amux)" == "root 700" ]]'
   ok "$pass: root's record of the modes" '[[ "$(cat /etc/amux/edge /etc/amux/ssh /etc/amux/updates | tr "\n" " ")" == "aws-alb off pinned " ]] && grep -qx "ALB=10.9.1.0/24 10.9.2.0/24" /etc/amux/alb-edge'
   ok "$pass: something still updates by itself" '[[ ! -e /etc/systemd/system/amux-update.timer && ! -e $H/.config/systemd/user/amux-builder.timer ]] && ! grep -q AMUX_REPO_DIR $H/.amux/server.env'
   ok "$pass: the updater was not given the digest" 'grep -qx "update.sh --to $DIGEST" $CALLS'
