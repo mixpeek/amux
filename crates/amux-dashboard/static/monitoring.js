@@ -56,7 +56,7 @@
   function cards(d) {
     const t = d.totals, out = [];
     const card = (title, value, sub) => out.push(`<div class="metrics-card" data-mon="${esc(title)}"><div class="metrics-card-title">${esc(title)}</div><div class="metrics-card-value">${esc(value)}</div><div class="metrics-card-sub">${esc(sub)}</div></div>`);
-    if (t.cost_usd != null) card('Spent', _fmtUsd(t.cost_usd), t.cost_from === 'cli' ? 'as its CLI reports it' : 'estimated from its tokens');
+    if (t.cost_usd != null) card('Spent', _fmtUsd(t.cost_usd), 'as on its Cost tab');
     if (t.output_tokens != null) card('Tokens written', _fmtTok(t.output_tokens), '');
     if (t.tool_calls != null) card('Tool calls', t.tool_calls.toLocaleString(), t.tool_failed ? t.tool_failed.toLocaleString() + ' failed' : 'none failed');
     if (t.model_requests) card('Model requests', t.model_requests.toLocaleString(), t.model_wait_s + ' s each on average');

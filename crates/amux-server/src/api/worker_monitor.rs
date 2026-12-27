@@ -112,10 +112,9 @@ fn resources(c: &Connection, w: &str, r: &Range, out: &mut Value) -> rusqlite::R
     Ok(n)
 }
 
-/// From the ledger, for a CLI that does not say what a request cost. One that
-/// does is counted in `activity`: the ledger prices by a built-in rate per model
-/// family, which charged a claude-opus-5-6 request $17.69 where the CLI said
-/// $4.71 (2026-12-26).
+/// From the ledger the Cost tab reads and from nowhere else, so a worker's spend is
+/// one figure (A10). What the CLI says a request cost is not used here: a price
+/// that is wrong is fixed in `token_ledger`, for every reader at once.
 fn spend(c: &Connection, w: &str, r: &Range, out: &mut Value, totals: &mut Value) -> rusqlite::Result<usize> {
     let mut st = c.prepare("SELECT ts, output, cost_usd FROM token_ledger WHERE session=?1 AND ts>=?2 AND ts<=?3")?;
     let rows = st.query_map(params![w, r.from, r.to], |x| Ok((x.get::<_, i64>(0)?, x.get::<_, i64>(1)?, x.get::<_, f64>(2)?)))?;
@@ -130,17 +129,12 @@ fn spend(c: &Connection, w: &str, r: &Range, out: &mut Value, totals: &mut Value
         }
     }
     if n > 0 {
-        spent(out, totals, &tokens, &usd, "ledger");
+        totals["output_tokens"] = json!(tokens.iter().sum::<i64>());
+        totals["cost_usd"] = json!(round(usd.iter().sum(), 2));
+        out["output_tokens"] = json!(tokens);
+        out["cost_usd"] = json!(usd.iter().map(|v| round(*v, 4)).collect::<Vec<_>>());
     }
     Ok(n)
-}
-
-fn spent(out: &mut Value, totals: &mut Value, tokens: &[i64], usd: &[f64], from: &str) {
-    totals["output_tokens"] = json!(tokens.iter().sum::<i64>());
-    totals["cost_usd"] = json!(round(usd.iter().sum(), 2));
-    totals["cost_from"] = json!(from);
-    out["output_tokens"] = json!(tokens);
-    out["cost_usd"] = json!(usd.iter().map(|v| round(*v, 4)).collect::<Vec<_>>());
 }
 
 fn activity(c: &Connection, w: &str, r: &Range, out: &mut Value, totals: &mut Value) -> rusqlite::Result<usize> {
@@ -149,33 +143,24 @@ fn activity(c: &Connection, w: &str, r: &Range, out: &mut Value, totals: &mut Va
                            {DETAIL} AS d
                       FROM _amux_tool_events WHERE worker_id=?1 AND created_at>=?2 AND created_at<=?3)
          SELECT i, SUM(is_call), SUM(is_call AND json_extract(d,'$.ok')=0), SUM(ev='api_error'),
-                SUM(ev='api_request'), SUM(CASE WHEN ev='api_request' THEN json_extract(d,'$.duration_ms') END),
-                SUM(CASE WHEN ev='api_request' THEN json_extract(d,'$.output_tokens') END),
-                SUM(CASE WHEN ev='api_request' THEN json_extract(d,'$.cost_usd') END)
+                SUM(ev='api_request'), SUM(CASE WHEN ev='api_request' THEN json_extract(d,'$.duration_ms') END)
            FROM e GROUP BY i"
     ))?;
     let rows = st.query_map(params![w, rfc(r.from), rfc(r.to), r.from, r.step], |x| {
         let n = |k: usize| Ok::<i64, rusqlite::Error>(x.get::<_, Option<i64>>(k)?.unwrap_or(0));
-        Ok((n(0)?, [n(1)?, n(2)?, n(3)?, n(4)?], x.get::<_, Option<f64>>(5)?.unwrap_or(0.0), n(6)?, x.get::<_, Option<f64>>(7)?))
+        Ok((n(0)?, [n(1)?, n(2)?, n(3)?, n(4)?], x.get::<_, Option<f64>>(5)?.unwrap_or(0.0)))
     })?;
     let mut counts = vec![[0i64; 4]; r.len()];
     let mut wait = vec![None; r.len()];
     let (mut sum, mut ms) = ([0i64; 4], 0.0);
-    let (mut tokens, mut usd, mut priced) = (vec![0i64; r.len()], vec![0f64; r.len()], false);
     for row in rows {
-        let (i, k, t, out_tokens, cost) = row?;
+        let (i, k, t) = row?;
         if let Some(i) = usize::try_from(i).ok().filter(|i| *i < counts.len()) {
             counts[i] = k;
             wait[i] = (k[3] > 0).then(|| round(t / k[3] as f64 / 1000.0, 1));
             (0..4).for_each(|j| sum[j] += k[j]);
             ms += t;
-            tokens[i] = out_tokens;
-            usd[i] = cost.unwrap_or(0.0);
-            priced |= cost.is_some();
         }
-    }
-    if priced {
-        spent(out, totals, &tokens, &usd, "cli");
     }
     let [calls, failed, api_errors, requests] = sum;
     let n = (calls + api_errors + requests) as usize;
@@ -223,11 +208,7 @@ fn report(c: &Connection, w: &str, since_h: f64, to: i64) -> Value {
     let (mut series, mut totals) = (json!({}), json!({}));
     let used = resources(c, w, &r, &mut series);
     let did = activity(c, w, &r, &mut series, &mut totals);
-    let cost = if totals["cost_from"] == "cli" {
-        Ok(totals["model_requests"].as_u64().unwrap_or(0) as usize)
-    } else {
-        spend(c, w, &r, &mut series, &mut totals)
-    };
+    let cost = spend(c, w, &r, &mut series, &mut totals);
     let sources = json!({
         "resources": source(used, "it did not run in this range"),
         "spend": source(cost, "no model use recorded in this range"),
@@ -401,11 +382,9 @@ mod tests {
         let v = report(&c, "w", 24.0, NOW);
         assert_eq!((&v["totals"]["output_tokens"], &v["totals"]["cost_usd"]), (&json!(150), &json!(0.75)));
         assert_eq!(seen(&v["series"]["output_tokens"]), [50.0, 100.0]);
-        assert_eq!(v["totals"]["cost_from"], "ledger");
-        // Once the CLI says what a request cost, its price is the one shown, and not both.
-        event(&c, "w", 60, Some("api_request"), "api_request", r#"{"duration_ms":10,"output_tokens":100,"cost_usd":0.1}"#);
-        let v = report(&c, "w", 24.0, NOW);
-        assert_eq!((&v["totals"]["cost_from"], &v["totals"]["cost_usd"], &v["totals"]["output_tokens"]), (&json!("cli"), &json!(0.1), &json!(100)));
+        // The CLI's own figure is not a second answer to what it spent.
+        event(&c, "w", 60, Some("api_request"), "api_request", r#"{"duration_ms":10,"output_tokens":7,"cost_usd":0.1}"#);
+        assert_eq!(report(&c, "w", 24.0, NOW)["totals"]["cost_usd"], 0.75);
     }
 
     #[test]

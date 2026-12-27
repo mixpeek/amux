@@ -10,7 +10,7 @@ const wave = (base: number, spike: number) => Array.from({ length: N }, (_, i) =
 const full = (h: number) => ({
   measured: true, n_considered: 900, since_h: h, from, to, step_s: STEP, ts: Array.from({ length: N }, (_, i) => from + i * STEP), levels: {},
   series: { cores: wave(1, 9.5), memory_gb: wave(2, 6), processes: wave(20, 80), cost_usd: wave(0.1, 4), output_tokens: wave(1000, 42000), tool_calls: wave(3, 40), tool_failed: wave(0, 7), model_wait_s: wave(4, 30) },
-  totals: { cost_usd: 12.5, cost_from: 'cli', output_tokens: 345678, tool_calls: 500, tool_failed: 12, model_requests: 210, model_errors: 2, model_wait_s: 6.1 },
+  totals: { cost_usd: 12.5, output_tokens: 345678, tool_calls: 500, tool_failed: 12, model_requests: 210, model_errors: 2, model_wait_s: 6.1 },
   sources: { resources: { measured: true }, spend: { measured: true }, activity: { measured: true } },
   problems: [
     { ts: to - 60, kind: 'model', tool: null, error: 'OAuth access token has been revoked.', ms: 10256, status: 401 },
