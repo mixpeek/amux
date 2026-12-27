@@ -317,6 +317,7 @@ pub(crate) mod owner_sessions;
 pub(crate) mod owner_direction;
 mod peer_update;
 pub mod sessions_legacy;
+mod transcript_seek;
 pub mod worker_files;
 pub mod artifact_address;
 pub mod artifacts;

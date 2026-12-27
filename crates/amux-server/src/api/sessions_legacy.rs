@@ -1306,7 +1306,7 @@ async fn task_reply(start: f64, stop: Option<(f64, String)>) -> Value {
     }
     let text = tokio::task::spawn_blocking(move || {
         let path = transcript_for(&sid)?;
-        last_assistant_text_in_file(&path, start - 5.0, at + 5.0)
+        last_assistant_text_in_file(&path, start - 5.0, at + 5.0)?.0
     })
     .await
     .ok()
@@ -1406,34 +1406,25 @@ pub(crate) fn last_assistant_text(jsonl: &str, from: f64, to: f64) -> Option<Str
     last
 }
 
-/// [`last_assistant_text`] over a transcript file, a line at a time. AF-1081:
-/// transcripts reach 455 MB (p90 89 MB), and reading one whole and parsing
-/// every line made a cold GET /api/task-history/requests take 6 s, 55 s
-/// under load.
-fn last_assistant_text_in_file(path: &std::path::Path, from: f64, to: f64) -> Option<String> {
-    use std::io::BufRead;
+/// [`last_assistant_text`] over a transcript file, and what reading it cost. Only the stretch
+/// around the window is read (transcript_seek.rs).
+fn last_assistant_text_in_file(path: &std::path::Path, from: f64, to: f64) -> Option<(Option<String>, super::transcript_seek::Cost)> {
     let mut last = None;
-    for line in std::io::BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok) {
-        if let Some(text) = assistant_text_in_window(&line, from, to) {
-            last = Some(text);
-        }
-    }
-    last
+    let cost = super::transcript_seek::for_assistant_lines(path, from, to, |line| {
+        let text = assistant_text_in_window(line, from, to);
+        let said = text.is_some();
+        last = text.or(last.take());
+        said
+    })
+    .ok()?;
+    Some((last, cost))
 }
 
 /// The assistant text on one transcript line, when its timestamp is in the
 /// window. The type and timestamp are read off the raw line first, so the
 /// full JSON parse runs only for the lines that can answer (AF-1081).
 fn assistant_text_in_window(line: &str, from: f64, to: f64) -> Option<String> {
-    if !line.contains("\"assistant\"") {
-        return None;
-    }
-    // The top-level timestamp follows `message` on a transcript line, so the
-    // LAST one is it; a tool input's own timestamp key comes earlier. The
-    // parsed field is checked again below, so a miss only costs a parse.
-    let key = "\"timestamp\":\"";
-    let raw_at = line.rfind(key).map(|i| &line[i + key.len()..]).and_then(|r| r.split('"').next())?;
-    let at = chrono::DateTime::parse_from_rfc3339(raw_at).ok()?.timestamp_millis() as f64 / 1000.0;
+    let at = super::transcript_seek::assistant_time(line)?;
     if at < from || at > to {
         return None;
     }
@@ -1835,14 +1826,16 @@ async fn compute_owner_requests(state: AppState, session: String, days: f64, key
     static ANSWERS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<AnswerKey, Option<String>>>> =
         std::sync::LazyLock::new(Default::default);
     let answered: std::collections::HashMap<i64, String> = tokio::task::spawn_blocking(move || {
-        stops.into_iter().filter_map(|(id, at, stop, sid)| {
+        let mut reads = (0u32, 0u64, 0u64);
+        let out = stops.into_iter().filter_map(|(id, at, stop, sid)| {
             let key = (id, sid.clone(), stop as i64);
             let known = ANSWERS.lock().ok().and_then(|m| m.get(&key).cloned());
             let reply = match known {
                 Some(r) => r,
                 None => {
                     let path = transcript_for(&sid)?;
-                    let r = last_assistant_text_in_file(&path, at - 5.0, stop + 5.0);
+                    let (r, cost) = last_assistant_text_in_file(&path, at - 5.0, stop + 5.0)?;
+                    reads = (reads.0 + 1, reads.1 + cost.read, reads.2 + cost.file);
                     if let Ok(mut m) = ANSWERS.lock() {
                         m.insert(key, r.clone());
                     }
@@ -1850,7 +1843,13 @@ async fn compute_owner_requests(state: AppState, session: String, days: f64, key
                 }
             }?;
             Some((id, format!("replied: {}", reply.chars().take(160).collect::<String>())))
-        }).collect()
+        }).collect();
+        if reads.0 > 0 {
+            tracing::info!(target: "amux::owner_requests", answers = reads.0, read_mb = reads.1 >> 20, transcripts_mb = reads.2 >> 20,
+                measured = true, n_considered = reads.0, verdict = "owner_answers_read",
+                "answers looked up in transcripts; read_mb near transcripts_mb means whole files are read again");
+        }
+        out
     }).await.unwrap_or_default();
     mark("answers", &mut lap);
     let rows = classify_requests(msgs, &landed, &closed, &|sha| if deploys { live.get(sha).copied() } else { None }, &answered);
@@ -4613,9 +4612,9 @@ mod subagent_walk_tests {
         std::fs::write(&path, &jsonl).unwrap();
         for (from, to) in [("2026-10-25T13:08:00Z", "2026-10-25T13:09:05Z"), ("2026-10-25T13:08:00Z", "2026-10-25T13:08:40Z"),
                            ("2026-10-25T15:00:00Z", "2026-10-25T16:00:00Z")] {
-            assert_eq!(last_assistant_text_in_file(&path, t(from), t(to)), last_assistant_text(&jsonl, t(from), t(to)), "{from}..{to}");
+            assert_eq!(last_assistant_text_in_file(&path, t(from), t(to)).unwrap().0, last_assistant_text(&jsonl, t(from), t(to)), "{from}..{to}");
         }
-        assert_eq!(last_assistant_text_in_file(&path, t("2026-10-25T13:08:00Z"), t("2026-10-25T13:08:40Z")).as_deref(),
+        assert_eq!(last_assistant_text_in_file(&path, t("2026-10-25T13:08:00Z"), t("2026-10-25T13:08:40Z")).unwrap().0.as_deref(),
             Some("Checked the job."), "the tool input's earlier timestamp does not move the line out of its window");
     }
 
