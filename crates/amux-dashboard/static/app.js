@@ -62881,7 +62881,7 @@ function _sxToggleSel(id, on) {
   if (on) _sxSelected.add(id); else _sxSelected.delete(id);
   // The Scheduler page and a worker's Schedules tab can both show the row.
   // Changed here by hand, so the next render draws the lists again.
-  for (const list of ['sched-list', 'peek-schedules-list']) { const el = document.getElementById(list); if (el) el._sxHtml = null; }
+  for (const list of ['scheduler-list', 'peek-schedules-list']) { const el = document.getElementById(list); if (el) el._sxHtml = null; }
   document.querySelectorAll('.sx-row[data-sched-id="' + CSS.escape(id) + '"]').forEach(row => row.classList.toggle('selected', on));
   _sxRenderBulk();
 }

@@ -80,3 +80,18 @@ test('Clear empties only this worker\'s selection', async ({ page }) => {
   await expect(list.locator('.sx-row.selected')).toHaveCount(0);
   await expect(list.locator('.sx-row[data-sched-id="SCHED-SB2"] .sx-sel input')).not.toBeChecked();
 });
+
+// Both lists show the same row. A list skips a redraw that would change
+// nothing, so a row highlighted from the other list stayed highlighted.
+test('a row picked and cleared on the worker\'s tab is not left selected on the Scheduler page', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (window as any).switchView('scheduler'));
+  const mainRow = page.locator('#scheduler-list .sx-row[data-sched-id="SCHED-SB2"]');
+  await expect(mainRow).toBeVisible();
+  await page.evaluate((a) => { const g = window as any; g.openPeek(a); g._stopPeekPoll?.(); g.setPeekTab('schedules'); }, A);
+  const box = page.locator('#peek-schedules-list .sx-row[data-sched-id="SCHED-SB2"] .sx-sel input');
+  await expect(() => box.check({ timeout: 3_000 })).toPass({ timeout: 15_000 });
+  await expect(mainRow).toHaveClass(/selected/);
+  await page.locator('#peek-sched-bulk').getByRole('button', { name: 'Clear' }).click();
+  await expect(mainRow).not.toHaveClass(/selected/);
+});
