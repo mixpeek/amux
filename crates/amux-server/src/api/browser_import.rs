@@ -515,9 +515,7 @@ fn into_profile(home: &Path, mut read: Vec<(String, Vec<ImportedCookie>)>, desti
     // What the profile has: the sign-ins in its browser's jar, and an import that has not
     // been opened yet, which joins this one as the first choice.
     let kept = if existed {
-        super::browser::profile_jar(&dest)
-            .ok_or("this profile's own sign-ins could not be read, so nothing was added to it; try again, or use a new name")?
-            .signed_in_to()
+        super::browser::kept_sites(&dest).ok_or("this profile's own sign-ins could not be read, so nothing was added to it; try again, or use a new name")?
     } else {
         Vec::new()
     };
@@ -1007,6 +1005,25 @@ mod site_filter_tests {
         assert_eq!((value(&jar, "user_session"), value(&jar, "SID")), (vec!["a".to_string()], vec!["b".to_string()]));
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+    }
+
+    /// Found on a real browser, 2026-12-27: importing again replaced the sign-in at localhost.
+    #[test]
+    fn a_sign_in_the_opened_profile_has_is_kept_with_a_domain_or_without() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("playwright-auth/profiles/mine/Default");
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = rusqlite::Connection::open(dir.join("Cookies")).unwrap();
+        jar.execute_batch("CREATE TABLE cookies (host_key TEXT, name TEXT, expires_utc INTEGER, is_persistent INTEGER);
+            INSERT INTO cookies VALUES ('github.com','user_session',0,0), ('localhost','session',0,0), ('10.0.0.5','sid',0,0);").unwrap();
+        for n in 0..40 {
+            jar.execute("INSERT INTO cookies VALUES (?1,'theme',0,0), (?1,'lang',0,0)", [format!("site{n}.example")]).unwrap();
+        }
+        drop(jar);
+        let more = vec![c("github.com", "user_session", "b"), c("localhost", "session", "b"), c("10.0.0.5", "sid", "b"), c(".notion.so", "session_v2", "b")];
+        let r = into_profile(d.path(), vec![("B".into(), more)], "mine", &[]).unwrap();
+        assert_eq!((r.imported_cookies, r.both.len()), (1, 3), "{}", serde_json::to_string(&r).unwrap());
+        assert!(r.both.iter().all(|b| b.used == ALREADY));
     }
 
     #[test]

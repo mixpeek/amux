@@ -2826,6 +2826,17 @@ pub(crate) fn profile_jar(dir: &std::path::Path) -> Option<crate::integrations::
     jar_rows(dir).map(|r| crate::integrations::browser_logins::summarize(&r, chrono::Utc::now().timestamp()))
 }
 
+/// Every site this profile keeps when more sign-ins are added to it. `signed_in_to` names only
+/// sites with a domain; a sign-in at localhost or an address is as much the profile's, so any
+/// cookie there keeps it.
+pub(crate) fn kept_sites(dir: &std::path::Path) -> Option<Vec<String>> {
+    use crate::integrations::browser_logins::{site_of, summarize};
+    let (rows, now) = (jar_rows(dir)?, chrono::Utc::now().timestamp());
+    let bare = rows.iter().filter(|r| r.live(now) && site_of(&r.host).is_none()).map(|r| r.host.trim_start_matches('.').to_ascii_lowercase());
+    let all: std::collections::BTreeSet<String> = summarize(&rows, now).signed_in_to().into_iter().chain(bare).collect();
+    Some(all.into_iter().collect())
+}
+
 type JarRows = std::sync::Arc<Vec<crate::integrations::browser_logins::CookieRow>>;
 /// When a jar was last written and its size: the same pair means the same rows.
 type JarStamp = (std::time::SystemTime, u64);
