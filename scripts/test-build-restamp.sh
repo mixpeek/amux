@@ -22,7 +22,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILDER="$ROOT/scripts/rust-auto-build.sh"
 TMP=$(mktemp -d)
 SERVER_PID=""
-trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; cp "$LOG" "${KEEP_LOG:-/dev/null}" 2>/dev/null; rm -rf "$TMP"' EXIT
+# Waits for the fake server: a kill left its python writing here during the rm, which failed a green run.
+trap ': > "$TMP/stop"; [ -n "$SERVER_PID" ] && wait "$SERVER_PID" 2>/dev/null; cp "$LOG" "${KEEP_LOG:-/dev/null}" 2>/dev/null; rm -rf "$TMP"' EXIT
 REPO="$TMP/repo"
 FAKE_HOME="$TMP/home"
 INSTALL="$TMP/bin/amux-server-rs"
@@ -73,7 +74,7 @@ commit() {
 # adopts but, like a server from before receipts, publishes no build_commit.
 printf 'adopt\n' > "$MODE"
 (
-  while :; do
+  until [ -e "$TMP/stop" ]; do
     python3 - "${INSTALL}.identity.json" "$HEALTH" "$(cat "$MODE")" <<'PY' 2>/dev/null || true
 import json,os,sys
 receipt,health,mode=sys.argv[1:4]
