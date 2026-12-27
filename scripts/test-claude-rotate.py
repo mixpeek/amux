@@ -37,13 +37,23 @@ def row(email, five, week, resets="2026-10-20T00:00:00-04:00"):
 
 
 old = {"switched_at": 0}
-# 12-15, owner: a pinned account does not rotate. On it, stay even when spent;
-# off it, go back to it; with its login unreachable, wait rather than pick another.
+# 12-15, owner: a pinned account does not rotate. On it, stay; off it, go back to it.
+# 12-27, owner: a pin on a spent account stopped every worker, so it yields from 95%
+# and the login returns to it once it has room.
 _spent = dict(row("a", 99, 100), observed_at=rot.now().isoformat())
-expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned="a") == (None, "pinned"), "a pinned, spent account is kept")
-expect(rot.decide("b", [_spent, row("b", 0, 20)], old, pinned="a") == ("a", "pinned_account"), "off the pinned account: back to it")
-expect(rot.decide("b", [_spent, row("b", 0, 20)], old, unreachable={"a"}, pinned="a") == (None, "pinned_unreachable"),
-       "a pinned account that cannot be reached is waited for, not replaced")
+_room = row("a", 5, 60)
+expect(rot.decide("a", [row("a", 5, 90), row("b", 0, 20)], old, pinned="a") == (None, "pinned"), "a pinned account at 90% is kept")
+expect(rot.decide("a", [dict(row("a", 5, 96), observed_at=rot.now().isoformat()), row("b", 0, 20)], old, pinned="a")[0] == "b",
+       "a pinned account at 96% yields before it stops the workers")
+expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned="a")[0] == "b", "a pinned, spent account yields")
+expect(rot.decide("b", [_spent, row("b", 0, 20)], old, pinned="a")[0] is None, "off a pinned, spent account: not back to it")
+expect(rot.decide("b", [_spent, row("b", 0, 99), row("c", 0, 10)], old, pinned="a")[0] == "c",
+       "with the pinned account spent, a second spent account rotates to a third")
+expect(rot.decide("b", [_room, row("b", 0, 20)], old, pinned="a") == ("a", "pinned_account"), "the pinned account has room: back to it")
+expect(rot.decide("b", [_room, row("b", 0, 20)], old, unreachable={"a"}, pinned="a") == (None, "pinned_unreachable"),
+       "a pinned account that cannot be reached is waited for while the current one has room")
+expect(rot.decide("b", [_room, row("b", 0, 99), row("c", 0, 10)], old, unreachable={"a"}, pinned="a")[0] == "c",
+       "and not waited for once the current one is spent")
 expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned=None)[0] == "b", "unpinned, a spent account still rotates")
 # pin / unpin write and clear the one file the server reads too.
 rot.cli_email = lambda: "b"

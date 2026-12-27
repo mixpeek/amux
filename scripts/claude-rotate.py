@@ -702,15 +702,23 @@ def reading_age_s(r, at=None):
 
 def decide(current, rows, state, at=None, unreachable=(), pinned=None):
     """Return (target or None, reason). `unreachable` accounts are never targets.
-    A `pinned` account wins over every rule below: on it, stay; off it, go
-    back; when its login cannot be reached, wait rather than pick another."""
+    A `pinned` account wins over every rule below while it has room: on it, stay;
+    off it, go back. From HOT_AT (95%) it yields to those rules, because a spent
+    login stops every worker (owner, 2026-12-27: pinned at 100%, 22 workers sat
+    at Claude's limit menu for three hours beside two accounts at 0%). The pin
+    stays set, and the login returns once the account is under PREEMPT_AT."""
     at = at or now()
     if pinned:
-        if current == pinned:
+        peak = lambda e: next((max(r["five_hour"] or 0, r["weekly"] or 0) for r in rows if r["email"] == e), 0)
+        away = current != pinned
+        if not away and peak(pinned) < HOT_AT:
             return None, "pinned"
-        if pinned in {e.lower() for e in unreachable}:
+        if away and peak(current) < HOT_AT and pinned in {e.lower() for e in unreachable}:
             return None, "pinned_unreachable"
-        return pinned, "pinned_account"
+        if away and peak(pinned) < PREEMPT_AT and pinned not in {e.lower() for e in unreachable}:
+            return pinned, "pinned_account"
+        if away:
+            unreachable = set(unreachable) | {pinned}
     cur0 = next((r for r in rows if r["email"] == current), None)
     age = reading_age_s(cur0, at)
     if cur0 is not None and not cur0["usable"] and age is not None and age > STALE_DECIDE_S:
