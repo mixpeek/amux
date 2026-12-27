@@ -247,10 +247,18 @@ ok("a machine that ended is no longer counted", J.count_runners(B, line) == (4, 
 
 got = {}
 J.registration = lambda name, slug: got.update(name=name, slug=slug) or "ONE-TIME-REG"
-real, J.cmd_job = J.cmd_job, lambda a, B, stdin=b"", started=None: got.update(a=a, stdin=stdin) or 0
+real, J.cmd_job = J.cmd_job, lambda a, B, stdin=b"", started=None, again=None: got.update(a=a, stdin=stdin, again=again) or 0
 J.main(["runner", "--image", "warm", "--idle", "120"], B)
 J.cmd_job = real
 ok("a runner's registration goes in on stdin and nowhere else", got["stdin"] == b"ONE-TIME-REG\n" and "ONE-TIME" not in json.dumps(vars(got["a"])), got)
+J.cmd_job = lambda a, B, stdin=b"", started=None, again=None: got.update(again=again) or 0
+J.main(["runner", "--image", "warm", "--jobs", "2"], B)
+J.cmd_job = real
+ok("a machine that took one takes the next while some wait, and no more than it may", (got["again"](b"box_runner_took_job box_runner_done"), got["again"](b"box_runner_took_job box_runner_done")) == (b"ONE-TIME-REG\n", b""))
+J.cmd_job = lambda a, B, stdin=b"", started=None, again=None: got.update(again=again) or 0
+J.main(["runner", "--image", "warm", "--jobs", "5"], B)
+J.cmd_job = real
+ok("one that waited for nothing ends", got["again"](b"box_runner_done box_runner_idle") == b"")
 ok("it ends when no check comes, and never runs without the guard", "seq 1 120" in got["a"].command[0] and "land_runner_job_refused" in got["a"].command[0])
 ok("its script is a script", subprocess.run(["bash", "-n"], input=got["a"].command[0], text=True).returncode == 0)
 

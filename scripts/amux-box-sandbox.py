@@ -7,6 +7,7 @@ A step says what it needs (image, size, time limit). A provider is anything that
     start(req)                       {"sandbox_id", "image_id"[, "work"]}; req is id, ref, image_id, ttl_s, cpu, memory_mb, gpu, volumes, tags
     run(sid, command, stdin, timeout, log)      (exit code, output, whether it ran out of time)
     save(sid, name)                  its files as an image: {"image_id", "secs"}; only when "save" is in `can`
+    drop(image_id)                   a saved image nobody needs, where keeping one costs money
     end(sid)                         gone, and no longer billed
 
 A place is used only once it has passed `prove`: the same questions to every one, asked again when its code changes.
@@ -108,24 +109,41 @@ class Docker:
         self.call("commit", sid, tag)
         return {"image_id": tag, "secs": round(time.time() - t, 1)}
 
+    def drop(self, image_id):
+        self.call("rmi", image_id, timeout=120)
+
     def end(self, sid):
         self.call("rm", "-f", sid, timeout=120)
 
 
 class Gcp:
     """A machine of its own for one step: no address, no service account, and Google deletes it at its time limit."""
-    can = {"image"}
-    start_guess, free = 120, False
-    MACHINE = {"xs": "e2-standard-2", "s": "e2-standard-2", "m": "e2-standard-4", "hm": "e2-highmem-4", "l": "e2-standard-8", "lm": "e2-highmem-8", "xl": "e2-standard-16", "2xl": "e2-standard-32"}
+    can = {"image", "save"}
+    start_guess, free = 80, False
+    MACHINE = {"xs": "e2-standard-2", "s": "e2-standard-2", "m": "e2-standard-4", "hm": "e2-highmem-4", "l": "c2d-standard-8", "lm": "c2d-highmem-8", "xl": "c2d-standard-16", "2xl": "c2d-standard-32"}
 
     def __init__(self, B):
-        self.B, self.g = B, B.Gcloud()
+        self.B, self.g, self.line = B, B.Gcloud(), {}
         self.spot = B.env("AMUX_BOX_SPOT", "1") != "0"
 
     def price(self, size, gpu=""):
         if gpu or not self.g.project:
             return {"measured": False, "why_unmeasured": "no GPU in a one-step box on Google Cloud" if gpu else "AMUX_BOX_PROJECT is not set"}
         return self.B.quote(self.g, self.MACHINE[size], self.spot, 100)
+
+    def ssh(self, sid, command):
+        """ssh to the machine over one tunnel that every call shares. `gcloud compute ssh` opens a tunnel for each call: 9 s,
+        and now and then one that never answers."""
+        if sid not in self.line:
+            r = subprocess.run(self.B.remote_argv(self.g, self.at(sid), "true") + ["--dry-run"], capture_output=True, text=True, timeout=120)
+            argv = shlex.split(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else []
+            if not argv or not argv[0].endswith("ssh") or argv[-1] != "true":
+                raise RuntimeError(f"gcloud gave no ssh command: {(r.stderr or r.stdout).strip()[-200:]}")
+            i = next((n for n, a in enumerate(argv) if a in ("-t", "-T")), None)
+            self.line[sid] = [a for n, a in enumerate(argv[:-1]) if n != i]
+            self.line[sid][1:1] = ["-T", "-o", "ControlMaster=auto", "-o", f"ControlPath={tempfile.gettempdir()}/amux-{hashlib.sha256(sid.encode()).hexdigest()[:10]}",
+                                   "-o", "ControlPersist=120", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ConnectTimeout=30"]
+        return [*self.line[sid], command]
 
     def at(self, sid):
         return {"id": sid, "zone": self.g.zone, "project": self.g.project, "transport": "iap", "provider": "gcp"}
@@ -138,14 +156,15 @@ class Gcp:
         extra = [f"--subnet={B.env('AMUX_BOX_SUBNET')}"] if B.env("AMUX_BOX_SUBNET") else []
         labels = {"owner": B.slug((req.get("tags") or {}).get("owner", ""), 63), "amux-box": sid}
         labels.update({B.slug(k, 63): B.slug(v, 63) for k, _, v in (kv.partition("=") for kv in B.env("AMUX_BOX_LABELS").split(",") if kv)})
+        kept = req.get("image_id") or ""   # a disk this provider saved: the image, and the step's own files, are on it
         self.g.run(["compute", "instances", "create", sid, f"--zone={self.g.zone}", f"--machine-type={self.MACHINE[size]}", "--no-address",
                     f"--network={B.env('AMUX_BOX_NETWORK', 'default')}", f"--tags={B.env('AMUX_BOX_TAG', 'amux-box')}", "--no-service-account", "--no-scopes",
                     "--labels=" + ",".join(f"{k}={v}" for k, v in labels.items() if v), "--metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE",
                     f"--provisioning-model={'SPOT' if self.spot else 'STANDARD'}", "--instance-termination-action=DELETE", f"--max-run-duration={req['ttl_s']}s",
-                    "--boot-disk-size=100GB", "--image=projects/cos-cloud/global/images/family/cos-stable", "--shielded-secure-boot", *extra])
+                    "--boot-disk-size=200GB", "--boot-disk-type=pd-ssd", f"--image={kept or 'projects/cos-cloud/global/images/family/cos-stable'}", "--shielded-secure-boot", *extra])
         why = ""
         for _ in range(24):   # ssh answers a little after the machine does
-            rc, said, _late = piped(self.B.remote_argv(self.g, self.at(sid), "true"), timeout=60)
+            rc, said, _late = piped(self.B.remote_argv(self.g, self.at(sid), "true"), timeout=60)   # gcloud's own, which puts the key there
             if rc == 0:
                 break
             why = said.decode(errors="replace")[-200:]
@@ -153,17 +172,36 @@ class Gcp:
         else:
             self.end(sid)
             raise RuntimeError(f"the machine never answered: {why}")
-        up = f"sudo docker run -d --name step --user 0 --entrypoint sleep {shlex.quote(req['ref'])} {req['ttl_s']}"
-        rc, said, late = piped(self.B.remote_argv(self.g, self.at(sid), up), timeout=900)
+        # The machine has the time limit, so the container needs none.
+        up = "sudo docker start step" if kept else f"sudo docker run -d --name step --user 0 --entrypoint sleep {shlex.quote(req['ref'])} infinity"
+        rc, said, late = piped(self.ssh(sid, up), timeout=900)
         if rc != 0 or late:
             self.end(sid)
             raise RuntimeError(f"the image did not start: {said.decode(errors='replace')[-200:]}")
-        return {"sandbox_id": sid, "image_id": req["ref"]}
+        return {"sandbox_id": sid, "image_id": kept or req["ref"]}
+
+    def save(self, sid, name):
+        """Its disk as an image, with the step's container on it, stopped. The machine goes on afterwards."""
+        t = time.time()
+        img = f"amux-box-{self.B.slug(name, 40)}-{int(t)}"
+        for cmd in ("sudo docker stop -t 5 step", "sync"):
+            rc, said, _ = piped(self.ssh(sid, cmd), timeout=180)
+            if rc != 0:
+                raise RuntimeError(f"the machine could not be put away: {said.decode(errors='replace')[-200:]}")
+        self.g.run(["compute", "images", "create", img, f"--source-disk={sid}", f"--source-disk-zone={self.g.zone}", "--force",
+                    f"--labels=owner={self.B.slug(self.B.env('AMUX_SESSION'), 63) or 'owner'},amux-box=image"])
+        piped(self.ssh(sid, "sudo docker start step"), timeout=120)
+        return {"image_id": f"projects/{self.g.project}/global/images/{img}", "secs": round(time.time() - t, 1)}
 
     def run(self, sid, command, stdin=b"", timeout=600, log=None):
-        return piped(self.B.remote_argv(self.g, self.at(sid), f"sudo docker exec -i step bash -lc {shlex.quote(command)}"), stdin, timeout, log)
+        return piped(self.ssh(sid, f"sudo docker exec -i step bash -lc {shlex.quote(command)}"), stdin, timeout, log)
+
+    def drop(self, image_id):
+        self.g.run(["compute", "images", "delete", image_id.rsplit("/", 1)[-1]])
 
     def end(self, sid):
+        if sid in self.line:
+            piped([*self.line.pop(sid), "-O", "exit"], timeout=20)
         self.g.run(["compute", "instances", "delete", sid, f"--zone={self.g.zone}"])
 
 
@@ -226,10 +264,17 @@ def launch(P, sid, script, work, mark, stdin=b""):
     """Starts `script` inside. An answer an earlier step left there is removed first. What comes on stdin is unlinked before the script's first line runs."""
     f = work + ".run"
     body = base64.b64encode(script.encode()).decode()
-    rc, said, _ = P.run(sid, f"umask 077; mkdir -p {f} && rm -f {f}/* {mark} && cat > {f}/in && echo {body} | base64 -d > {f}/sh && : > {f}/log && "
-                        f"{{ nohup bash -c 'exec 3<{f}/in; rm -f {f}/in; exec bash {f}/sh <&3 3<&-' > {f}/log 2>&1 & echo $! > {f}/pid; }}", stdin=stdin, timeout=300)
-    if rc != 0:
-        raise RuntimeError("the step did not start: " + said.decode(errors="replace").strip()[-200:])
+    # First what it needs, which may be sent twice, then the start, which may not: a tunnel stalls now and then.
+    put = f"umask 077; mkdir -p {f} && rm -f {f}/* {mark} && cat > {f}/in && [ $(wc -c < {f}/in) -eq {len(stdin)} ] && echo {body} | base64 -d > {f}/sh && : > {f}/log"
+    go = (f"[ -f {f}/pid ] || {{ nohup bash -c 'exec 3<{f}/in; rm -f {f}/in; exec bash {f}/sh <&3 3<&-' > {f}/log 2>&1 & echo $! > {f}/pid; }}")
+    for what, data in ((put, stdin), (go, b"")):
+        for n in range(4):
+            rc, said, late = P.run(sid, what, stdin=data, timeout=60 + len(data) // 50000)
+            if rc == 0:
+                break
+            time.sleep(min(2 * n, 5))
+        else:
+            raise RuntimeError("the step did not start: " + (said.decode(errors="replace").strip()[-200:] or "no answer in time"))
 
 
 def follow(P, sid, work, mark, log, deadline, tries=6):
@@ -320,7 +365,10 @@ def prove(B, name, img, image_id, size="s"):
             P.end(ids.pop())
             v = P.start(req(image_id=saved["image_id"]))
             ids.append(v["sandbox_id"])
-            say("it can be put away and taken up again", step(v["sandbox_id"], work, f"cat {work}/note")[1].strip() == b"kept", f"saved in {saved['secs']} s")
+            back = step(v["sandbox_id"], work, f"cat {work}/note")[1].strip() == b"kept"
+            if hasattr(P, "drop"):
+                P.drop(saved["image_id"])
+            say("it can be put away and taken up again", back, f"saved in {saved['secs']} s")
         sid = ids.pop()
         P.end(sid)
         say("once ended it runs nothing", P.run(sid, "echo alive", timeout=60)[1].strip() != b"alive")

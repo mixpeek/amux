@@ -306,7 +306,7 @@ def unpack(data: bytes, dest: Path) -> int:
     return n
 
 
-def cmd_job(a, B, stdin=b"", started=None):
+def cmd_job(a, B, stdin=b"", started=None, again=None):
     if not a.command:
         raise SystemExit("amux box job: say what to run after --")
     env = dict(kv.partition("=")[::2] for kv in a.env)
@@ -420,9 +420,13 @@ def cmd_job(a, B, stdin=b"", started=None):
             started()
         SB.launch(P, sid, script(a.command, env, work, mark), work, mark, stdin)
         with open(log, "wb") as f:
-            late, again = SB.follow(P, sid, work, mark, f, time.time() + max(60, st["expires"] - int(time.time())))
-        if again:
-            B.say(f"verdict=box_job_reconnected id={jid} times={again}")
+            late, lost = SB.follow(P, sid, work, mark, f, time.time() + max(60, st["expires"] - int(time.time())))
+            while again and not late and (more := again(Path(log).read_bytes())):   # another of the same, on the same machine
+                SB.launch(P, sid, script(a.command, env, work, mark), work, mark, more)
+                late, lost2 = SB.follow(P, sid, work, mark, f, time.time() + max(60, st["expires"] - int(time.time())))
+                lost += lost2
+        if lost:
+            B.say(f"verdict=box_job_reconnected id={jid} times={lost}")
         run_s = round(time.time() - t1, 1)
         rc, code, _ = P.run(sid, f"cat {mark}", timeout=120) if not late else (1, b"", True)
         answer, why = verdict(code, rc, late)
@@ -471,6 +475,7 @@ RUNNER = """set -u
 read -r reg
 export ACTIONS_RUNNER_INPUT_JITCONFIG="$reg" HOME=/home/runner RUSTUP_HOME=/home/runner/.rustup CARGO_HOME=/home/runner/.cargo
 grep -q land_runner_job_refused "${ACTIONS_RUNNER_HOOK_JOB_STARTED:?no guard}" || { echo verdict=box_runner_no_guard; exit 3; }
+rm -f /home/runner/.runner /home/runner/.credentials*
 chown runner /home/runner /home/runner/land-state 2>/dev/null
 setpriv --reuid=runner --regid=runner --init-groups bash -c 'cd /home/runner && exec ./run.sh' > /tmp/runner.log 2>&1 &
 p=$!; unset ACTIONS_RUNNER_INPUT_JITCONFIG reg
@@ -481,7 +486,7 @@ for i in $(seq 1 IDLE_S); do
 done
 if ! grep -q "Running job:" /tmp/runner.log; then kill $p 2>/dev/null; tail -5 /tmp/runner.log; echo verdict=box_runner_idle; exit 0; fi
 echo "verdict=box_runner_took_job waited_s=$i"
-wait $p; rc=$?; tail -5 /tmp/runner.log; exit $rc"""
+wait $p; rc=$?; tail -5 /tmp/runner.log; echo "verdict=box_runner_done rc=$rc"; exit $rc"""
 
 
 def registration(name, slug):
@@ -554,8 +559,11 @@ def cmd_pool(a, B):
     line = the_line(B)
     count = None if a.dry_run else count_runners(B, line)
     wait, ours = waiting(line), our_runners(B)
-    free = [r for r in ours if not (B.box_dir() / "job-logs" / f"{r['id']}.log").exists()
-            or b"took_job" not in (B.box_dir() / "job-logs" / f"{r['id']}.log").read_bytes()]
+    def busy(r):
+        f = B.box_dir() / "job-logs" / f"{r['id']}.log"
+        said = f.read_bytes() if f.exists() else b""
+        return said.rfind(b"box_runner_took_job") > said.rfind(b"box_runner_done")
+    free = [r for r in ours if not busy(r)]
     day, spent = time.mktime(time.localtime()[:3] + (0,) * 6), 0.0
     try:
         for l in (B.box_dir() / "receipts.jsonl").read_text().splitlines()[-4000:]:
@@ -577,14 +585,14 @@ def cmd_pool(a, B):
     logs.mkdir(parents=True, exist_ok=True)
     for _ in range(n):
         with open(logs / "pool.log", "ab") as f:
-            subprocess.Popen([sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size],
+            subprocess.Popen([sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size, "--jobs", str(a.jobs), "--ttl", a.ttl],
                              stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
     return 0
 
 
 def cmd_runner(a, B):
     if a.count > 1:   # each is a process of its own, so one that dies takes no other with it
-        me = [sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size, "--ttl", a.ttl, "--idle", str(a.idle)]
+        me = [sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size, "--idle", str(a.idle), "--jobs", str(a.jobs), "--ttl", a.ttl]
         kids = [subprocess.Popen(me) for _ in range(min(a.count, 8))]
         return max(k.wait() for k in kids)
     name = f"amux-box-{secrets.token_hex(4)}"
@@ -594,8 +602,16 @@ def cmd_runner(a, B):
     reg = registration(name, "mixpeek/amux")
     job = argparse.Namespace(image=a.image, dir="", ref="", place=a.place, within=0, explain=False, size=a.size, gpu="", ttl=a.ttl, stage="land-runner", owner="", log="", dest="", out=[],
                              volume=[], env=[], put=[], dry_run=False, save_image="", workspace="", command=[RUNNER.replace("IDLE_S", str(max(30, min(a.idle, 1800))))])
+    left = [a.jobs - 1]
+
+    def next_one(said):
+        """The next check for the same machine: the line is oldest first, so most of what it built still holds."""
+        if left[0] <= 0 or said.rfind(b"box_runner_idle") > said.rfind(b"box_runner_done") or not waiting(the_line(B)):
+            return b""
+        left[0] -= 1
+        return (registration(f"{name}-{left[0]}", "mixpeek/amux") + "\n").encode()
     try:
-        return cmd_job(job, B, stdin=(reg + "\n").encode(), started=lambda: count_runners(B, the_line(B)))
+        return cmd_job(job, B, stdin=(reg + "\n").encode(), started=lambda: count_runners(B, the_line(B)), again=next_one)
     finally:
         count_runners(B, the_line(B))
 
@@ -649,6 +665,8 @@ def main(argv, B):
     # Two compiles of amux-server at once hold 37 GB: with 32 GB a check that takes minutes ran for over half an hour (2026-12-27).
     o.add_argument("--size", default="lm")
     o.add_argument("--max", type=int, default=4)
+    o.add_argument("--jobs", type=int, default=1)
+    o.add_argument("--ttl", default="90m")
     o.add_argument("--usd-day", type=float, default=10.0)
     o.add_argument("--dry-run", action="store_true")
     v = sub.add_parser("prove")
@@ -657,6 +675,7 @@ def main(argv, B):
     r = sub.add_parser("runner")
     r.add_argument("--image", required=True)
     r.add_argument("--count", type=int, default=1)
+    r.add_argument("--jobs", type=int, default=1, help="how many checks one machine may take, one after another")
     r.add_argument("--place", default="modal")
     r.add_argument("--size", default="lm")
     r.add_argument("--ttl", default="60m")
