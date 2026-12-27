@@ -118,6 +118,19 @@ fn price_table(mut user: Vec<(String, [f64; 4])>) -> Vec<(String, [f64; 4])> {
     user
 }
 
+/// The first row that names the model (lower case). A key that ends in a one-digit
+/// version stops there: `fable-5-2` is Fable 5.2, and `claude-fable-5-20260601` is
+/// Fable 5 with its date.
+fn price_row<'t>(table: &'t [(String, [f64; 4])], model: &str) -> Option<&'t (String, [f64; 4])> {
+    let digit = |c: Option<u8>| c.is_some_and(|c| c.is_ascii_digit());
+    table.iter().find(|(key, _)| {
+        let k = key.as_bytes();
+        let version = k.len() > 1 && k[k.len() - 2] == b'-' && digit(k.last().copied());
+        key != "_default"
+            && model.match_indices(key.as_str()).any(|(at, _)| !(version && digit(model.as_bytes().get(at + k.len()).copied())))
+    })
+}
+
 /// The rate for a model, or `None` when nobody has told us one.
 ///
 /// AMUX-4806. This used to fall back to `PRICE_DEFAULT` for EVERY unknown
@@ -137,10 +150,8 @@ fn price_table(mut user: Vec<(String, [f64; 4])>) -> Vec<(String, [f64; 4])> {
 /// decision they are entitled to make.
 fn price_for_model(table: &[(String, [f64; 4])], model: &str) -> Option<[f64; 4]> {
     let m = model.to_lowercase();
-    for (key, rates) in table {
-        if key != "_default" && m.contains(key.as_str()) {
-            return Some(*rates);
-        }
+    if let Some((_, rates)) = price_row(table, &m) {
+        return Some(*rates);
     }
     if let Some((_, r)) = table.iter().find(|(k, _)| k == "_default") {
         return Some(*r);
@@ -230,11 +241,11 @@ pub(crate) fn read_cursors(store: &SharedStore) -> anyhow::Result<HashMap<String
 /// way at nearly four times their price, and no line said so.
 fn guessed_by_family<'a>(table: &[(String, [f64; 4])], models: impl Iterator<Item = &'a str>) -> std::collections::BTreeSet<&'a str> {
     // What the bare family rows were written for.
-    const KNOWN: &[&str] = &["opus-4-5", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "sonnet-4", "haiku-4-5", "fable-5"];
+    const KNOWN: &[&str] = &["opus-4-5", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "sonnet-4", "sonnet-5", "haiku-4-5", "fable-5"];
     models
         .filter(|m| m.contains("claude"))
-        .filter(|m| match table.iter().find(|(k, _)| k != "_default" && m.contains(k.as_str())) {
-            Some((k, _)) if ["opus", "sonnet", "haiku", "fable"].contains(&k.as_str()) => !KNOWN.iter().any(|n| {
+        .filter(|m| match price_row(table, m) {
+            Some((k, _)) if ["opus", "sonnet", "sonnet-5", "haiku", "fable"].contains(&k.as_str()) => !KNOWN.iter().any(|n| {
                 // `opus-5` is Opus 5 and not an Opus 5.7; `-20251101` is a date.
                 m.split_once(n).is_some_and(|(_, rest)| rest.is_empty() || rest.starts_with("-20") || (*n == "sonnet-4" && rest.starts_with('-')))
             }),
@@ -1442,7 +1453,9 @@ mod tests {
         near(turn_cost_usd(&t, "claude-haiku-5-5", [100_001, 0, 0, 1_000]), 0.0525005);
         // Each version its own price, and the retired ones theirs.
         for (m, out) in [("claude-opus-5", 25.0), ("claude-opus-4-1-20250805", 75.0), ("claude-opus-4-20250514", 75.0), ("claude-opus-4-5-20251101", 25.0),
-            ("claude-sonnet-5-6", 10.0), ("claude-sonnet-4-5-20250929", 15.0), ("claude-fable-5-2", 40.0), ("claude-fable-5", 50.0)] {
+            ("claude-sonnet-5-6", 10.0), ("claude-sonnet-4-5-20250929", 15.0), ("claude-fable-5-2", 40.0), ("claude-fable-5", 50.0),
+            // A date that starts with a version's digit is a date.
+            ("claude-fable-5-20260601", 50.0), ("claude-fable-5-2-20261201", 40.0), ("claude-fable-5-2[1m]", 40.0)] {
             near(turn_cost_usd(&t, m, [0, 0, 0, 1_000_000]), out);
         }
     }
@@ -1450,10 +1463,10 @@ mod tests {
     #[test]
     fn a_claude_model_with_no_price_of_its_own_is_named() {
         let t = table();
-        let known = ["claude-opus-5-6", "claude-opus-5", "claude-opus-4-5-20251101", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-fable-5", "gpt-5.5"];
+        let known = ["claude-opus-5-6", "claude-opus-5", "claude-opus-4-5-20251101", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-fable-5", "claude-fable-5-20260601", "claude-sonnet-5", "gpt-5.5"];
         assert!(guessed_by_family(&t, known.into_iter()).is_empty(), "{:?}", guessed_by_family(&t, known.into_iter()));
-        let new = ["claude-opus-5-7", "claude-haiku-6", "claude-nova-1"];
-        assert_eq!(guessed_by_family(&t, new.into_iter()).len(), 3);
+        let new = ["claude-opus-5-7", "claude-sonnet-5-7", "claude-haiku-6", "claude-nova-1"];
+        assert_eq!(guessed_by_family(&t, new.into_iter()).len(), 4);
     }
 
     #[test]
