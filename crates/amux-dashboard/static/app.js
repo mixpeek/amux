@@ -36518,11 +36518,8 @@ function _cmdHistRenderCtxChips() {
     if (!vals || typeof vals !== 'object') continue;
     for (const [value, n] of Object.entries(vals)) {
       const on = !!(_cmdHistCtx && _cmdHistCtx.field === field && _cmdHistCtx.value === value);
-      chips.push('<button class="msg-kind-chip" title="Only messages sent from ' + esc(value) + '"'
-        + ' onclick="_cmdHistSetCtx(\u0027' + escJs(field) + '\u0027,\u0027' + escJs(value) + '\u0027)" style="'
-        + 'border:1px solid ' + (on ? 'var(--accent)' : 'var(--border)') + ';'
-        + 'background:' + (on ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'transparent') + ';'
-        + 'color:' + (on ? 'var(--accent)' : 'var(--dim)') + ';">' + esc(value) + ' ' + n + '</button>');
+      chips.push('<button type="button" class="msg-kind-chip" aria-pressed="' + on + '" title="Only messages sent from ' + esc(value) + '"'
+        + ' onclick="_cmdHistSetCtx(\u0027' + escJs(field) + '\u0027,\u0027' + escJs(value) + '\u0027)">' + esc(value) + ' ' + n + '</button>');
     }
   }
   bar.innerHTML = chips.join('');
@@ -36547,16 +36544,7 @@ function _cmdHistRenderChips(items) {
     items.forEach(e => { const k = _msgKind(e); if (k in counts) counts[k]++; });
   }
   const chips = [['all','All']].concat(_MSG_KIND_ORDER.map(k => [k, _MSG_KIND[k].label]));
-  bar.innerHTML = chips.map(([k, lbl]) => {
-    const on = _cmdHistKind === k;
-    const km = _MSG_KIND[k];
-    const col = km ? km.color : 'var(--accent)';
-    // 30px min-height keeps these tappable in the PWA without ballooning the row.
-    return '<button class="msg-kind-chip" onclick="_cmdHistSetKind(\u0027' + k + '\u0027)" style="'
-      + 'border:1px solid ' + (on ? col : 'var(--border)') + ';'
-      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 10%, transparent)') : 'transparent') + ';'
-      + 'color:' + (on ? col : 'var(--dim)') + ';">' + lbl + ' ' + counts[k] + '</button>';
-  }).join('');
+  bar.innerHTML = chips.map(([k, lbl]) => '<button type="button" class="msg-kind-chip" aria-pressed="' + (_cmdHistKind === k) + '" onclick="_cmdHistSetKind(\u0027' + k + '\u0027)">' + lbl + ' ' + counts[k] + '</button>').join('');
 }
 function _renderCmdHistoryList() {
   const list = document.getElementById('cmd-history-list');
@@ -36659,35 +36647,35 @@ function _msgDeliveryChip(e) {
   // A queue wait worth reporting. Sub-second waits are the normal
   // busy->boundary hop and saying "0s" about them is noise.
   const waitTxt = wait > 1500 ? ' ' + _fmtDur(wait) : '';
-  let label, color, bg, title;
+  let label, tone = '', title;
   if (rec === 'fallback') {
     // The degraded path: no origin stamp, no audit row, arrival unverified.
     // Deliberately the loudest chip on the row — a message that arrived this
     // way must never read as an audited one.
-    label = 'fallback'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
+    label = 'fallback'; tone = 'err';
     title = 'Delivered by raw keystroke injection — NOT origin-stamped, not acknowledged, arrival unverified';
   } else if (rec === 'queued' || (!rec && _msgQueued(e))) {
     const delivered = Number(e.delivered_at) > 0;
     label = delivered ? 'delivered from queue' + waitTxt : 'queued';
-    color = 'var(--yellow)'; bg = 'color-mix(in srgb, var(--yellow) 10%, transparent)';
+    tone = delivered ? '' : 'warn';
     title = delivered
       ? (wait > 1500 ? 'Delivered at a later turn boundary after ' + _fmtDur(wait) : 'Delivered at the next turn boundary')
       : 'Waiting in the steering queue; delivery has not been confirmed';
   } else if (rec === 'lost') {
-    label = 'not delivered'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
+    label = 'not delivered'; tone = 'err';
     title = 'A server restart interrupted delivery, and the message is not in the worker\'s transcript, so it never arrived. Send it again if it still matters.';
   } else if (rec === 'voided' || rec === 'uncertain') {
     label = rec === 'voided' ? 'not delivered' : 'delivery unknown';
-    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
+    tone = 'err';
     title = rec === 'voided' ? 'The queued message was cancelled before delivery' : 'Delivery was interrupted; the message may or may not have reached the worker';
   } else if (rec === 'pane') {
     // F8(c): typed straight into the worker's terminal, observed from the
     // provider's submit hook. amux did not deliver it; without this arm it
     // would fall through to the "direct?" inference below.
-    label = 'typed in pane'; color = 'var(--accent)'; bg = 'color-mix(in srgb, var(--accent) 10%, transparent)';
+    label = 'typed in pane';
     title = 'Typed directly into the worker\'s terminal, not sent through amux. Recorded from the provider\'s prompt-submit hook.';
   } else if (rec === 'direct') {
-    label = 'direct'; color = 'var(--green)'; bg = 'color-mix(in srgb, var(--green) 10%, transparent)';
+    label = 'direct';
     title = 'Handed to a live session at the moment it was sent';
   } else if (rec === 'board') {
     // AMUX-5011. `board` means amux read the message as a work request and
@@ -36704,25 +36692,21 @@ function _msgDeliveryChip(e) {
     // read the purple "board" chip as sent (MSG-68617/68625, 2026-09-24).
     // A later conversational hand-off stamps delivered_at, so say that too.
     if (Number(e.delivered_at) > 0) {
-      label = 'delivered via board'; color = 'var(--purple)'; bg = 'color-mix(in srgb, var(--purple) 10%, transparent)';
+      label = 'delivered via board';
       title = 'amux routed this through the board first, then handed the text to the worker.';
-      return '<span title="' + title + '" style="display:inline-block;font-size:var(--fs-3xs);font-weight:600;'
-           + 'padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:' + bg + ';color:' + color + ';margin-right:var(--space-1-5);">'
-           + label + '</span>';
+      return _msgChip(label, '', title);
     }
     label = 'not sent' + (e.card_id ? ' \u2192 ' + e.card_id : ' \u2192 board');
-    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
+    tone = 'err';
     title = 'NOT delivered as text. amux read this as a work request and routed it to the board'
           + (e.card_id ? ' — it became ' + e.card_id + '.' : '.')
           + ' The lane sees the resulting card, not this message.';
   } else {
     // Pre-0014 row: inferred, and SAID to be inferred.
-    label = 'direct?'; color = 'var(--dim)'; bg = 'color-mix(in srgb, var(--dim) 12%, transparent)';
+    label = 'direct?';
     title = 'Delivery path not recorded for this message (predates delivery metadata) — inferred from its type';
   }
-  return '<span' + (label === 'direct' ? ' class="msg-deliv-direct"' : '') + ' title="' + title + '" style="display:inline-block;font-size:var(--fs-3xs);font-weight:600;'
-       + 'padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:' + bg + ';color:' + color + ';margin-right:var(--space-1-5);">'
-       + label + '</span>';
+  return _msgChip(label, tone, title, label === 'direct' ? 'msg-deliv-direct' : '');
 }
 
 // The SUBMISSION verdict (AMUX-2643, migration 0016) — a different fact from
@@ -36743,17 +36727,15 @@ function _msgSubmitChip(e) {
   if (!v) return '';
   const spec = {
     confirmed:  null,   // the happy path is silent; a chip on every row is noise
-    retried:    { label: 'retried',    color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 10%, transparent)',
+    retried:    { label: 'retried',    tone: 'warn',
                   title: 'Submitted, but only after a dropped Enter was re-sent — the keystroke path is failing on this lane' },
-    stuck:      { label: 'NOT SENT',   color: 'var(--red)', bg: 'color-mix(in srgb, var(--red) 10%, transparent)',
+    stuck:      { label: 'NOT SENT',   tone: 'err',
                   title: 'Text was still sitting in the composer — this message was never submitted' },
-    unverified: { label: 'unverified', color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 12%, transparent)',
+    unverified: { label: 'unverified',
                   title: 'Keys were delivered but submission could not be confirmed (no input box drawn, or the capture failed)' },
   }[v];
   if (!spec) return '';
-  return '<span title="' + spec.title + '" style="display:inline-block;font-size:var(--fs-3xs);font-weight:600;'
-       + 'padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:' + spec.bg + ';color:' + spec.color + ';margin-right:var(--space-1-5);">'
-       + spec.label + '</span>';
+  return _msgChip(spec.label, spec.tone, spec.title);
 }
 
 /// Compact duration for the queue wait ("2h 6m", "45s").
@@ -36766,31 +36748,37 @@ function _fmtDur(ms) {
   return h + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
 }
 const _MSG_KIND = {
-  human:    { label: 'Human',     color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 10%, transparent)' },
+  human:    { label: 'Human' },
   // Typed into a worker's Chat tab (stored type "chat"), kept apart from the
   // terminal so the Messages tab can show and filter it (owner, 2026-10-14).
-  chat:     { label: 'Chat',      color: 'var(--pink)', bg: 'color-mix(in srgb, var(--pink) 10%, transparent)' },
+  chat:     { label: 'Chat' },
   // A send an MCP client made with the owner's credential (mcp_lineage.rs):
   // its sender reads "<client> via MCP", and it is never the owner's Human
   // (owner, 2026-12-09: "rather than assuming they're all human").
-  mcp:      { label: 'MCP',       color: 'var(--cyan)', bg: 'color-mix(in srgb, var(--cyan) 10%, transparent)' },
-  session:  { label: 'Session',   color: 'color-mix(in srgb, var(--purple) 88%, var(--shade))', bg: 'color-mix(in srgb, color-mix(in srgb, var(--purple) 88%, var(--shade)) 16%, transparent)' },
-  schedule: { label: 'Scheduled', color: 'var(--green)', bg: 'color-mix(in srgb, var(--green) 10%, transparent)' },
-  amux:     { label: 'amux',      color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 10%, transparent)' },
+  mcp:      { label: 'MCP' },
+  session:  { label: 'Session' },
+  schedule: { label: 'Scheduled' },
+  amux:     { label: 'amux' },
   // A send that reached the pane as raw keystrokes while the server was
   // unreachable (AMUX-2670). `_msgKind` has returned 'unstamped' for it since
   // that card, and this entry never existed — so it fell through to Human, the
   // exact rendering that card exists to prevent. The branch also never ran,
   // because the server's `kind` wins and the server said human. Both halves
   // fixed together; either alone changes nothing on screen.
-  unstamped:{ label: 'Unstamped',    color: 'color-mix(in srgb, var(--orange) 87%, var(--shade))', bg: 'color-mix(in srgb, color-mix(in srgb, var(--orange) 87%, var(--shade)) 14%, transparent)' },
+  unstamped:{ label: 'Unstamped', tone: 'warn' },
   // AMUX-3737: a kind THIS BUILD does not know. Amber because it is a prompt to
   // go and classify the type, not a normal resting state. Without this entry
   // the fallback below painted it blue and called it Human, which is the server
   // bug reproduced client-side — so fixing only the server would have changed
   // nothing on screen.
-  unknown:  { label: 'Unclassified', color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 10%, transparent)' },
+  unknown:  { label: 'Unclassified', tone: 'warn' },
 };
+// One label chip for every list of messages (this page, a worker's Messages
+// tab, Message history); the filters are .msg-kind-chip. Quiet by default, as in
+// docs/ui-style-guide.md: a colour means the row needs a look ('warn', 'err').
+function _msgChip(html, tone, title, cls) {
+  return '<span class="msg-chip' + (tone ? ' ' + tone : '') + (cls ? ' ' + cls : '') + '"' + (title ? ' title="' + title + '"' : '') + '>' + html + '</span>';
+}
 const _MSG_KIND_ORDER = ['human', 'mcp', 'chat', 'session', 'schedule', 'amux', 'unstamped', 'unknown'];
 // Back-compat shim: _msgOrigin was the old 4-way classifier. Anything still
 // calling it gets the canonical kind.
@@ -37409,14 +37397,14 @@ function _cmdHistItemHTML(e, ctx) {
   const _kindIsFilter = !!(ctx.ownTab && typeof _peekMsgFilter !== 'undefined' && _peekMsgFilter === kind && !originTxt
     && !(kind === 'chat' && e.type !== 'chat'));
   const senderTag = _msgSenderTag(sender, origin, !!session && !_ownTarget);
-  const tag = _kindIsFilter ? '' : `<span style="display:inline-block;font-size:var(--fs-xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:${km.bg};color:${km.color};margin-right:var(--space-1-5);">${esc(_msgKindLabel(e, kind))}${originTxt}</span>`;
+  const tag = _kindIsFilter ? '' : _msgChip(esc(_msgKindLabel(e, kind)) + originTxt, km.tone);
   // On the global Messages page the worker name OPENS THAT WORKER and does
   // nothing else; the row's own click inserts the text into its composer, and
   // a click on the name used to fall through to that (owner, 2026-10-11).
   const sessTag = (!session || _ownTarget) ? '' : ctx.onOpen
     ? `<button type="button" class="msg-sess-link" onclick="event.stopPropagation();openPeek('${escJs(session)}')" title="Open ${esc(session)}">${esc(session)}</button>`
     : `<span style="color:var(--dim);font-size:var(--fs-xs);margin-right:var(--space-1-5);">${session.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>`;
-  const tsTag = ts ? `<span style="color:var(--dim);font-size:var(--fs-xs);">${ts}</span>` : '';
+  const tsTag = ts ? `<span class="msg-when">${ts}</span>` : '';
   // Copyable message id, matching the scheduler's SCHED-N badge (The owner
   // 2026-08-12). Only when the row has a real id — legacy string entries and
   // not-yet-delivered offline sends have none, and a copy chip that yields
@@ -37439,7 +37427,7 @@ function _cmdHistItemHTML(e, ctx) {
   const _matches = _mq && safe.toLowerCase().includes(_mq.trim().toLowerCase());
   const _collapsed = _msgCollapsed.has(_pk) && !_matches;
   const caret = `<button class="msg-caret" aria-expanded="${!_collapsed}" title="${_collapsed ? 'Expand message' : 'Collapse message'}" onclick="_msgToggleCollapse(this,&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? _icon('chevron-right') : _icon('chevron-down')}</button>`;
-  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${escJs(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && (kind === 'human' || kind === 'chat') ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
+  return `<div class="msg-item${ctx.rowClass ? ' ' + ctx.rowClass : ''}${_psel ? ' sel' : ''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn btn-text pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${escJs(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && (kind === 'human' || kind === 'chat') ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
 }
 // What the worker answered, read from its transcript, so an answer that scrolled
 // away or sat behind a compact can be read from the message that asked for it.
@@ -37608,12 +37596,7 @@ function _peekMsgRenderChips(items) {
     pick.innerHTML = chips.map(([k,lbl]) => `<option value="${k}"${_peekMsgFilter === k ? ' selected' : ''}>${esc(lbl)} ${_n(k)}</option>`).join('');
     pick.value = _peekMsgFilter;
   }
-  bar.innerHTML = chips.map(([k,lbl]) => {
-    const on = _peekMsgFilter === k;
-    const km = _MSG_KIND[k];
-    const col = km ? km.color : 'var(--accent)';
-    return `<button class="msg-kind-chip" onclick="_peekMsgSetFilter('${k}')" style="border:1px solid ${on?col:'var(--border)'};background:${on?(km?km.bg:'color-mix(in srgb, var(--accent) 10%, transparent)'):'transparent'};color:${on?col:'var(--dim)'};">${lbl} ${_n(k)}</button>`;
-  }).join('');
+  bar.innerHTML = chips.map(([k,lbl]) => `<button type="button" class="msg-kind-chip" aria-pressed="${_peekMsgFilter === k}" onclick="_peekMsgSetFilter('${k}')">${lbl} ${_n(k)}</button>`).join('');
 }
 function _peekMessagesRender() {
   const list = document.getElementById('peek-messages-list');
@@ -37637,7 +37620,7 @@ function _peekMessagesRender() {
     // Every pending row can be sent again or removed (owner, 2026-10-03).
     const {label, note, retry: retryLabel} = _pendingMsgState(p);
     const id = escJs(p.id);
-    return `<div class="pending-msg" data-pending-id="${esc(p.id)}" data-decision="${esc(p.decision || '')}" style="padding:var(--space-2) var(--space-3);background:color-mix(in srgb, var(--yellow) 7%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 45%, transparent);border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);">
+    return `<div class="pending-msg" data-pending-id="${esc(p.id)}" data-decision="${esc(p.decision || '')}" style="margin-bottom:var(--space-2);flex-shrink:0;padding:var(--space-2) var(--space-3);background:color-mix(in srgb, var(--yellow) 7%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 45%, transparent);border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);">
       <div style="min-width:0;word-break:break-word;line-height:1.45;">
         <div style="margin-bottom:var(--space-1);"><span class="pending-msg-state" style="display:inline-block;font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 10%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${label}</span><span style="color:var(--dim);font-size:var(--fs-xs);">${ts} &middot; ${note}</span></div>
         <div style="white-space:pre-wrap">${safe}</div>${p.local_notes.some(e => !e.msg_id) ? '<details style="margin-top:var(--space-1);color:var(--dim)"><summary>Matching local history note</summary>' + p.local_notes.map(e => esc(e.text)).join('<br>') + '</details>' : ''}</div>
@@ -79905,18 +79888,17 @@ const _TREND_THEMES = [
 function _msgSetMode(mode) {
   _msgMode = mode;
   try { localStorage.setItem('amux_msg_mode', mode); } catch(e) {}
-  document.getElementById('msgmode-messages')?.classList.toggle('active', mode === 'messages');
-  document.getElementById('msgmode-trends')?.classList.toggle('active', mode === 'trends');
-  document.getElementById('msgmode-ask')?.classList.toggle('active', mode === 'ask');
+  ['messages', 'trends', 'ask'].forEach(m => { const b = document.getElementById('msgmode-' + m); if (b) { b.classList.toggle('active', m === mode); b.setAttribute('aria-pressed', String(m === mode)); } });
   const isT = mode === 'trends';
   const isA = mode === 'ask';
   // The list and its controls belong to the Messages mode only; both of the
   // other modes replace the whole pane rather than sitting under it.
-  ['msgs-controls','msgs-kind-filter','msgs-list'].forEach(id => { const e=document.getElementById(id); if(e) e.style.display = (isT || isA) ? 'none' : ''; });
+  // `hidden`, not style.display: clearing an inline display also cleared the
+  // rows' own flex, so coming back from Trends stacked the controls.
+  ['msgs-controls','msgs-kind-filter','msgs-list','msgs-pager'].forEach(id => { const e=document.getElementById(id); if(e) e.hidden = isT || isA; });
   const tv = document.getElementById('trends-view'); if (tv) tv.style.display = isT ? '' : 'none';
   const td = document.getElementById('trends-days'); if (td) td.style.display = isT ? '' : 'none';
   const av = document.getElementById('ask-view'); if (av) av.style.display = isA ? '' : 'none';
-  const pager = document.getElementById('msgs-pager'); if (pager) pager.style.display = (isT || isA) ? 'none' : '';
   if (isT) _trendsLoad();
   if (isA) { _askSuggestions(false); document.getElementById('ask-q')?.focus(); }
 }
@@ -84051,17 +84033,8 @@ function _msgsRenderChips() {
   const c = _msgsCounts || { all: _msgsData.length, human: 0, session: 0, schedule: 0 };
   if (!_msgsCounts) _msgsData.forEach(m => { c[_msgKind(m)] = (c[_msgKind(m)] || 0) + 1; });
   const chips = [['all', 'All']].concat(_MSG_KIND_ORDER.map(k => [k, _MSG_KIND[k].label]));
-  const refresh = '<button class="btn" onclick="_msgsAllSessions=null;_messagesLoad(true)" title="Refresh" '
-    + 'style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);min-height:44px;flex:0 0 auto;">' + _icon('refresh-cw') + '</button>';
-  bar.innerHTML = refresh + chips.map(([k, lbl]) => {
-    const on = _msgsKind === k;
-    const km = _MSG_KIND[k];
-    const col = km ? km.color : 'var(--accent)';
-    return '<button class="msg-kind-chip" onclick="_msgsSetKind(\'' + k + '\')" style="'
-      + 'border:1px solid ' + (on ? col : 'var(--border)') + ';'
-      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 10%, transparent)') : 'transparent') + ';'
-      + 'color:' + (on ? col : 'var(--dim)') + ';">' + lbl + ' ' + (c[k] || 0) + '</button>';
-  }).join('');
+  const refresh = '<button type="button" class="btn btn-text msgs-refresh" onclick="_msgsAllSessions=null;_messagesLoad(true)" title="Refresh" aria-label="Refresh">' + _icon('refresh-cw') + '</button>';
+  bar.innerHTML = refresh + chips.map(([k, lbl]) => '<button type="button" class="msg-kind-chip" aria-pressed="' + (_msgsKind === k) + '" onclick="_msgsSetKind(\'' + k + '\')">' + lbl + ' ' + (c[k] || 0) + '</button>').join('');
 }
 
 // ── Message multi-select + resend (AMUX-2318) ───────────────────────────────
@@ -94056,7 +94029,7 @@ function _cvAvatar(name, worker, key) {
   const w = who ? ' data-who="' + esc(who) + '" data-who-name="' + esc(name || '') + '"' : '';
   const prof = key && _cvProfiles[key];
   if (prof && prof.avatar) return '<img class="cv-av cv-av-img" alt="" loading="lazy"' + w + ' src="' + esc(_authUrl(API + prof.avatar)) + '">';
-  if (worker) return '<span class="cv-av" style="background:var(--border);color:var(--text)"' + w + ('>' + _icon('bot') + '</span>');
+  if (worker) return '<span class="cv-av"' + w + ('>' + _icon('bot') + '</span>');
   const pic = _avatarUrl(key);
   if (pic) return '<img class="cv-av cv-av-img" src="' + esc(pic) + '" alt="" title="' + esc(name || '') + '"' + w + '>';
   return '<span class="cv-av"' + w + '>' + esc((name || '?').charAt(0).toUpperCase()) + '</span>';
@@ -94336,8 +94309,9 @@ function _cvApplyFolds() {
   const t = document.getElementById('cv-side-toggle');
   if (t) {
     t.setAttribute('aria-expanded', f._side ? 'false' : 'true');
-    t.innerHTML = f._side ? '&#xBB;' : '&#xAB;';
+    if (!t.innerHTML.trim()) t.innerHTML = _icon('panel-left');
     t.title = f._side ? 'Show the sidebar' : 'Collapse the sidebar';
+    t.setAttribute('aria-label', t.title);
   }
 }
 function _cvSetFold(key, shut) {
@@ -94567,7 +94541,7 @@ function _cvSqChip(op, label, shown) {
   const on = !!v;
   return '<button type="button" class="cv-sq-chip' + (on ? ' on' : '') + (_cvSq.menu === op ? ' open' : '') + '" data-op="' + op + '" onmousedown="event.preventDefault()" onclick="'
     + (on ? '_cvSqSetTok(this.dataset.op, \'\')' : '_cvSq.menu = _cvSq.menu === this.dataset.op ? null : this.dataset.op; _cvSqRender()')
-    + '" aria-pressed="' + on + '">' + esc(on ? label + ': ' + (shown ? shown(v) : v) + ' ×' : label + ' ' + _icon('chevron-down')) + '</button>';
+    + '" aria-pressed="' + on + '">' + (on ? esc(label + ': ' + (shown ? shown(v) : v)) + ' ×' : esc(label) + ' ' + _icon('chevron-down')) + '</button>';
 }
 function _cvSqRender() {
   const pan = _cvSqPanel(); if (!pan || pan.hidden) return;

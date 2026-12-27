@@ -5066,8 +5066,6 @@
     border-top: 1px solid var(--border); }
   .focus-actions .btn { min-height: 44px; flex: 1 1 auto; }
   @media (max-width: 600px) { .focus-actions .btn { flex: 1 1 40%; } .focus-title { font-size: var(--fs-3xl); } }
-  .msg-mode-btn { font-size:var(--fs-md); padding:var(--space-1-5) var(--space-3-5); border:1px solid var(--border); background:transparent; color:var(--dim); border-radius:var(--radius-lg); cursor:pointer; min-height:40px; }
-  .msg-mode-btn.active { border-color:var(--accent); color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); font-weight:600; }
   .tr-theme { border:1px solid var(--border); border-radius:var(--radius-xl); margin-bottom:var(--space-2); overflow:hidden; }
   .tr-theme-h { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2-5) var(--space-3); cursor:pointer; flex-wrap:wrap; }
   .tr-theme-h:hover { background:var(--card); }
@@ -5763,16 +5761,11 @@
      One shared class so the two surfaces cannot drift apart. Measured at 19px
      tall in WebKit before this existed — well under the 44px touch minimum, on
      the control that is now the primary way to read history on a phone. */
-  .msg-kind-chip {
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: var(--fs-xs); font-weight: 600; white-space: nowrap;
-    padding: var(--space-1) var(--space-2-5); min-height: 26px; border-radius: var(--radius-2xl); cursor: pointer;
-  }
+  .msg-kind-chip { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; cursor: pointer; font-family: var(--font-ui); }
   @media (max-width: 600px) {
     /* 44px tall AND 44px of tappable width, so a short label like "All" is
        still a full target rather than a sliver. */
-    .msg-kind-chip { min-height: 44px; min-width: 44px; padding: var(--space-1) var(--space-2-5);
-                     font-size: var(--fs-sm); border-radius: var(--radius-3xl); flex: 0 0 auto; }
+    .msg-kind-chip { min-width: 44px; }
   }
   .board-view-chip {
     display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap;
@@ -9032,7 +9025,7 @@ body.light .bd-answer-head { color: var(--orange); }
      menu (Select / Collapse), the id into "Copy MSG-n", the menu button sits
      in the header's corner, and the green "direct" chip (the normal path) is
      dropped the way the confirmed submit chip already is. */
-  #peek-messages-list { padding: var(--space-1-5) !important; gap: var(--space-1-5) !important; }
+  #peek-messages-list { padding: var(--space-1-5) !important; }
   #peek-messages-list .pm-row { padding: var(--space-2) var(--space-2-5) !important; display: block !important; }
   #peek-messages-list .pm-row .msg-caret,
   #peek-messages-list .pm-row .msg-id-badge,
@@ -9407,12 +9400,11 @@ body.light #fc-container { color-scheme: light; }
 
 /* ── Messages: conversations (channels, people, workers) ───────────────── */
 #cv-side { width:248px; flex:0 0 248px; display:flex; flex-direction:column; min-height:0;
-  overflow-y:auto; border-right:1px solid var(--border); background:var(--card);
+  overflow-y:auto; border-right:1px solid var(--border); background:var(--bg);
   padding:var(--space-3) var(--space-2) calc(var(--space-3) + env(safe-area-inset-bottom)); gap:var(--space-0-5); }
 .cv-side-head { display:flex; align-items:center; padding:var(--space-0-5) var(--space-2) var(--space-2); }
-.cv-side-title { font-weight:600; font-size:var(--fs-3xl); }
+.cv-side-title { font-weight:600; font-size:var(--fs-2xl); }
 .cv-new-btn { margin-left:auto; min-width:36px; min-height:36px; padding:0; font-size:var(--fs-xl); }
-.cv-new-btn + .cv-side-toggle { margin-left:var(--space-1); }
 #messages-view.cv-side-folded .cv-new-btn { display:none; }
 .cv-new-list { max-height:min(50vh, 360px); overflow-y:auto; margin-top:var(--space-2); }
 .cv-new-kind { margin-left:auto; color:var(--dim); font-size:var(--fs-2xs); }
@@ -9429,15 +9421,11 @@ body.light #fc-container { color-scheme: light; }
 .cv-search { padding:0 var(--space-1) var(--space-2); }
 .cv-search .input { width:100%; box-sizing:border-box; }
 /* The search panel (app.js _cvSqRender): fixed under the box, wider than the sidebar. */
-.cv-sq { position:fixed; z-index:200; overflow-y:auto; background:var(--card); border:1px solid var(--border);
-  border-radius:var(--radius-lg); box-shadow:var(--shadow-md); padding:var(--space-1-5); box-sizing:border-box; }
+.cv-sq { position:fixed; z-index:200; overflow-y:auto; padding:var(--space-1-5); box-sizing:border-box; }
 .cv-sq[hidden] { display:none; }
 .cv-sq-chips, .cv-sr-bar { display:flex; gap:var(--space-1-5); flex-wrap:nowrap; overflow-x:auto; padding:var(--space-0-5) var(--space-0-5) var(--space-1-5); align-items:center; }
 .cv-sr-bar { padding:var(--space-1) 0 var(--space-2); }
-.cv-sq-chip { flex:0 0 auto; min-height:32px; padding:var(--space-1) var(--space-2-5); border:1px solid var(--border); border-radius:var(--radius-xl);
-  background:var(--card); color:var(--text); font-size:var(--fs-sm); cursor:pointer; white-space:nowrap; }
-.cv-sq-chip:hover, .cv-sq-chip.open { border-color:var(--accent); }
-.cv-sq-chip.on { background:color-mix(in srgb, var(--accent) 10%, transparent); border-color:var(--accent); color:var(--accent); }
+.cv-sq-chip { flex:0 0 auto; display:inline-flex; align-items:center; gap:var(--space-1); cursor:pointer; font-family:var(--font-ui); }
 .cv-sq-sec { font-size:var(--fs-2xs); font-weight:600; letter-spacing:0.06em; text-transform:uppercase; color:var(--dim); padding:var(--space-2) var(--space-2) var(--space-1); }
 .cv-sq-n { font-weight:600; color:var(--dim); margin-left:var(--space-1); letter-spacing:0; }
 .cv-sq-row { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:40px; padding:var(--space-1-5) var(--space-2);
@@ -9469,9 +9457,7 @@ button.cv-sec:hover { color:var(--text); }
 .cv-sec-caret { display:inline-block; width:12px; transition:transform .15s; }
 .cv-sec[aria-expanded="false"] .cv-sec-caret { transform:rotate(-90deg); }
 .cv-nav.cv-folded > :not(.cv-item.active):not(.cv-item.unread) { display:none; }
-.cv-side-toggle { margin-left:auto; min-width:32px; min-height:32px; border:none; background:none;
-  color:var(--dim); font-size:var(--fs-3xl); border-radius:var(--radius-md); cursor:pointer; }
-.cv-side-toggle:hover { color:var(--text); background:color-mix(in srgb, var(--text) 8%, transparent); }
+.btn.cv-side-toggle { margin-left:var(--space-1); }
 /* Folded sidebar: a rail holding only the button that opens it again. */
 @media (min-width: 601px) {
   #messages-view.cv-side-folded #cv-side { width:44px; flex-basis:44px; padding-left:var(--space-1); padding-right:var(--space-1); overflow:hidden; }
@@ -9481,13 +9467,14 @@ button.cv-sec:hover { color:var(--text); }
      side (both were clipped), so they stack. */
   #messages-view.cv-side-folded .cv-side-head { padding:var(--space-0-5) 0 var(--space-2); flex-direction:column; gap:var(--space-1-5); }
   #messages-view.cv-side-folded .cv-me { margin-right:0; }
-  #messages-view.cv-side-folded .cv-side-toggle { margin:0; }
+  #messages-view.cv-side-folded .cv-side-toggle { margin:0; width:36px; }
 }
-.cv-item { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:36px; padding:var(--space-1-5) var(--space-2-5);
-  border:none; background:none; color:var(--text); font-size:var(--fs-lg); text-align:left;
+.cv-item { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:32px; padding:var(--space-1) var(--space-2-5);
+  border:none; background:none; color:var(--text); font-size:var(--fs-md); text-align:left;
   border-radius:var(--radius-md); cursor:pointer; }
-.cv-item:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
-.cv-item.active { background:var(--accent); color:var(--on-accent); }
+.cv-item:hover { background:color-mix(in srgb, var(--text) 6%, transparent); }
+.cv-item.active { background:color-mix(in srgb, var(--text) 10%, transparent); font-weight:600; }
+@media (pointer: coarse) { .cv-item { min-height:44px; } }
 .cv-item.unread .cv-lbl { font-weight:600; }
 .cv-ico { width:20px; flex:0 0 20px; text-align:center; opacity:0.85; }
 .cv-lbl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -9498,7 +9485,7 @@ button.cv-sec:hover { color:var(--text); }
 .cv-dot { width:8px; height:8px; border-radius:var(--radius-round); flex:0 0 8px; background:var(--border); }
 .cv-dot.on { background:var(--green); }
 .cv-av { width:22px; height:22px; flex:0 0 22px; border-radius:var(--radius-round); display:inline-flex;
-  align-items:center; justify-content:center; font-size:var(--fs-xs); font-weight:600; color:var(--text); }
+  align-items:center; justify-content:center; font-size:var(--fs-xs); font-weight:600; background:var(--border); color:var(--text); }
 /* SLACK LAYOUT (owner, 2026-10-11): the view is exactly the screen below its
    own top edge (set by _cvFit), so the sidebar, the posts and the log each
    scroll on their own and the composer stays at the bottom without scrolling
@@ -9518,7 +9505,7 @@ button.cv-sec:hover { color:var(--text); }
   border-bottom:1px solid var(--border); flex-shrink:0; }
 .cv-back { display:none; min-width:44px; min-height:44px; font-size:var(--fs-4xl); }
 .cv-head-main { flex:1; min-width:0; }
-.cv-head-title { font-weight:600; font-size:var(--fs-3xl); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cv-head-title { font-weight:600; font-size:var(--fs-2xl); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cv-head-meta { font-size:var(--fs-sm); color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cv-head-people { display:flex; align-items:center; gap:var(--space-1); font-size:var(--fs-sm); color:var(--dim); }
 .cv-av-img { object-fit:cover; background:var(--border); }
@@ -9582,24 +9569,30 @@ button.cv-sec:hover { color:var(--text); }
 .cv-compose .peek-attach-btn { width:44px; height:44px; justify-content:center; }
 .cv-compose .cv-send-split .send-split-main { border-radius:var(--radius-lg); padding-right:var(--space-3); min-height:44px; }
 .cv-ac { display:none; position:absolute; left:16px; bottom:100%; z-index:50; min-width:220px; max-width:calc(100% - 32px);
-  max-height:240px; overflow-y:auto; background:var(--card); border:1px solid var(--border);
-  border-radius:var(--radius-lg); box-shadow:var(--shadow-md); padding:var(--space-1); }
+  max-height:240px; overflow-y:auto; padding:var(--space-1); }
 .cv-ac.open { display:block; }
 .cv-ac button { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:40px; padding:var(--space-1-5) var(--space-2-5);
   border:none; background:none; color:var(--text); text-align:left; border-radius:var(--radius-md); cursor:pointer; font-size:var(--fs-lg); }
 .cv-ac button.sel, .cv-ac button:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
 .cv-ac small { color:var(--dim); margin-left:auto; }
 .cv-empty { color:var(--dim); font-size:var(--fs-lg); padding:var(--space-6) var(--space-2); text-align:center; }
+/* The message log: one switch, one row of controls, one row of kinds, the rows. */
+#msgs-modes, #msgs-controls, #msgs-kind-filter { display:flex; align-items:center; gap:var(--space-2); margin-bottom:var(--space-2); flex-shrink:0; }
+#msgs-controls { flex-wrap:wrap; }
+#msgs-kind-filter { gap:var(--space-0-5); overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+#msgs-list { display:flex; flex-direction:column; flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+#msgs-pager { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:var(--space-1-5); padding-top:var(--space-2); flex-shrink:0; }
+#msgs-log-pane [hidden] { display:none; }
 #msgs-log-pane { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; padding:var(--space-3) var(--space-4); overflow-y:auto; }
 @media (max-width: 600px) {
   #cv-side { width:100%; flex:1 1 auto; border-right:none; }
   /* Phones already show the list and a conversation one at a time. */
-  .cv-side-toggle { display:none; }
+  #cv-side .cv-side-toggle { display:none; }
   button.cv-sec { min-height:44px; }
   #messages-view.cv-open #cv-side { display:none; }
   #messages-view:not(.cv-open) #cv-pane, #messages-view:not(.cv-open) #msgs-log-pane { display:none !important; }
   .cv-back { display:inline-flex; align-items:center; justify-content:center; }
-  .cv-item { min-height:44px; }
+  .cv-item { min-height:44px; font-size:var(--fs-lg); }
   .cv-head { padding:var(--space-1-5) var(--space-2-5); }
   .cv-posts { padding:var(--space-2) var(--space-2-5); }
   .cv-compose { padding:var(--space-1-5) var(--space-2-5) var(--space-1); }
@@ -9623,11 +9616,10 @@ button.cv-sec:hover { color:var(--text); }
   #msgs-topbar { display:flex; flex-wrap:nowrap; align-items:center; gap:var(--space-1-5); overflow-x:auto; overflow-y:hidden;
     -webkit-overflow-scrolling:touch; scrollbar-width:none; margin:0 calc(var(--space-2-5) * -1) var(--space-2); padding:0 var(--space-2-5) var(--space-0-5); flex-shrink:0; }
   #msgs-topbar::-webkit-scrollbar { display:none; }
-  #msgs-topbar > #msgs-modes, #msgs-topbar > #msgs-controls, #msgs-topbar > #msgs-kind-filter { display:contents !important; }
+  #msgs-topbar > :is(#msgs-modes, #msgs-controls, #msgs-kind-filter):not([hidden]) { display:contents; }
   #msgs-topbar > * , #msgs-topbar > div > * { flex:0 0 auto !important; margin:0 !important; }
   #msgs-topbar .cv-back { font-size:0; min-width:44px; min-height:44px; padding:0 var(--space-3); }
   #msgs-topbar .cv-back::before { content:'\2039'; font-size:var(--fs-4xl); }
-  #msgs-topbar .msg-mode-btn { min-height:44px; white-space:nowrap; }
   #msgs-controls > .search-wrap { flex:0 0 190px !important; width:190px; min-width:0 !important; }
   #msgs-session-filter, #msgs-sender-filter { flex:0 0 auto !important; width:auto; min-width:140px !important; max-width:170px !important; }
   #msgs-date-jump { min-height:44px; }
@@ -11057,7 +11049,7 @@ body.member-limited :is(.owner-only, .fc-addEvent-button, .fc-subscribe-button) 
 	.msgs-scope-head[hidden] { display: none; }
 .msgs-scope-head { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); margin: var(--space-1-5) 0 var(--space-0-5); }
 .msgs-scope-foot { display: flex; justify-content: space-between; gap: var(--space-2, var(--space-2)); }
-#msgs-session-filter.active { border-color: var(--accent) !important; color: var(--accent) !important; }
+#msgs-session-filter.active { background: color-mix(in srgb, var(--text) 10%, transparent); font-weight: 600; }
 @media (max-width: 600px) { .msgs-scope-list .vault-check { min-height: 44px; } }
 .pages-list:has(.pages-empty-box) { border:0; overflow:visible; }
 
@@ -11193,7 +11185,7 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
 .cv-reacts { display:flex; flex-wrap:wrap; gap:var(--space-1); margin-top:var(--space-1); }
 .cv-react { height:24px; padding:0 var(--space-1-5); border:1px solid var(--border); border-radius:var(--radius-xl); background:none;
   color:var(--text); font-size:var(--fs-sm); cursor:pointer; }
-.cv-react.mine { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.cv-react.mine { border-color:var(--dim); background:color-mix(in srgb, var(--text) 10%, transparent); font-weight:600; }
 .cv-thread-line { display:inline-flex; align-items:center; gap:var(--space-1-5); margin-top:var(--space-1); padding:var(--space-0-5) var(--space-1-5);
   border:1px solid transparent; border-radius:var(--radius-md); background:none; color:var(--accent); font-size:var(--fs-sm); font-weight:600; cursor:pointer; }
 .cv-thread-line:hover { border-color:var(--border); background:color-mix(in srgb, var(--text) 5%, transparent); }
@@ -14467,7 +14459,7 @@ body.nav-side :is(.board-page-heading h1, .craft-own .ck h1, .sx-head-title h2, 
   background: var(--bg); color: var(--text); font-size: var(--control-font); font-family: var(--font-ui); outline: none;
 }
 :is(.input, .search-input, .bw-in, .lib-facet, .term-select, .term-input, .map-modal-input, .db-filter, .dict-modal-input, .dict-search, .home-find):focus-visible { border-color: var(--accent); box-shadow: var(--focus-ring); }
-:is(.card-menu, .header-add-menu, .peek-more-menu, .tab-customizer-menu, .explore-menu-popup, .vault-menu, .psp-menu, .nav-history-menu, .draw-menu, .branch-popover, .msgs-scope-pop, .slash-ac) { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); }
+:is(.card-menu, .header-add-menu, .peek-more-menu, .tab-customizer-menu, .explore-menu-popup, .vault-menu, .psp-menu, .nav-history-menu, .draw-menu, .branch-popover, .msgs-scope-pop, .slash-ac, .msg-menu, .cv-sq, .cv-ac) { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); }
 :is(.card-menu-item, .explore-menu-item) { display: flex; align-items: center; gap: var(--space-2-5); min-height: var(--control-height); padding: 0 var(--space-3-5); border: 0; font-size: var(--control-font); color: var(--text); }
 :is(.card-menu-item, .explore-menu-item):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .header-add-menu .card-menu-item { padding: 0 var(--space-3-5); }
@@ -14475,12 +14467,12 @@ body.nav-side .tab-bar-outer { z-index: 92; }
 
 /* 3. FILTERS AND SWITCHES. A filter is quiet text that fills when it is on; a
    switch is one tray with the chosen part raised. Blue is for the one action. */
-:is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter) {
+:is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter, .msg-kind-chip, .cv-sq-chip) {
   min-height: 30px; padding: 0 var(--space-2-5); border: 1px solid transparent; border-radius: var(--radius-md);
   background: none; color: var(--dim); font-size: var(--fs-md); font-weight: 500; white-space: nowrap;
 }
-:is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter):hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
-:is(.sx-pill-btn, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter):is(.active, .on, [aria-pressed="true"], [aria-selected="true"]),
+:is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter, .msg-kind-chip, .cv-sq-chip):hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+:is(.sx-pill-btn, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .tag-filter, .msg-kind-chip, .cv-sq-chip):is(.active, .on, [aria-pressed="true"], [aria-selected="true"]),
 :is(.hk-pill, .cx-filter):is(.on, .active, [aria-pressed="true"], [aria-selected="true"]) {
   background: color-mix(in srgb, var(--text) 10%, transparent); border-color: transparent; color: var(--text); font-weight: 600;
 }
@@ -14493,7 +14485,15 @@ body.nav-side .tab-bar-outer { z-index: 92; }
    ground. A box is for one thing that stands alone. */
 :is(.sq-row, .calls-row, .crm-row, .dict-row) { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; margin: 0; }
 :is(.sq-row, .calls-row, .crm-row, .dict-row, .ob-row, .hk-row, .grp-ov-row):hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
-:is(.crm-row.on, .ob-row.open) { background: color-mix(in srgb, var(--text) 9%, transparent); border-color: var(--border); box-shadow: inset 2px 0 0 var(--accent); }
+/* A message, in Messages, a worker's Messages tab, Message history and a task (app.js _cmdHistItemHTML). */
+.msg-item { display: flex; align-items: flex-start; gap: var(--space-1-5); position: relative; flex-shrink: 0; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); color: var(--text); font-size: var(--fs-lg); cursor: pointer; }
+.msg-item:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.msg-chip { display: inline-block; margin-right: var(--space-1-5); padding: 1px var(--space-1-5); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--dim); font-size: var(--fs-xs); font-weight: 500; }
+.msg-chip.warn { background: color-mix(in srgb, var(--yellow) 10%, transparent); color: var(--yellow); font-weight: 600; }
+.msg-chip.err { background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); font-weight: 600; }
+.msg-item :is(.msg-when, .msg-id-badge) { white-space: nowrap; }
+.msg-when { margin-right: var(--space-1-5); color: var(--dim); font-size: var(--fs-xs); }
+:is(.crm-row.on, .ob-row.open, .msg-item.sel) { background: color-mix(in srgb, var(--text) 9%, transparent); border-color: var(--border); box-shadow: inset 2px 0 0 var(--accent); }
 :is(.hk-sec, .bt-sys, .pol-sec, .mdl-card, .mdl-target, .sx-section, .ob-list-pane, .ob-detail, .grp-ov-rows) { background: var(--bg); }
 
 /* 5. NUMBERS. A strip of figures, hairlines between, no boxes. */
@@ -14547,7 +14547,7 @@ body.nav-side .tab-bar-outer { z-index: 92; }
   /* The worker card's own menu. A menu opened at the pointer (a file link) stays there. */
   .card-menu[id^="menu-"] { position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: auto !important; max-width: none; max-height: 75dvh; overflow-y: auto; border-width: 1px 0 0; border-radius: var(--radius-3xl) var(--radius-3xl) 0 0; padding: var(--space-2) 0 calc(var(--space-2) + env(safe-area-inset-bottom)); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--shade) 45%, transparent); }
   .card-menu[id^="menu-"] .card-menu-item { min-height: 48px; font-size: var(--fs-2xl); }
-  :is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .art-seg button, .tasks-seg button, .db-modes button, .board-view-toggle button, .board-owner-toggle button) { min-height: 44px; }
+  :is(.sx-pill-btn, .hk-pill, .cx-filter, .metrics-modebtn, .conn-scope-btn, .lf-btn, .board-view-chip, .board-quick-filters button, .apps-chips button, .crm-chips button, .sq-filters button, .msg-kind-chip, .cv-sq-chip, .art-seg button, .tasks-seg button, .db-modes button, .board-view-toggle button, .board-owner-toggle button) { min-height: 44px; }
   #craft-view .craft-bar .art-seg { padding: 0; }
   :is(.hk-pills, .cx-filters, .metrics-modebar, .apps-chips, .crm-chips, .sq-filters, .ob-channels, .calls-filters, #email-subtabs) { display: flex; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
 }
@@ -14567,7 +14567,6 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #email-view .conn-scope-btn { color: var(--dim) !important; border-color: transparent !important; background: none !important; }
 #email-view .conn-scope-btn[style*="--on-accent"] { color: var(--text) !important; background: color-mix(in srgb, var(--text) 10%, transparent) !important; font-weight: 600; }
 #email-subtabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.cv-item.active { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font-weight: 600; }
 .search-input, .input, .home-find, .bw-in, .db-filter { background: var(--bg); }
 .ob-channels { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .cx-grid { align-items: start; }

@@ -12,7 +12,7 @@ const slice = (name) => {
     if (src[k] === '{') d++; else if (src[k] === '}' && --d === 0) return src.slice(i, k + 1);
   }
 };
-const chip = new Function('_fmtDur', '_msgQueued', slice('_msgDeliveryChip') + '\nreturn _msgDeliveryChip;')(
+const chip = new Function('_fmtDur', '_msgQueued', slice('_msgChip') + '\n' + slice('_msgDeliveryChip') + '\nreturn _msgDeliveryChip;')(
   (ms) => ms + 'ms', () => false);
 const label = (e) => chip(e).replace(/<[^>]+>/g, '');
 

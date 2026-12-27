@@ -2285,15 +2285,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 
 <div id="messages-view" style="display:none;flex-direction:row;flex:1;min-height:0;">
   <style>
-    #messages-view .msg-row { display:flex; align-items:flex-start; gap:var(--space-2-5); padding:var(--space-2) var(--space-3); background:var(--card);
-      border:1px solid var(--border); border-radius:var(--radius-lg); cursor:pointer; transition:border-color .15s; }
-    #messages-view .msg-row:hover { border-color:var(--accent); }
-    #messages-view .msg-main { flex:1; min-width:0; }
-    #messages-view .msg-meta { display:flex; align-items:center; gap:var(--space-2); margin-bottom:var(--space-0-5); flex-wrap:wrap; }
-    #messages-view .msg-sess { font-size:var(--fs-xs); font-weight:600; color:var(--accent); }
-    #messages-view .msg-ts { font-size:var(--fs-xs); color:var(--dim); }
-    #messages-view .msg-tag { font-size:var(--fs-3xs); padding:1px var(--space-1-5); border-radius:var(--radius-sm); background:color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 12%, transparent); color:var(--dim); }
-    #messages-view .msg-tag.steering { background:color-mix(in srgb, color-mix(in srgb, var(--purple) 88%, var(--shade)) 15%, transparent); color:var(--purple); }
     /* Durable upload queue (AMUX-2317) */
     .upq-badge { display:inline-block; margin-left:var(--space-2); font-size:var(--fs-xs);
       padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-xl); background:color-mix(in srgb, var(--yellow) 16%, transparent);
@@ -2303,28 +2294,22 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     .upq-badge-link:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
     /* Peek messages multi-select (AMUX-2319) */
     #pm-selbar { display:none; gap:var(--space-2); align-items:center; flex-wrap:wrap;
-      padding:var(--space-2) var(--space-2-5); margin:0 var(--space-2-5) var(--space-1-5); border:1px solid var(--accent);
-      border-radius:var(--radius-lg); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+      padding:var(--space-2) var(--space-2-5); margin:0 var(--space-2-5) var(--space-1-5);
+      border-radius:var(--radius-lg); background:var(--bg-inset); }
     .pm-check { flex:0 0 auto; align-self:flex-start; margin:var(--space-0-5) var(--space-2) 0 0;
       width:18px; height:18px; cursor:pointer; }
     .pm-actions { position:relative; flex:0 0 auto; align-self:center; }
-    .pm-dots { min-width:44px; min-height:44px; font-size:var(--fs-3xl); line-height:1; }
+    .pm-dots { min-width:32px; min-height:32px; padding:0; font-size:var(--fs-3xl); line-height:1; }
+    @media (max-width: 600px), (pointer: coarse) { .pm-dots { min-width:44px; min-height:44px; } }
     /* Multi-select + resend (AMUX-2318) */
     #msgs-selbar { display:none; gap:var(--space-2); align-items:center; flex-wrap:wrap;
-      padding:var(--space-2) var(--space-2-5); margin:var(--space-1-5) 0; border:1px solid var(--accent);
-      border-radius:var(--radius-lg); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+      padding:var(--space-2) var(--space-2-5); margin:0 0 var(--space-2); flex-shrink:0;
+      border-radius:var(--radius-lg); background:var(--bg-inset); }
     .msgs-selcount { font-weight:600; font-size:var(--fs-md); }
     .msgs-sellanes { font-size:var(--fs-sm); color:var(--dim); flex:1; min-width:0;
       overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    #messages-view .msg-check { flex:0 0 auto; align-self:flex-start; margin:var(--space-0-5) var(--space-2) 0 0;
-      width:18px; height:18px; cursor:pointer; }
-    #messages-view .msg-row-sel { background:color-mix(in srgb, var(--accent) 10%, transparent);
-      border-color:var(--accent); }
-    .msg-actions { position:relative; flex:0 0 auto; align-self:flex-start; }
-    .msg-dots { min-width:44px; min-height:44px; font-size:var(--fs-3xl); line-height:1; }
     .msg-menu { display:none; position:absolute; right:0; top:100%; z-index:40;
-      min-width:190px; background:var(--card); border:1px solid var(--border);
-      border-radius:var(--radius-lg); box-shadow:var(--shadow-md); padding:var(--space-1); }
+      min-width:190px; padding:var(--space-1); }
     .msg-menu.open { display:block; }
     .msg-menu button { display:block; width:100%; text-align:left; border:none;
       background:none; color:var(--text); font-size:var(--fs-md); padding:var(--space-2) var(--space-2-5);
@@ -2335,9 +2320,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       .msgs-sellanes { flex-basis:100%; }
       .msg-menu { right:auto; left:0; min-width:170px; }
     }
-    #messages-view .msg-text { font-size:var(--fs-lg); color:var(--text); white-space:pre-wrap; word-break:break-word;
-      line-height:1.45; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-    #messages-view .msg-locate { flex-shrink:0; font-size:var(--fs-xs); padding:var(--space-1) var(--space-2-5); align-self:center; }
   </style>
   <!-- Conversations (conversations.rs): channels are groups, plus direct
        messages with people and one shared thread per worker. The original
@@ -2348,7 +2330,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <input type="file" id="cv-me-file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" onchange="_cvSetAvatar(_cvMeKey(), this.files[0]); this.value=''">
       <button type="button" class="btn btn-text cv-home-btn" id="cv-home-menu" onclick="_cvHomeMenu(event)" aria-haspopup="menu" title="Status, notifications, channels, groups"><span class="cv-side-title">Messages</span><span class="cv-me-name" id="cv-me-name"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <button type="button" class="btn cv-new-btn" id="cv-new-btn" onclick="_cvNewMessage()" aria-label="New message" title="New message"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
-      <button type="button" class="cv-side-toggle" id="cv-side-toggle" onclick="_cvToggleSide()" aria-expanded="true" aria-controls="cv-side" title="Collapse the sidebar">&#xAB;</button>
+      <button type="button" class="btn btn-text side-toggle cv-side-toggle" id="cv-side-toggle" onclick="_cvToggleSide()" aria-expanded="true" aria-controls="cv-side" aria-label="Collapse the sidebar" title="Collapse the sidebar"></button>
     </div>
     <div class="cv-search"><input class="input" id="cv-search" type="search" placeholder="Search messages, people, channels…" autocomplete="off"
       role="combobox" aria-expanded="false" aria-controls="cv-sq" aria-autocomplete="list" title="Search (press / )"
@@ -2451,22 +2433,23 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        that scrolls sideways (owner, 2026-10-21: "only 1 row at bottom and one
        on top"); on wider screens its rows lay out as before. -->
   <div id="msgs-topbar">
-  <div id="msgs-modes" style="display:flex;gap:var(--space-1-5);margin-bottom:var(--space-2-5);flex-shrink:0;">
-    <button class="msg-mode-btn active" id="msgmode-messages" onclick="_msgSetMode('messages')">Messages</button>
-    <button class="msg-mode-btn" id="msgmode-trends" onclick="_msgSetMode('trends')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> Trends</button>
+  <div id="msgs-modes">
+    <div class="tasks-seg" role="group" aria-label="View">
+    <button class="active" aria-pressed="true" id="msgmode-messages" onclick="_msgSetMode('messages')">Messages</button>
+    <button aria-pressed="false" id="msgmode-trends" onclick="_msgSetMode('trends')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> Trends</button>
     <!-- AMUX-4664: Trends can only answer what its theme list already names.
          Ask is the open-ended half: any question, over these same messages. -->
-    <button class="msg-mode-btn" id="msgmode-ask" onclick="_msgSetMode('ask')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask</button>
+    <button aria-pressed="false" id="msgmode-ask" onclick="_msgSetMode('ask')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask</button>
+    </div>
     <select class="input" id="trends-days" onchange="_trendsLoad()" style="display:none;margin-left:auto;width:auto;">
       <option value="7">Last 7 days</option>
       <option value="14">Last 14 days</option>
       <option value="30">Last 30 days</option>
     </select>
   </div>
-  <div id="msgs-controls" style="display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2-5);flex-shrink:0;flex-wrap:wrap;">
+  <div id="msgs-controls">
     <div class="search-wrap" style="flex:1;min-width:180px;">
       <input class="search-input" id="msgs-search" type="text" placeholder="Search messages… (Enter searches ALL history)" autocomplete="off" oninput="if(!this.value&&_msgsDeepQ){_msgsDeepQ='';_messagesLoad(true);}else{_messagesRender()}" onkeydown="if(event.key==='Enter'){event.preventDefault();_msgsDeepQ=this.value.trim();_messagesLoad(true);}">
-      <div id="msgs-selbar" style="display:none;"></div>
     </div>
     <!-- Which workers: several workers and groups, searchable (owner,
          2026-10-25). Opens _msgsScopeOpen; the label says what is picked. -->
@@ -2478,11 +2461,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </select>
     <input type="date" id="msgs-date-jump" class="amux-dp" onchange="_msgsJumpToDate(this.value)" title="Jump to a date" style="font-size:var(--fs-md);padding:var(--space-1) var(--space-2);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);color-scheme:dark;">
   </div>
-  <div id="msgs-kind-filter" style="display:flex;gap:var(--space-1-5);flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin-bottom:var(--space-2-5);flex-shrink:0;align-items:center;">
+  <div id="msgs-kind-filter">
     <button class="btn btn-sm" onclick="_msgsAllSessions=null;_messagesLoad(true)" title="Refresh" style="flex:0 0 auto;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
   </div>
   </div><!-- #msgs-topbar -->
-  <div id="msgs-list" style="overflow-y:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--space-1-5);-webkit-overflow-scrolling:touch;"></div>
+  <div id="msgs-selbar" style="display:none;"></div>
+  <div id="msgs-list"></div>
   <div id="ask-view" style="display:none;overflow-y:auto;flex:1;min-height:0;">
     <div style="display:flex;gap:var(--space-1-5);flex-wrap:wrap;align-items:center;margin-bottom:var(--space-2);">
       <input class="input" id="ask-q" type="text" placeholder="Ask anything about these messages…"
@@ -2505,7 +2489,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="trends-body"><div style="color:var(--dim);padding:var(--space-5);">Loading…</div></div>
   </div>
   <!-- AMUX-4666: pages, not an endless "Load older". -->
-  <div id="msgs-pager" style="flex-shrink:0;padding-top:var(--space-2);display:flex;gap:var(--space-1-5);justify-content:center;align-items:center;flex-wrap:wrap;"></div>
+  <div id="msgs-pager"></div>
   </div>
 </div>
 
@@ -4010,7 +3994,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="peek-ask-answer" style="font-size:var(--fs-lg);line-height:1.5;white-space:pre-wrap;word-break:break-word;margin-top:var(--space-1-5);"></div>
     </div>
     <div id="pm-selbar" style="display:none;"></div>
-    <div id="peek-messages-list" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-2-5);"></div>
+    <div id="peek-messages-list" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;padding:var(--space-2-5);"></div>
   </div>
   <!-- Dictation: speak → clean text. Audio goes to the amux server, which calls
        Gemini; the API key never reaches this page. -->
@@ -4433,7 +4417,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
          fleet where no message carries context sees no control at all rather
          than a row of buttons that select nothing. -->
     <div id="cmd-history-ctx-filter" style="display:flex;gap:var(--space-1-5);flex-wrap:nowrap;overflow-x:auto;align-items:center;scrollbar-width:none;"></div>
-    <div id="cmd-history-list" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-1-5);"></div>
+    <div id="cmd-history-list" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;"></div>
   </div>
 </div>
 

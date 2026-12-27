@@ -113,7 +113,10 @@ test('phone: one toolbar row, full-width message text, no repeated chrome', asyn
   expect(meta).toContain('owner');
   const dots = await rect(first.locator('.pm-dots'));
   expect(dots!.width).toBeGreaterThanOrEqual(44);
-  expect(dots!.y - card!.y, 'menu sits in the header corner').toBeLessThan(8);
+  // Both read at one moment: the header above the panel settles about 0.4 s after load and moves
+  // the whole panel 15 px, so a card measured before that and a menu after it read as a gap.
+  const gap = await first.evaluate((r: Element) => r.querySelector('.pm-dots')!.getBoundingClientRect().y - r.getBoundingClientRect().y);
+  expect(gap, 'menu sits in the header corner').toBeLessThan(8);
 
   // The controls moved into the row menu, and work there.
   await first.locator('.pm-dots').click();
