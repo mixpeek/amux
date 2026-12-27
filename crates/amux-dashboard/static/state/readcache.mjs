@@ -71,6 +71,7 @@ export function createReadCache({store, origin, device = () => true, server = ()
   const meta = new Map(), saving = new Map();
   // What the open screens last read, in memory: a poll is answered from here when the
   // server says "same as before". given: the tag of what the page itself was last handed.
+  let wroteAt = -1;   // when the last change finished: what was read before it may be out of date
   const hot = new Map(), given = new Map(), offered = new Map(), stats = {asked:0, same:0, bytes:0, saved:0};
   function heat(key, m) {
     hot.delete(key); hot.set(key, m);
@@ -184,10 +185,12 @@ export function createReadCache({store, origin, device = () => true, server = ()
       if (r.headers.get('X-Amux-Same')) return {ok:true, tag:tagged(r), bytes:200, tookMs};
       const keep = r.clone(), body = await r.text(), tag = tagged(r) || nameOf(body);
       heat(key, {tag, body, type:r.headers.get('content-type') || ''});
-      if (cacheKey(input, origin, 'GET')) { offered.set(key, now()); void save(key, keep); }
+      if (cacheKey(input, origin, 'GET')) { if (t0 > wroteAt) offered.set(key, now()); void save(key, keep); }
       stats.bytes += body.length;
       return {ok:true, tag, bytes:body.length, tookMs};
     },
+    /** A change was sent. The screen's next read asks amux, so a deleted file is not listed again. */
+    wrote() { wroteAt = now(); offered.clear(); },
     shown: input => given.get(cacheKey(input, origin, 'GET') || ''),
     stats,
     has: async key => { await index(); return meta.get(key) || null; },

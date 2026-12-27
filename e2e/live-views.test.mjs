@@ -55,6 +55,17 @@ test('a refresh that found news is not downloaded a second time by the screen', 
   assert.equal(s.asked.length, n + 1, 'and only once');
 });
 
+test('what was read before a change is never shown after it', async () => {
+  const s = server(); let t = 1000; const c = make(memory(), {now: () => t});
+  await c.read('https://a/api/x', {}, s.ask); await settle(); s.value = 2; t += 10;
+  await c.probe('https://a/api/x', {}, s.ask); t += 10;
+  s.value = 3; c.wrote(); t += 10;
+  assert.deepEqual(await (await c.read('https://a/api/x', {}, s.ask)).json(), {v: 3}, 'a refresh that finished before the change');
+  s.value = 4; let answer; const slow = c.probe('https://a/api/x', {}, async m => { const r = await s.ask(m); await new Promise(ok => { answer = ok; }); return r; });
+  await settle(); t += 10; s.value = 5; c.wrote(); t += 10; answer(); await slow;
+  assert.deepEqual(await (await c.read('https://a/api/x', {}, s.ask)).json(), {v: 5}, 'a refresh the change overtook');
+});
+
 test('an unchanged refresh costs no body, and a server without tags still tells change', async () => {
   const s = server(), c = make(memory());
   const a = await c.probe('https://a/api/x', {}, s.ask), b = await c.probe('https://a/api/x', {}, s.ask);

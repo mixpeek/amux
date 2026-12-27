@@ -107,6 +107,10 @@ test('rules made in the Policies tab change what the server does, for whom they 
     await page.locator('#pol-try-action').selectOption('tool_use');
     await page.getByRole('button', { name: 'Check', exact: true }).last().click();
     await expect(page.locator('#pol-try-out')).toContainText('no-worker-schedules');
+    // The tab keeps itself current; that never takes the question or its answer away.
+    await page.evaluate(() => (window as any)._polRender());
+    await expect(page.locator('#pol-try-out')).toContainText('no-worker-schedules');
+    await expect(page.locator('#pol-try-prim')).toHaveValue('schedules');
 
     // Recently refused shows the refusals above.
     await page.locator('.pol-sec', { hasText: 'Recently refused' }).getByRole('button', { name: 'Refresh' }).click();

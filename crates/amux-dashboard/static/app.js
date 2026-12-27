@@ -7142,7 +7142,13 @@ async function _queueOp(url, options) {
 // Board edits persist before transmission. Transient failures keep the same
 // intent for retry; only a real acknowledgement removes it. A marked local
 // 202 means queued, and callers must not present it as saved or delivered.
-const _origFetch = window.fetch.bind(window);
+const _plainFetch = window.fetch.bind(window);
+const _QUIET_WRITE = /\/api\/(client-debug|presence|interactions)\b/;
+const _origFetch = (input, init) => {
+  const sent = _plainFetch(input, init), method = String(init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || _QUIET_WRITE.test(String(input?.url || input))) return sent;
+  return sent.finally(() => _readCache.wrote());
+};
 // Never queue interactive/ephemeral endpoints: telemetry, speed tests, live
 // terminal keystrokes, uploads (bodies too big for localStorage), login and
 // tunnel flows, and request/response helpers whose answer the UI needs NOW.
@@ -62696,6 +62702,8 @@ function _sxSetGroup(g) {
 function _sxToggleSel(id, on) {
   if (on) _sxSelected.add(id); else _sxSelected.delete(id);
   // The Scheduler page and a worker's Schedules tab can both show the row.
+  // Changed here by hand, so the next render draws the lists again.
+  for (const list of ['sched-list', 'peek-schedules-list']) { const el = document.getElementById(list); if (el) el._sxHtml = null; }
   document.querySelectorAll('.sx-row[data-sched-id="' + CSS.escape(id) + '"]').forEach(row => row.classList.toggle('selected', on));
   _sxRenderBulk();
 }
@@ -62896,6 +62904,7 @@ function renderScheduler(opts) {
     }
     // A live refresh that changed nothing here leaves the rows where they are, under a
     // finger or a scroll. Anything else written to the list takes the first row away.
+    if (listEl._sxHtml === undefined) listEl.addEventListener('change', () => { listEl._sxHtml = null; });   // a switch a person moved
     if (listEl._sxHtml !== html || listEl._sxFirst !== listEl.firstElementChild) {
       listEl.innerHTML = html;
       listEl._sxHtml = html; listEl._sxFirst = listEl.firstElementChild;
@@ -104914,6 +104923,7 @@ function _polRender() {
     : rec.map(x => '<div class="pol-rec"><span class="pol-effect pol-' + esc(x.effect === 'rate_limited' ? 'ask' : x.effect) + '">' + esc(x.effect === 'rate_limited' ? 'Rate limited' : _polLabel(_POL_EFFECTS, x.effect)) + '</span>'
       + '<div><div>' + esc(x.actor) + ' · ' + esc(x.action.replace(/_/g, ' ')) + ' · <code>' + esc(x.resource.slice(0, 80)) + '</code></div>'
       + '<div class="pol-why">' + esc(x.rule_id || 'default') + ' · ' + esc(x.rationale) + ' · ' + esc(timeAgo(Date.parse(x.created_at) / 1000)) + '</div></div></div>').join('');
+  const trying = document.getElementById('pol-try-sec');   // someone's question and its answer stay through a refresh
   root.innerHTML =
     '<section class="pol-sec"><div class="pol-row">'
     + '<label>When no rule matches <select class="input" id="pol-default" onchange="_polSet(\'default_effect\',this.value)">'
@@ -104924,7 +104934,7 @@ function _polRender() {
     + '<section class="pol-sec"><h3>Your rules <span class="pol-count">' + p.rules.length + '</span></h3>'
     + (rules || '<div class="pol-empty">No rules yet. Everything follows the always-on rules and the default above.</div>') + '</section>'
     + '<section class="pol-sec"><h3>Always on</h3>' + _POL_BUILTINS.map(b => '<div class="pol-builtin"><div class="pol-sentence">' + esc(b[0]) + '</div><div class="pol-why">' + esc(b[1]) + '</div></div>').join('') + '</section>'
-    + '<section class="pol-sec"><h3>Try a request</h3><div class="pol-try">'
+    + '<section class="pol-sec" id="pol-try-sec"><h3>Try a request</h3><div class="pol-try">'
     + '<select class="input" id="pol-try-who">' + _POL_PRINCIPALS.map(x => '<option value="' + x[0] + '"' + (x[0] === 'worker' ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>'
     + '<input class="input" id="pol-try-actor" placeholder="Worker name">'
     + '<input class="input" id="pol-try-groups" placeholder="Groups (comma separated)">'
@@ -104935,6 +104945,7 @@ function _polRender() {
     + '<section class="pol-sec"><h3>Use cases <button class="btn pol-mini" onclick="_polRunCases()">Run again</button></h3><div id="pol-cases">' + caseHtml + '</div></section>'
     + '<section class="pol-sec"><h3>Recently refused or held <button class="btn pol-mini" onclick="_polLoadReceipts()">Refresh</button></h3>' + recHtml + '</section>'
     + (_pol.path ? '<div class="pol-why pol-path">Saved to ' + esc(_pol.path) + '</div>' : '');
+  if (trying) document.getElementById('pol-try-sec').replaceWith(trying);
 }
 
 function _polSet(k, v) { _pol.policy[k] = v; _polRender(); _polRunCases(); }

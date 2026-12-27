@@ -30,6 +30,8 @@ async function withNotice(page: Page, notices: Record<string, { streak: number; 
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
     const rows = await res.json();
+    // A refresh first asks which rows changed (?index=1): that is not a list.
+    if (!Array.isArray(rows)) return route.fulfill({ response: res, json: rows });
     for (const r of rows) {
       const n = notices[r.id];
       if (n) { r.failure_streak = n.streak; r.failure_notice = n.notice; }
@@ -52,7 +54,7 @@ test('a failing schedule row says which worker was told, or that it was routed t
     [quiet]: { streak: 0, notice: { at, streak: 1, kind: 'first', route: 'worker', worker: 'mixpeek-funnel', signature: 's', error: 'e', suppressed: 0 } },
   });
   await page.evaluate(() => (window as any).switchView('scheduler'));
-  await page.fill('#sched-search', p);
+  await page.fill('#sched-search-slot input', p);
   await page.evaluate(async () => { await (window as any).fetchSchedules(); (window as any).renderScheduler(); });
 
   const row = (id: string) => page.locator(`.sx-row[data-sched-id="${id}"]`);
