@@ -399,6 +399,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
 // Closing a sheet takes its history entry off; the address under it is from before the choice.
 test('filters picked quickly in a sheet stay picked', async ({ page }, info) => {
   test.skip(info.project.name === 'desktop', 'the sheet is a phone\'s');
+  test.setTimeout(120_000); // 20 picks and 8 s of set waits: a busy runner needs more than the default 30 s
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._pipeEnter === 'function');
