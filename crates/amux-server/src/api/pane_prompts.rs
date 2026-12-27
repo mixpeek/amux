@@ -227,17 +227,11 @@ pub(crate) async fn record(state: &AppState, session: &str, prompt: &str) {
         );
         return;
     }
-    // An isolated lane's lifecycle observation is status only (CLAUDE.md,
-    // "Isolated workers"): its hook may report state, never feed the ledger.
-    if super::board_lifecycle::no_board(session) {
-        tracing::debug!(
-            session,
-            verdict = "pane_prompt_skipped",
-            reason = if super::session_verbs::session_is_isolated(session) { "isolated" } else { "board_unused" },
-            "isolated or board-off lane: lifecycle observation is status only"
-        );
-        return;
-    }
+    // Isolated and board-off lanes are recorded too (owner, 2026-12-27:
+    // "commands sent via terminal get logged in messages too, there should be
+    // no difference"). A message box send to those lanes already gets a
+    // Messages row; one typed in the terminal did not. The row is written with
+    // skip_board below, so it never becomes a card on any lane.
     let prompt: String = prompt.chars().take(MAX_PROMPT_CHARS).collect();
     let mut delivered = recent_deliveries(session);
     delivered.extend(recent_history_texts(state, session));
