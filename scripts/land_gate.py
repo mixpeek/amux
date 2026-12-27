@@ -2733,6 +2733,10 @@ def pool_runners():
         return POOL_RUNNERS
 
 
+# A land that waited this long is put on today's main before a machine takes it (onto_now).
+ONTO_NOW_S = int(os.environ.get("AMUX_LAND_GATE_ONTO_NOW_S", "120"))
+
+
 def release_priority():
     """scripts/release_priority.py, or None where it is not beside this file."""
     try:
@@ -2845,6 +2849,44 @@ def _write_json(path, x):
     os.replace(tmp, path)
 
 
+def onto_now(repo, base, composed):
+    """(base, head, why it cannot land): the change on main as it is now that a machine is free for it.
+
+    A land used to be checked on the main it saw when it joined the line. On 2026-12-27 that was up to six hours old:
+    each machine compiled everything main had changed since, 345 to 530 s against about 70 s for a near base, two spent
+    over an hour showing that main's CRM tests were broken back then, and 7 of 29 waiting changes no longer merged,
+    which each would have learned after its check. Commits are replayed one by one, with their own messages, and no
+    working tree is touched. What this cannot tell is left as it was."""
+    try:
+        sh(["git", "-C", repo, "fetch", "-q", "origin", "main"], timeout=300, check=True)
+        main = git(repo, "rev-parse", "origin/main").strip()
+        if main == base or not is_ancestor(repo, base, main):
+            return base, composed, ""
+        tip = main
+        for c in git(repo, "rev-list", "--reverse", "--first-parent", "%s..%s" % (base, composed)).split():
+            r = sh(["git", "-C", repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base", c + "^", tip, c])
+            out = [l for l in r.stdout.splitlines() if l]
+            if r.returncode == 1:
+                files, conf = sorted(set(out[1:])), regen_conf(repo, main)
+                if files and all(is_generated(f, conf) for f in files):
+                    return base, composed, ""   # amux land renders these again when it lands
+                return main, composed, "it no longer merges with main: " + ", ".join(files[:8])
+            if r.returncode != 0 or not out:
+                raise RuntimeError((r.stderr or "merge-tree said nothing").strip()[-200:])
+            if out[0] == git(repo, "rev-parse", tip + "^{tree}").strip():
+                continue   # main has it already
+            who = git(repo, "show", "-s", "--format=%an%x00%ae%x00%aI%x00%B", c).split("\0", 3)
+            env = dict(os.environ, GIT_AUTHOR_NAME=who[0], GIT_AUTHOR_EMAIL=who[1], GIT_AUTHOR_DATE=who[2])
+            r = subprocess.run(["git", "-C", repo, "commit-tree", out[0], "-p", tip], input=who[3], env=env, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise RuntimeError(r.stderr.strip()[-200:])
+            tip = r.stdout.strip()
+        return main, tip, ""
+    except (RuntimeError, OSError, subprocess.SubprocessError, IndexError) as e:
+        log("verdict=land_pool_onto_now result=unmeasured why=%s lane=%s" % (re.sub(r"\s+", "_", str(e))[:200], lane() or "human"))
+        return base, composed, ""
+
+
 def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None, asked=None):
     """This land's own check: wait for a free runner, run it, return its verdict."""
     d = os.path.join(pool_queue_dir(), "one")
@@ -2886,6 +2928,14 @@ def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
                 print("land gate: waiting for a land runner at place %d (%s), %ds so far" % (place, why, clock() - t0), flush=True)
             sleep(min(5, CI_RUST_POLL_S))
         waited = round(clock() - t0)
+        if waited >= ONTO_NOW_S:
+            was, (base, composed, stale) = base, onto_now(repo, base, composed)
+            log("verdict=land_pool_onto_now result=%s was=%s now=%s waited_s=%d lane=%s" % (
+                "conflict" if stale else "on_main" if base == composed else "same" if base == was else "moved", was[:12], base[:12], waited, lane() or "human"))
+            if stale:
+                return {"verdict": "pool_fail", "failing": [stale], "why": stale, "ci_base": base, "batch": 1, "queue_s": waited, "secs": 0}
+            if base == composed:
+                return {"verdict": "pool_pass", "why": "main has this change already", "ci_base": base, "batch": 1, "queue_s": waited, "secs": 0}
         res = dict((check or pool_check)(repo, base, composed), batch=1, queue_s=waited)
         log("verdict=land_pool_one id=%s result=%s waited_s=%d secs=%s lane=%s" % (
             rid, res["verdict"], waited, res.get("secs", "-"), lane() or "human"))
