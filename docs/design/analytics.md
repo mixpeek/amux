@@ -28,6 +28,15 @@ asked on 2026-12-24 for PostHog's job done inside amux.
 - **Its own address:** Settings > Domains, or Setup. The script is then `https://e.example.com/a.js`.
 - **Feature flags:** groups by property, a percentage, versions and a payload.
 
+## How it is laid out
+
+After PostHog's own screens (owner, 2026-12-26: "mirror posthog ux"), in amux's colors and icons. A
+menu on the left groups the sections; on a narrow screen it is one picker. Every section opens
+with its name, one line about it and its main action. Lists are tables you can search. Web analytics
+shows each number against the period before, and its chart opens as an insight. The insight editor has
+the name and description on top, folding panels on the left and the answer on the right. An event
+opens in place. Sections drawn by `analytics-growth.js` get the same title row from `analytics.js`.
+
 ## Sending events
 
 `/pub/t/a.js` is a small script with no cookies. PostHog's libraries also work with their host set

@@ -67,16 +67,27 @@
   const s = (tag, a, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a || {})) if (v != null) e.setAttribute(k, v); e.append(...kids); return e; };
   const num = n => n == null ? '' : Math.abs(n) >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.abs(n) >= 1e4 ? +(n / 1e3).toFixed(1) + 'K' : (+n.toFixed(2)).toLocaleString();
   const nice = m => { if (m <= 4) return Math.max(1, Math.ceil(m)); const p = 10 ** Math.floor(Math.log10(m)); return [1, 2, 2.5, 5, 10].map(x => x * p).find(x => x >= m); };
+  // A curve through every point that never swings past one (Fritsch and Carlson), so a
+  // smooth line shows no peak that is not in the numbers. One path piece per gap.
+  function curve(P) {
+    const n = P.length, d = [], m = [];
+    for (let i = 0; i < n - 1; i++) d.push((P[i + 1][1] - P[i][1]) / (P[i + 1][0] - P[i][0]));
+    for (let i = 0; i < n; i++) m.push(i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]));
+    return d.map((_, i) => { const k = (P[i + 1][0] - P[i][0]) / 3; return 'C' + [P[i][0] + k, P[i][1] + m[i] * k, P[i + 1][0] - k, P[i + 1][1] - m[i + 1] * k, P[i + 1][0], P[i + 1][1]].map(v => v.toFixed(2)).join(' '); });
+  }
   // Lines or bars over time. series: [{name, data, faint}], labels: one per point.
   // One y axis. Eight series at most: the rest are in the table below the chart.
   function chart(series, labels, o) {
     o = o || {};
     const phone = window.innerWidth < 600, W = phone ? 340 : o.small ? 480 : 760, H = phone ? 210 : o.small ? 230 : 260, L = 44, R = 12, T = 10, B = 26, list = series.slice(0, 8), n = labels.length;
     const all = list.flatMap(x => x.data), sum = (i, sign) => list.reduce((a, x) => a + (Math.sign(x.data[i]) === sign ? x.data[i] : 0), 0), idx = labels.map((_, i) => i);
-    const top = nice(o.stack ? Math.max(1, ...idx.map(i => sum(i, 1))) : Math.max(1, ...all)), low = Math.min(0, ...(o.stack ? idx.map(i => sum(i, -1)) : all)), bottom = low < 0 ? -nice(-low) : 0;
+    let top = nice(o.stack ? Math.max(1, ...idx.map(i => sum(i, 1))) : Math.max(1, ...all)), low = Math.min(0, ...(o.stack ? idx.map(i => sum(i, -1)) : all)), bottom = low < 0 ? -nice(-low) : 0;
+    // `o.fine`: up to five steps on the axis, whole numbers only, and smooth lines.
+    let ticks = bottom < 0 ? [bottom, 0, top] : [0, top / 2, top];
+    if (o.fine && !bottom) { const m = Math.max(1, ...(o.stack ? idx.map(i => sum(i, 1)) : all)), e = 10 ** Math.floor(Math.log10(m / 5)), step = Math.max(1, [1, 2, 5, 10].map(v => v * e).find(v => v * 5 >= m)); top = step * Math.ceil(m / step); ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step); }
     const band = (W - L - R) / Math.max(1, n), x = i => o.bars || o.stack ? L + band * (i + 0.5) : n < 2 ? (L + W - R) / 2 : L + (W - L - R) * i / (n - 1), y = v => T + (H - T - B) * (1 - (v - bottom) / (top - bottom));
     const g = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'ck-chart', role: 'img', 'aria-label': (o.label || 'Chart') + ': ' + list.map(q => q.name).join(', ') });
-    for (const v of bottom < 0 ? [bottom, 0, top] : [0, top / 2, top]) g.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'ck-base' : 'ck-gridline' }), s('text', { x: L - 8, y: y(v) + 4, class: 'ck-tick', 'text-anchor': 'end' }, num(v)));
+    for (const v of ticks) g.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'ck-base' : 'ck-gridline' }), s('text', { x: L - 8, y: y(v) + 4, class: 'ck-tick', 'text-anchor': 'end' }, num(v)));
     const every = Math.ceil(n / Math.floor(W / 100));
     idx.forEach(i => { if (i % every === 0) { const last = i && x(i) > W - 24; g.append(s('text', { x: last ? W : x(i), y: H - 6, class: 'ck-tick', 'text-anchor': last ? 'end' : 'middle' }, labels[i])); } });
     if (o.stack || o.bars) {
@@ -92,8 +103,14 @@
       const cls = 'ck-line ck-l' + ((q.slot == null ? k : q.slot) + 1) + (q.faint ? ' ck-faint' : '');
       // Today is not over, so its stretch is dashed.
       const pts = q.data.map((v, i) => x(i) + ',' + y(v)), open = o.open && !q.faint && n > 2;
-      g.append(s('polyline', { points: (open ? pts.slice(0, -1) : pts).join(' '), class: cls }));
-      if (open) g.append(s('polyline', { points: pts.slice(-2).join(' '), class: cls + ' ck-dash' }));
+      if (o.fine && n > 2) {
+        const c = curve(q.data.map((v, i) => [x(i), y(v)]));
+        g.append(s('path', { d: 'M' + pts[0] + (open ? c.slice(0, -1) : c).join(''), class: cls }));
+        if (open) g.append(s('path', { d: 'M' + pts[n - 2] + c[n - 2], class: cls + ' ck-dash' }));
+      } else {
+        g.append(s('polyline', { points: (open ? pts.slice(0, -1) : pts).join(' '), class: cls }));
+        if (open) g.append(s('polyline', { points: pts.slice(-2).join(' '), class: cls + ' ck-dash' }));
+      }
       if (n === 1) g.append(s('circle', { cx: x(0), cy: y(q.data[0]), r: 4, class: 'ck-s' + (k + 1) }));
     });
     // A note about a moment: a line at its place, and its words in the hover.

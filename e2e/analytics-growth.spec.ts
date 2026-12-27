@@ -56,9 +56,9 @@ test('a tracked visit is followed from its link to the goal', async ({ page, bro
     await page.getByLabel('Split by').selectOption('campaign');
     await expect(page.locator('[data-credit="campaign"] tbody tr', { hasText: 'spring' })).toContainText('100.0%');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing pushes the page sideways').toBe(true);
-    // One picker on a phone, two rows of tabs on a desktop.
-    await expect(page.locator('.ck-sections select')).toHaveCount(phone ? 1 : 0);
-    await expect(page.locator('.ck-sections .ck-tabs')).toHaveCount(phone ? 0 : 2);
+    // One picker on a phone, a side menu on a desktop.
+    await expect(page.locator('.ck-sections select')).toBeVisible({ visible: phone });
+    await expect(page.locator('.an-menu')).toBeVisible({ visible: !phone });
     expect(await page.locator('.ck-tools').evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(phone ? 64 : 120);
     await page.screenshot({ path: info.outputPath('channels.png'), fullPage: true });
 

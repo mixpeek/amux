@@ -74,14 +74,14 @@ test('a site sends events and the owner reads them, saves a funnel and flips a f
   await expect(flag).toContainText('Off');
   expect(await site.evaluate(() => (window as any).amux.flag('new-checkout'))).toBe(false);
   await flag.locator('[role=switch]').click();
-  await expect(flag).toContainText('100% of everyone');
+  await expect(flag.locator('[role=switch]')).toHaveAttribute('aria-checked', 'true');
+  await expect(flag).toContainText('On');
   await site.reload();
   expect(await site.evaluate(() => (window as any).amux.flag('new-checkout'))).toBe(true);
 
   await open(page, 'activity');
   await page.locator('.ck-link', { hasText: 'signed_up' }).first().click();
-  await expect(page.locator('.ck-dialog')).toContainText('pro');
-  await page.keyboard.press('Escape');
+  await expect(page.locator('.an-more:visible')).toContainText('pro');
   await open(page, 'sql');
   await expect(page.locator('.ck-table')).toContainText('signed_up');
   await ctx.close();
