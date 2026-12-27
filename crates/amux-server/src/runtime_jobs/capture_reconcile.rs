@@ -392,6 +392,15 @@ pub(crate) fn capture_cards_total(conn: &Connection, msg: i64) -> rusqlite::Resu
     Ok(ids.len())
 }
 
+/// The open capture cards for `msg`, and how many cards of any status it has. The count only says which of
+/// the open ones a citation covers, and it reads every card's log (249 MB, up to 134 messages in five minutes
+/// on 2026-12-27, 15% of what the server read), so with none open it is 0 and not asked.
+fn capture_cards(conn: &Connection, msg: i64) -> rusqlite::Result<(Vec<bs::IssueRow>, usize)> {
+    let open = capture_cards_for_msg(conn, msg)?;
+    let total = if open.is_empty() { 0 } else { capture_cards_total(conn, msg)? };
+    Ok((open, total))
+}
+
 /// Did this job close `row` for `msg` before? Then it is open now only
 /// because its lane reopened it.
 pub(crate) fn reopened_after_reconcile(row: &bs::IssueRow, msg: i64) -> bool {
@@ -467,7 +476,7 @@ pub(crate) async fn reconcile(
 ) -> Vec<String> {
     let (candidates, total) = match state
         .store
-        .read_async(move |conn| Ok((capture_cards_for_msg(conn, msg)?, capture_cards_total(conn, msg)?)))
+        .read_async(move |conn| Ok(capture_cards(conn, msg)?))
         .await
     {
         Ok(v) => v,
@@ -1173,6 +1182,27 @@ mod tests {
             .collect();
         assert!(plan.iter().any(|p| p.contains("idx_cmd_history_card")), "{plan:?}");
         assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+    }
+
+    /// The count reads every card's log, and only decides between open ones.
+    #[test]
+    fn the_cards_of_a_message_are_counted_only_while_one_is_open() {
+        let conn = crate::db::migrate::test_memdb();
+        let add = |id: &str, status: &str| {
+            conn.execute(
+                "INSERT INTO issues (id, title, status, created, updated, archived, source, creator, type, log) \
+                 VALUES (?1, 't', ?2, 5, 5, 0, 'command', 'command-lifecycle', 'code', '`10:46` command MSG-7: create')",
+                rusqlite::params![id, status],
+            )
+            .unwrap();
+        };
+        add("A-1", "done");
+        assert_eq!(capture_cards_total(&conn, 7).unwrap(), 1);
+        let (open, total) = capture_cards(&conn, 7).unwrap();
+        assert_eq!((open.len(), total), (0, 0), "nothing open, so nothing is counted");
+        add("A-2", "todo");
+        let (open, total) = capture_cards(&conn, 7).unwrap();
+        assert_eq!((open.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), total), (vec!["A-2"], 2), "the closed one counts as part of the split");
     }
 
     fn state() -> (AppState, tempfile::TempDir) {
