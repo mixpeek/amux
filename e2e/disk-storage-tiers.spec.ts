@@ -279,7 +279,7 @@ test('a place covers a new repo by itself, from the Disk tab', async ({page}) =>
   expect(fs.lstatSync(path.join(dev, 'repo-a/.worktrees/old')).isSymbolicLink()).toBe(true);
 });
 
-test('old conversations move one by one, and still read and grow through their path', async ({page, request}) => {
+test('old conversations move one by one, and still read and grow through their path', async ({page}) => {
   test.setTimeout(150_000);
   const proj = path.join(base, 'history/projects/-p');
   fs.mkdirSync(proj, {recursive: true});
@@ -311,10 +311,17 @@ test('old conversations move one by one, and still read and grow through their p
   expect(await page.locator('#tier-places').evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 
   // Changing its days from the page keeps it a place for files.
-  await place.locator('input[type=number]').fill('20');
-  await place.locator('input[type=number]').blur();
-  await expect(page.locator('#toast')).toContainText('Places saved');
-  await expect.poll(async () => (await (await request.get('/api/tiering')).json()).places).toMatchObject([{pattern, idle_days: 20, files: true}]);
+  // A redraw while it is typed, as during a check, keeps it and the unsaved policy.
+  const days = place.locator('input[type=number]');
+  await page.fill('#tier-low', '14');
+  await days.fill('20');
+  await page.evaluate(() => (window as any)._tierPoll());
+  await expect(days).toHaveValue('20');
+  await days.blur();
+  const places = () => page.evaluate(async () => (await (await fetch('/api/tiering')).json()).places);
+  await expect.poll(places, {timeout: 15_000}).toMatchObject([{pattern, idle_days: 20, files: true}]);
+  await expect(days).toHaveValue('20');
+  await expect(page.locator('#tier-low')).toHaveValue('14');
   await place.locator('[data-tier-act="place-remove"]').click();
   await expect(place).toHaveCount(0);
 });

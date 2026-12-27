@@ -82453,21 +82453,25 @@ function _tierStopPolling() {
 }
 
 async function _tierPoll() {
+  // A place's days save when the field is left, and a redraw would drop them: wait for that.
+  const e = document.activeElement;
+  if (e?.closest?.('[data-tier-place]') && e.type === 'number' && e.value !== e.defaultValue) return;
   await _tierLoad();
   _tierRefresh();
 }
 
 function _tierRefresh() {
   const el = document.getElementById('tier-status');
-  // This redraws every 2 s while a check runs; a half-typed place survives it.
-  const was = document.getElementById('tier-place-new');
+  // This redraws every 2 s while a check runs; a half-typed place or policy survives it.
+  const typed = ['tier-place-new', 'tier-recall', 'tier-low', 'tier-target', 'tier-critical']
+    .map(id => document.getElementById(id)).filter(i => i && i.value !== i.defaultValue).map(i => [i.id, i.value]);
   const one = !!document.getElementById('tier-place-files')?.checked;
-  const typed = was?.value || '', focused = !!was && document.activeElement === was, at = was?.selectionStart;
+  const was = document.activeElement, focus = el?.contains(was) && was.tagName === 'INPUT' ? was.id : '', at = focus ? was.selectionStart : null;
   if (el) el.outerHTML = _tierStatusHtml();
-  const now = document.getElementById('tier-place-new');
-  if (now && typed) now.value = typed;
-  if (now && one) document.getElementById('tier-place-files').checked = true;
-  if (now && focused) { now.focus({preventScroll: true}); now.setSelectionRange(at, at); }
+  for (const [id, v] of typed) { const i = document.getElementById(id); if (i) i.value = v; }
+  if (one) { const i = document.getElementById('tier-place-files'); if (i) i.checked = true; }
+  const now = focus && document.getElementById(focus);
+  if (now) { now.focus({preventScroll: true}); if (at !== null) now.setSelectionRange(at, at); }
   _dskDrawn.delete('dsk-tiers');
 }
 
