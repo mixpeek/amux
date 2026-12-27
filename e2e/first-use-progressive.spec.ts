@@ -84,7 +84,7 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
   await expect(page.locator('#tab-board')).toBeVisible();
   await expect(page.locator('#tab-everything')).toBeHidden();
   await expect(page.locator('#tab-home'), 'Intent stays out of every tab too').toBeHidden();
-  await expect(page.locator('#tab-factories'), 'and Factories').toBeHidden();
+  await expect(page.locator('#tab-factories'), 'Factories has no tab').toHaveCount(0);
   await reloadPage(page);
   await expect(page.locator('#tab-board')).toBeVisible({ timeout: 20_000 });
 

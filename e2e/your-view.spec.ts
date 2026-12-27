@@ -53,13 +53,13 @@ test('the view is checked as YAML before it is applied, and a mistake names itse
 });
 
 test('a server set to one view, with no dark mode, opens on it and stays light', async ({ page }, info) => {
-  // What the YAML `view: {home: factories, tabs: [factories, files], dark_mode: false}` writes
-  // (api/env_view.rs a_view_becomes_the_prefs_the_dashboard_reads).
+  // A view saved while Factories was a tab (it left the bar 2026-12-26): it opens on Workers.
   await ownView(page, { home: 'intent', tabs_shown: '["factories","files"]', view_home: 'factories', view_dark_mode: 'off', ui_theme: 'amux-light' });
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('#tab-factories')).toBeVisible();
+  await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#tab-sessions')).toHaveClass(/active/);
+  await expect(page.locator('#tab-factories')).toHaveCount(0);
   await expect(page.locator('#tab-files')).toBeVisible();
   await expect(page.locator('#tab-home')).toBeHidden();
   await expect(page.locator('#tab-board')).toBeHidden();
@@ -86,10 +86,11 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await page.addInitScript(r => localStorage.setItem('amux_factory_root', r), path.join(dir, 'fac'));
     await page.reload();
     await page.waitForFunction(() => (window as any)._homeChoiceSettled && !!(window as any)._AMUX_AUTH_TOKEN);
-    // Factories is out of the presets (owner, 2026-12-17: workers first), and still a view anyone can choose.
-    await page.evaluate(() => (window as any)._viewSave({ home: 'factories', tabs: ['factories'] }));
+    // Factories has no tab (owner, 2026-12-26); its view still opens, under Workers, with the bar there.
+    await page.evaluate(() => (window as any)._viewSave({ home: 'sessions', tabs: ['sessions'] }));
     await page.evaluate(() => (window as any).switchView('factories'));
-    await expect(page.locator('.tab-bar')).toBeHidden();
+    await expect(page.locator('#tab-sessions')).toHaveClass(/active/);
+    await expect(page.locator('#tab-sessions')).toBeVisible();
     // Home shows the outcome as a line a person can follow: five steps, each opening the real part.
     const out = page.locator('.fac-out[data-factory="units"]');
     await expect(out.locator('.fac-st-h')).toHaveText(['Reads', 'Does the work', 'Checks it', 'Asks you', 'Delivers']);
@@ -155,10 +156,10 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await expect(inside).toContainText('Turnover desk');
     await inside.getByRole('button', { name: /reports/ }).click();
     await expect(page.locator('#tab-files')).toBeVisible();
-    await expect(page.locator('#tab-factories'), 'the way back').toBeVisible();
-    await page.locator('#tab-factories').click();
-    await expect(page.locator('.tab-bar')).toBeHidden();
-    expect(await page.evaluate(() => (window as any).eval('[..._tabsShown]'))).toEqual(['factories']);
+    await expect(page.locator('#tab-sessions'), 'the way back').toBeVisible();
+    await page.locator('#tab-sessions').click();
+    await expect(page.locator('#session-view')).toBeVisible();
+    expect(await page.evaluate(() => (window as any).eval('[..._tabsShown]'))).toEqual(['sessions']);
   } finally {
     await cleanup('delete the worker', async () => { await request.delete('/api/sessions/' + encodeURIComponent(w), { headers: auth }); }, info);
   }

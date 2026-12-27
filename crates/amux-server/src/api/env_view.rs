@@ -7,8 +7,8 @@
 //!   level: results             # results | builder | everything; or say home and tabs yourself
 //!   people:                    # who sees another level, by email or name
 //!     sam@example.com: builder
-//!   home: factories            # a tab id, or "app: Acme Property" to open one app
-//!   tabs: [factories, pages]   # the bar, or `all`
+//!   home: sessions             # a tab id, or "app: Acme Property" to open one app
+//!   tabs: [sessions, pages]    # the bar, or `all`
 //!   theme: amux-light
 //!   dark_mode: false           # false removes dark mode for everyone on this server
 //!   name: Acme Property         # the sign-in page and the browser tab
@@ -34,7 +34,7 @@
 //!
 //! It adds no new store. The view is the prefs the dashboard already reads, resources are keys in
 //! the global scope file the Scope tab edits, and a factory is made through the same calls the
-//! Factories tab makes, so a factory from YAML and one from a click are the same thing.
+//! Factories view makes, so a factory from YAML and one from a click are the same thing.
 //!
 //! Verdicts: env_view_applied, env_resource_set, env_factory_created, env_factory_failed.
 
@@ -135,7 +135,7 @@ fn people_prefs(state: &AppState, people: &std::collections::BTreeMap<String, St
     Ok(out)
 }
 
-/// rhythm id -> (label, schedule expression). The Factories tab's list (app.js FACTORY_RHYTHMS).
+/// rhythm id -> (label, schedule expression). The Factories view's list (app.js FACTORY_RHYTHMS).
 const RHYTHMS: &[(&str, &str, &str)] = &[
     ("nightly", "every night", "daily at 2am"),
     ("weekdays", "every weekday morning", "every weekday at 7am"),
@@ -147,7 +147,15 @@ const RHYTHMS: &[(&str, &str, &str)] = &[
 fn tab_id(s: &str) -> Option<String> {
     let t = s.trim().to_ascii_lowercase();
     // The names people see, and the ids the dashboard uses for them.
-    let t = match t.as_str() { "apps" => "pages", "workers" => "sessions", "chat" | "intent" => "home", x => x }.to_string();
+    // Factories and Outputs are no longer tabs (owner, 2026-12-26): a YAML that names one still
+    // applies, on the tab that stands for it (app.js _tabOfView).
+    let t = match t.as_str() {
+        "apps" => "pages",
+        "workers" | "factories" => "sessions",
+        "outputs" | "artifacts" => "files",
+        "chat" | "intent" => "home",
+        x => x,
+    }.to_string();
     (!t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')).then_some(t)
 }
 
@@ -174,8 +182,10 @@ pub(crate) fn view_prefs(v: &ViewSpec) -> Result<Vec<(&'static str, String)>, St
         None => {}
         Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("all") => out.push(("home", "fleet".into())),
         Some(Value::Array(a)) => {
-            let ids = a.iter().map(|x| x.as_str().and_then(tab_id).filter(|t| tab_exists(t))
-                .ok_or_else(|| format!("view.tabs: {x} is not a tab's name, such as factories or files"))).collect::<Result<Vec<_>, _>>()?;
+            let mut ids = a.iter().map(|x| x.as_str().and_then(tab_id).filter(|t| tab_exists(t))
+                .ok_or_else(|| format!("view.tabs: {x} is not a tab's name, such as workers or files"))).collect::<Result<Vec<_>, _>>()?;
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|t| seen.insert(t.clone()));
             if ids.is_empty() { return Err("view.tabs: name at least one tab, or the word all".into()); }
             out.push(("home", "intent".into()));
             out.push(("tabs_shown", json!(ids).to_string()));
@@ -819,7 +829,10 @@ mod tests {
         let g = |k: &str| p.iter().find(|x| x.0 == k).map(|x| x.1.as_str());
         assert_eq!(g("view_home"), Some("app:Acme Property"));
         assert_eq!(g("home"), Some("intent"), "a list of tabs is the short bar");
-        assert_eq!(g("tabs_shown"), Some(r#"["factories","pages","files"]"#), "Apps is the tab people see; pages is its id");
+        assert_eq!(g("tabs_shown"), Some(r#"["sessions","pages","files"]"#), "Apps is the tab people see; pages is its id");
+        assert_eq!(view_prefs(&view("home: factories\ntabs: [factories, workers, outputs, files]")).unwrap(),
+            vec![("view_home", "sessions".to_string()), ("home", "intent".into()), ("tabs_shown", r#"["sessions","files"]"#.into())],
+            "a YAML written when Factories and Outputs were tabs still applies, each tab once");
         assert_eq!((g("view_dark_mode"), g("ui_theme")), (Some("off"), Some("amux-light")), "no dark mode means the light theme");
         assert_eq!(view_prefs(&view("tabs: [chat, files]")).unwrap()[1].1, r#"["home","files"]"#, "Intent shows where the view asks for it");
         assert_eq!(view_prefs(&view("tabs: all")).unwrap(), vec![("home", "fleet".to_string())]);
@@ -834,7 +847,7 @@ mod tests {
         assert_eq!(g("level: results", "tabs_shown").as_deref(), Some(r#"["sessions","board","files"]"#));
         assert_eq!(g("level: Builder", "view_home").as_deref(), Some("sessions"));
         assert_eq!(g("level: everything", "home").as_deref(), Some("fleet"));
-        assert_eq!(g("level: results\ntabs: [factories, files]", "tabs_shown").as_deref(), Some(r#"["factories","files"]"#));
+        assert_eq!(g("level: results\ntabs: [factories, files]", "tabs_shown").as_deref(), Some(r#"["sessions","files"]"#));
         assert!(view_prefs(&view("level: boss")).is_err());
         // Every tab a level shows is one the dashboard has.
         for l in LEVELS { for t in l.2 { assert!(tab_exists(t), "{t}"); } }

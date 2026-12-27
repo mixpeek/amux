@@ -13481,8 +13481,6 @@ textarea.view-yaml.input { width:100%; min-height:46vh; box-sizing:border-box; f
 .tab-cust-view { display:block; width:calc(100% - 2 * var(--space-2)); margin:var(--space-2); min-height:44px; }
 body.view-light-only .theme-choice { display:none !important; }
 body.intent-simple.view-nohome .tab-bar > #tab-home { display:none !important; }
-body.view-solo .tab-bar-outer, body.view-solo .tab-customize-wrap { display:none !important; }
-body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 /* Factories: one place to ask and see results (app.js _facOpen). A rail, a conversation, details. */
 .fac-wrap { max-width:960px; width:100%; margin:0 auto; padding:var(--space-4); box-sizing:border-box; }
 #factories-view { overflow:hidden !important; height:calc(100dvh - var(--fac-top, 120px) - var(--fac-pad, 0px)); flex:none !important; }

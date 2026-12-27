@@ -13263,8 +13263,9 @@ document.addEventListener('click', e => {
 // is the one required (always-visible) tab. The .tab-bar markup precedes this
 // script, so the DOM is ready here; the fallback covers the impossible-empty case.
 // Retired top-level views: orchestration is legacy history. Neither markup nor
-// saved tab order/visibility may recreate a nav button for them.
-const RETIRED_TABS = new Set(['orchestrations', 'chat', 'mdai']);
+// saved tab order/visibility may recreate a nav button for them. Outputs ('artifacts') and
+// Factories left the bar on 2026-12-26 (owner, MSG-169163); see _tabOfView for their links.
+const RETIRED_TABS = new Set(['orchestrations', 'chat', 'mdai', 'artifacts', 'factories']);
 document.querySelectorAll('.tab-bar button[id^="tab-"]').forEach(b => { if (RETIRED_TABS.has(b.id.slice(4))) b.remove(); });
 const ALL_TABS = (function _discoverNavTabs() {
   // Board is HIDEABLE again (owner, 2026-09-26: "board should be hidable"),
@@ -13303,8 +13304,8 @@ let hiddenTabs = (function() {
   // (The owner 2026-09-14: "logs are still off in the screen"). Main tab visibility
   // falls back to this set when localStorage is empty and server-side prefs
   // haven't loaded yet, so anything here is invisible until the user opts in.
-  // Intent and Factories too (owner, 2026-12-17): workers come first. A saved layout keeps its own.
-  return new Set(['metrics','torrents','terminal','home','factories']);
+  // Intent too (owner, 2026-12-17): workers come first. A saved layout keeps its own.
+  return new Set(['metrics','torrents','terminal','home']);
 })();
 
 let tabOrder = (function() {
@@ -16263,7 +16264,7 @@ function _homeSimple(on) {
 // too. Kept on the server (pref tabs_shown), so it follows the person.
 // A brand-new person (nothing saved here or on the server) starts with Workers
 // (owner, 2026-12-17: "create a worker for each employee you have and prompt
-// that worker to do everything"); Intent and Factories join only when added.
+// that worker to do everything"); Intent joins only when added.
 // A saved list is never changed.
 let _tabsShown = new Set((() => { try { const v = localStorage.getItem('amux_tabs_shown'); return v === null ? ['sessions'] : JSON.parse(v || '[]'); } catch (e) { return []; } })());
 function _tabsShownApply() {
@@ -16296,7 +16297,7 @@ function _tabsShowAdd(id) {
 }
 // WORKERS FIRST (owner, 2026-12-17: "the move is to just teach: create a worker for each employee you
 // have and prompt that worker to do everything. lets keep factory and intent hidden in tab view").
-// The short bar always has Workers; Intent and Factories show only when someone adds them.
+// The short bar always has Workers; Intent shows only when someone adds it.
 function _tabVisible(id) {
   if (!document.body.classList.contains('intent-simple')) return true;
   return id === 'sessions' || _tabsShown.has(id);
@@ -16314,7 +16315,7 @@ const VIEW_PRESETS = {
   builder: { label: 'Builder', about: 'Also the apps, schedules and messages behind the work', home: 'sessions', tabs: ['sessions', 'board', 'pages', 'files', 'scheduler', 'messages'] },
   everything: { label: 'Everything', about: 'Every tab, for running amux itself', home: '', tabs: 'all' },
 };
-const VIEW_TABS = ['sessions', 'board', 'pages', 'analytics', 'networking', 'security', 'scheduling', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
+const VIEW_TABS = ['sessions', 'board', 'pages', 'analytics', 'networking', 'security', 'scheduling', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home'];
 let _view = { home: '', darkMode: true, loaded: false, picked: null };
 function _viewFromPrefs(p) {
   _view.home = p.view_home || '';
@@ -16322,12 +16323,9 @@ function _viewFromPrefs(p) {
   _view.loaded = true;
   _viewApply();
 }
-// One tab that is also the home is the whole product: the bar goes away and the factories rail
-// keeps "Customize your view". Intent shows only where the view asks for it.
+// Intent shows only where the view asks for it.
 function _viewApply() {
   const short = document.body.classList.contains('intent-simple');
-  const solo = short && !!_view.home && _tabsShown.size === 1 && _tabsShown.has(_view.home) && _view.home === 'factories' && activeView === 'factories';
-  document.body.classList.toggle('view-solo', solo);
   document.body.classList.toggle('view-nohome', short && !!_view.home && !_tabsShown.has('home'));
   document.body.classList.toggle('view-light-only', !_view.darkMode);
   if (!_view.darkMode && !document.body.classList.contains('light')) themeActivate('amux-light', { local: true });
@@ -16350,8 +16348,9 @@ async function _viewLand() {
     } catch (e) { console.warn('[view] home app not opened', e); }
     return false;
   }
-  if (!document.getElementById('tab-' + _tabOfView(h))) return false;
-  switchView(h);
+  const tab = _tabOfView(h);
+  if (!document.getElementById('tab-' + tab)) return false;
+  switchView(RETIRED_TABS.has(h) ? tab : h);   // a view saved when Factories was a tab lands on Workers
   return true;
 }
 async function _viewSave(v) {
@@ -16427,7 +16426,7 @@ async function _viewToggle(id) {
   // Adding a tab never changes what opens first. Only taking that one away does: a home that left
   // the bar would open a screen with no way back to it.
   const was = _view.home || 'home';
-  const home = s.has(was) ? _view.home : was.startsWith('app:') ? was : (s.has('factories') ? 'factories' : _view.picked[0]);
+  const home = s.has(was) ? _view.home : was.startsWith('app:') ? was : _view.picked[0];
   try { await _viewSave({ home, tabs: _view.picked }); } catch (e) { showToast('Not saved: ' + e.message); return; }
   _viewRender();
   if (!_tabVisible(activeView) && !_view.home.startsWith('app:')) switchView(home); else _viewApply();
@@ -58112,7 +58111,7 @@ const _NAV_SIDE_MIN = 1100;
 function _navPref() { try { return localStorage.getItem('amux_nav') || ''; } catch (e) { console.warn('[nav] storage unreadable', e); return ''; } }
 function _navSideSync() {
   const b = document.body.classList, side = innerWidth >= _NAV_SIDE_MIN && _navPref() !== 'top'
-    && !['embed', 'peek-embed', 'link-viewer', 'view-solo', 'intent-simple'].some(c => b.contains(c));
+    && !['embed', 'peek-embed', 'link-viewer', 'intent-simple'].some(c => b.contains(c));
   const pref = _navPref(), rail = side && (pref === 'rail' || (!pref && (b.contains('tabs-icons') || (innerWidth < 1600 && ['draw', 'map'].includes(activeView)))));
   _navWidthApply(side && !rail);
   if (b.contains('nav-side') === side && b.contains('nav-rail') === rail && document.getElementById('nav-rail-btn')?.innerHTML) return;
@@ -58556,8 +58555,9 @@ function _wsMenu(e) {
   document.addEventListener('click', _wsMenuAway, true);
 }
 // Draw is part of Craft (owner, 2026-12-25): it has no tab of its own, so Craft's stands for it.
-// Its view, its links (#view=draw) and a saved screen on it still open.
-function _tabOfView(view) { return view === 'draw' ? 'craft' : view; }
+// Its view, its links (#view=draw) and a saved screen on it still open. So do Outputs, under Files,
+// and Factories, under Workers: a card's "Open <factory>" button still goes there.
+function _tabOfView(view) { return { draw: 'craft', artifacts: 'files', factories: 'sessions' }[view] || view; }
 function _pageTitleSync(view) {
   const el = document.getElementById('page-title'), tab = document.querySelector('#tab-' + view + ' .tab-lbl');
   if (el) el.textContent = tab ? tab.textContent.trim() : _tabOfView(view) !== view ? _navTabLabel(view) : '';

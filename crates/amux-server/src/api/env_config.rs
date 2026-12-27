@@ -227,7 +227,7 @@ async fn schema() -> Response {
         "applied_now": ["view", "resources", "factories", "groups", "workers", "files",
                         "schedules", "cards", "messages", "worker.prompt",
                         "columns", "global", "skins", "scope"],
-        "view_shape": {"home": "factories (a tab), or \"app: <name>\"", "tabs": ["factories", "apps", "files"], "theme": "amux-light", "dark_mode": false, "name": "shown on the sign-in page", "tagline": "", "color": "#b93f2c"},
+        "view_shape": {"home": "workers (a tab), or \"app: <name>\"", "tabs": ["workers", "apps", "files"], "theme": "amux-light", "dark_mode": false, "name": "shown on the sign-in page", "tagline": "", "color": "#b93f2c"},
         "resources_shape": {"worker_model": "sonnet", "helper_model": "haiku", "card_max_usd": 5, "boxes_usd_per_day": 20},
         "factories_shape": [{"name": "Close", "template": "close", "rhythm": "nightly | weekdays | weekly | monthly | on request", "approvals": "hold | never", "samples": false, "brief": "(instead of a template)"}],
         "files_shape": [{"path": "/abs/path/doc.md", "content": "literal file content"}],

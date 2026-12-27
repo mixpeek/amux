@@ -114,12 +114,17 @@ test('a worker\'s Artifacts tab shows the decks, PDFs and pages in its folder, a
   }
 });
 
-test('the top-level Artifacts tab shows every worker\'s artifacts, each under the deepest worker folder', async ({ page }, info) => {
+test('the Outputs view, which has no tab of its own, shows every worker\'s artifacts, each under the deepest worker folder', async ({ page }, info) => {
   const { dir, name, child, teardown } = await setup(page, info, 'all');
   try {
     await page.evaluate(() => (window as any).switchView('artifacts'));
     await expect(page.locator('#artifacts-view')).toBeVisible();
-    await expect(page.locator('#tab-artifacts')).toHaveClass(/active/);
+    await expect(page.locator('#tab-artifacts')).toHaveCount(0);
+    await expect(page.locator('#tab-files'), 'Files stands for it').toHaveClass(/active/);
+    await page.evaluate(() => (window as any).toggleTabCustomizer());
+    await expect(page.locator('#tab-customizer-menu [data-tab-id="files"]')).toHaveCount(1);
+    await expect(page.locator('#tab-customizer-menu').locator('[data-tab-id="artifacts"], [data-tab-id="factories"]')).toHaveCount(0);
+    await page.evaluate(() => (window as any).closeTabCustomizer());
     const card = (file: string) => page.locator(`#art-main .art-card[data-path="${path.join(dir, file)}"]`);
     await expect(card('builds/one-pager.pdf')).toBeVisible({ timeout: 20000 });
     await expect(card('builds/pitch-deck.pptx')).toBeVisible();
