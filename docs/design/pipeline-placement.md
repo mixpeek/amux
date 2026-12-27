@@ -444,6 +444,41 @@ Checks   Modal, amux-land-runner@7536   waited 40 s for a box, ran 13 min   0.09
 
 Numbers in the sketch are examples.
 
+## A sandbox, whoever runs it
+
+The owner, 2026-12-27: "amux box = sandbox to run steps or the full pipeline and the amux pipelines understands what to run where".
+
+Amux Box is the one layer every step runs in. A step says what it needs: an image, a size, a time limit, and what proves it done. It
+never names a provider. `scripts/amux-box-sandbox.py` holds the contract, and nothing above it knows who is underneath.
+
+| A provider can | Built | Notes |
+|---|---|---|
+| give a price, start, run, save its files, end | `modal`, `docker` (any machine with Docker, here or over ssh) | |
+| all but save | `gcp` (a machine made for the step, deleted after) | |
+| all but save, and has no image | `here` (this machine) | For what only it can do. Never picked by itself, since it is no wall |
+
+- **Picked by arithmetic.** `--place auto` takes the cheapest allowed place that ends in time, from what the stage took before, else the
+  soonest. `--explain` says every way and why, and runs nothing. `AMUX_BOX_PLACES_ALLOWED` is the list, and a worker or group bound to
+  a place goes there and nowhere else.
+- **The same checks for every place.** `amux box prove PLACE` asks a real machine the same questions: exit code and output, a megabyte
+  in, none of our settings inside, a lost connection, put away and taken up again, ended. A place that has not passed is refused, and
+  asked again when its code changes.
+- **The step runs on its own inside.** The command writes to a file in the box and whoever asked reads the file, so a dropped
+  connection is made again where it stopped. No port and no server to keep.
+- **Images are named by what went into them:** the image underneath and the files that name tools and dependencies. A step starts from the
+  nearest saved one: the same tools first, then the fewest files changed.
+- **Pause and resume.** `--workspace NAME` puts a pipeline's files away when a stage ends and starts the next stage from them. Nothing is
+  billed while a stage waits for a person. It belongs to one worker and never becomes an image others start from.
+- **Only main writes a shared image.** `--save-image` takes a commit on origin/main with nothing sent beside it, because every land that
+  starts from it runs what is inside.
+
+**The first line it serves.** On 2026-12-27 changes had waited 328 hours for a runner in 15 hours and were checked for 64. `amux box pool`
+looks at that line, starts a one-check box for each change that waits, up to `--max` and `--usd-day`, and keeps the pool's count equal
+to the machines that are up. A box that gets no check in five minutes ends.
+
+**To build:** a stage's own `place`, `image` and size reaching this layer from the pipeline, its box and cost on the change, GitHub's
+machines and the GKE pool as places, and Kubernetes and AWS for single steps.
+
 ## Images
 
 An image is an artifact (A18, A19): an id, an owner, versions, grants, and the image it was made from.

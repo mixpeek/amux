@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""One job on a bare machine, and the images jobs run in (docs/design/pipeline-placement.md, "One job, one answer").
+"""One step in a sandbox, whoever runs it, and the images steps use (docs/design/pipeline-placement.md, "One job, one answer").
 
     amux box image connect ghcr.io/mixpeek/amux-land-runner[:TAG] [--name land]   add an image, pinned to its digest
     amux box image ls | preload NAME | rm NAME
     amux box job --image land [--dir REPO] [--ref COMMIT] [--size l] [--ttl 40m] [--out PATH]... [--dest DIR]
                  [--volume NAME:/PATH[:rw]] [--env K=V] [--put PATH[:FOLDER]]... [--stage NAME]
-                 [--save-image NAME] -- COMMAND      the machine's files after a pass, kept as an image. Only of a commit on main
+                 [--place NAME|auto [--within SECONDS] [--explain]] [--save-image NAME | --workspace NAME] -- COMMAND      the machine's files after a pass, kept as an image. Only of a commit on main
+    amux box prove PLACE         the checks every place passes before a step may run there
     amux box runner --image land-warm [--count N] [--idle 300]     machines that each take one waiting land check, then end
+    amux box pool [--image land-warm] [--max 4] [--usd-day 10] [--dry-run]     one look at the line: start what it needs
 
 The machine gets the commit, the image and the command. It gets no key, sign-in, setting or worker of ours, and no
 address. The answer is `pass`, `fail` or `unmeasured`: a machine that never started, died or ran out of time answers
@@ -16,6 +18,7 @@ Loaded by scripts/amux-box.py, which it is handed as B: prices, the day's limit,
 every box uses. Verdicts: box_job_started, box_job_done, box_image_connected, box_image_preloaded.
 """
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -119,21 +122,44 @@ def look_up(ref: str, fetch=urllib.request.urlopen) -> dict:
     return {"ref": f"{shown}/{name}", "tag": tag, "digest": top, "bytes": sum(x.get("size", 0) for x in m.get("layers") or [])}
 
 
-def keep_image(B, name, parent, sha, sid, run_s):
+# What an image of built code is good for: the same tools and the same dependencies. A change to anything else is a small
+# step from it; a change to one of these is a different image.
+KEYED = ("rust-toolchain.toml", "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "package.json", "package-lock.json", "requirements.txt", "pyproject.toml", "uv.lock", "go.sum")
+
+
+def contents_key(repo, sha, parent) -> str:
+    """A name for what goes into an image: the image under it, and the files that name its tools and dependencies."""
+    blobs = [git(repo, "rev-parse", "-q", "--verify", f"{sha}:{f}").stdout.decode().strip() for f in KEYED]
+    return hashlib.sha256("\n".join([parent, *blobs]).encode()).hexdigest()[:16]
+
+
+def closest(img, repo, sha):
+    """Of a saved image's versions, the one nearest this commit: the same key first, then the fewest files changed."""
+    def far(v):
+        d = git(repo, "diff", "--name-only", v["commit"], sha)
+        return (v.get("key") != contents_key(repo, sha, img["made_from"]), len(d.stdout.splitlines()) if d.returncode == 0 else 10**6)
+    return min((v for v in img["versions"] if v.get("image_id")), key=far, default=None)
+
+
+def keep_image(B, P, place, name, parent, sha, sid, run_s, key="", owner=""):
     """A finished machine as an image, so that the next one starts where this one ended. It lives in the place that
     made it; a registry holds only its parent. The caller has checked that `sha` is on main: a land reads what is in here."""
-    got = B.modal_call(["freeze", sid], timeout=1800)
+    got = P.save(sid, name)
     digest = "sha256:" + hashlib.sha256(got["image_id"].encode()).hexdigest()
     have, now = images(B), int(time.time())
-    have[name] = {"ref": f"modal/{name}", "tag": "", "digest": digest, "bytes": 0, "made_from": parent, "commit": sha,
-                  "versions": [{"digest": digest, "commit": sha, "at": now, "by": B.env("AMUX_SESSION") or "owner"}] + (have.get(name) or {}).get("versions", [])[:9],
-                  "places": {"modal": {"image_id": got["image_id"], "digest": digest, "at": now, "secs": got["secs"]}}}
+    have[name] = {"ref": f"{place}/{name}", "tag": "", "digest": digest, "bytes": 0, "made_from": parent, "commit": sha, "key": key, "workspace_of": owner,
+                  "versions": [{"digest": digest, "commit": sha, "key": key, "image_id": got["image_id"], "place": place, "at": now, "by": B.env("AMUX_SESSION") or "owner"}] + (have.get(name) or {}).get("versions", [])[:9],
+                  "places": {place: {"image_id": got["image_id"], "digest": digest, "at": now, "secs": got["secs"]}}}
     save_images(B, have)
     B.say(f"verdict=box_image_saved name={name} commit={sha[:12]} built_s={run_s} freeze_s={got['secs']} image={got['image_id']}")
 
 
 def pinned(img) -> str:
     return f"{img['ref']}@{img['digest']}"
+
+
+def sandbox(B):
+    return B.helper("sandbox")
 
 
 def cmd_image(a, B):
@@ -205,7 +231,7 @@ def public_url(repo: str) -> str:
         return ""
 
 
-def source(repo: str, sha: str):
+def source(repo: str, sha: str, work: str):
     """How the exact commit gets there: (command, its stdin). Never the working tree: a job answers for a commit."""
     tree = git(repo, "rev-parse", sha + "^{tree}").stdout.decode().strip()
     base = git(repo, "merge-base", sha, "origin/main").stdout.decode().strip()
@@ -214,13 +240,13 @@ def source(repo: str, sha: str):
         patch = git(repo, "diff", "--binary", "--full-index", base, sha)
         if patch.returncode == 0:
             # The tree is compared, so what ran is the commit named or nothing ran.
-            return (f"set -e; mkdir -p {WORK}; cd {WORK}; cat > /tmp/change.patch; git init -q .; git fetch -q --depth=1 {url} {base}; "
-                    f"git checkout -q FETCH_HEAD; [ ! -s /tmp/change.patch ] || git apply --index --whitespace=nowarn /tmp/change.patch; "
+            return (f"set -e; mkdir -p {work}; cd {work}; cat > {work}.patch; git init -q .; git fetch -q --depth=1 {url} {base}; "
+                    f"git checkout -q FETCH_HEAD; [ ! -s {work}.patch ] || git apply --index --whitespace=nowarn {work}.patch; "
                     f"test \"$(git write-tree)\" = {tree}"), patch.stdout
     tar = git(repo, "archive", "--format=tar", sha)
     if tar.returncode != 0:
         raise SystemExit(f"amux box job: git archive failed: {tar.stderr.decode(errors='replace')[-300:]}")
-    return f"mkdir -p {WORK} && tar -xf - -C {WORK}", tar.stdout
+    return f"mkdir -p {work} && tar -xf - -C {work}", tar.stdout
 
 
 def packed(B, puts: list) -> bytes:
@@ -244,11 +270,11 @@ def packed(B, puts: list) -> bytes:
     return out.getvalue()
 
 
-def script(command: list, env: dict) -> str:
+def script(command: list, env: dict, work: str, mark: str) -> str:
     """The command, with its exit code left where a second look can find it: a machine that dies leaves none."""
     line = command[0] if len(command) == 1 else shlex.join(command)
     exports = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
-    return f"mkdir -p {WORK} && cd {WORK} && rm -f {MARK}\n{exports}( {line}\n) 2>&1\nrc=$?\necho $rc > {MARK}\nexit $rc"
+    return f"mkdir -p {work} && cd {work} && rm -f {mark}\n{exports}( {line}\n) 2>&1\nrc=$?\necho $rc > {mark}\nexit $rc"
 
 
 def verdict(mark: bytes, mark_rc: int, timed_out: bool):
@@ -280,17 +306,7 @@ def unpack(data: bytes, dest: Path) -> int:
     return n
 
 
-def on_job(B, sid, command, stdin=b"", timeout=600, log=None):
-    """Run on the machine. Returns (exit code, output, whether it ran out of time)."""
-    argv = B.modal_python() + [B.modal_helper(), "exec", sid, "--", command]
-    try:
-        r = subprocess.run(argv, input=stdin, stdout=log or subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, b"", True
-    return r.returncode, r.stdout or b"", False
-
-
-def cmd_job(a, B, stdin=b""):
+def cmd_job(a, B, stdin=b"", started=None):
     if not a.command:
         raise SystemExit("amux box job: say what to run after --")
     env = dict(kv.partition("=")[::2] for kv in a.env)
@@ -304,8 +320,9 @@ def cmd_job(a, B, stdin=b""):
     owner = B.slug(a.owner or B.env("AMUX_SESSION"), 50)
     if owner == "unknown":
         raise SystemExit("amux box job: no owner (run it from a worker, or pass --owner)")
-    if a.size not in B.MODAL_SIZES:
-        raise SystemExit(f"amux box job: --size is one of {', '.join(B.MODAL_SIZES)}")
+    sizes = [x for x in a.size.split(",") if x]
+    if not sizes or set(sizes) - set(B.MODAL_SIZES):
+        raise SystemExit(f"amux box job: --size is one of {', '.join(B.MODAL_SIZES)}, or several with commas for amux to choose from")
     vols = []
     for v in a.volume:
         name, path, mode = (v.split(":") + [""])[:3]
@@ -313,20 +330,48 @@ def cmd_job(a, B, stdin=b""):
             raise SystemExit(f"amux box job: --volume {v!r}: NAME:/PATH, or NAME:/PATH:rw to let it write")
         vols.append({"name": name, "path": path, "write": mode == "rw"})
     sha = commit_of(a.dir, a.ref) if a.dir else ""
+    if img.get("workspace_of") and (a.save_image or img["workspace_of"] != owner):
+        raise SystemExit(f"amux box job: {a.image} is {img['workspace_of']}'s unfinished work, which nobody else starts from")
+    if a.workspace:   # a pipeline's own files, put away when a stage ends and taken up by the next: nothing is billed between
+        if a.save_image or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,58}", a.workspace):
+            raise SystemExit("amux box job: --workspace takes a name of lowercase letters, digits, dots and dashes, and goes without --save-image")
+        kept = have.get("ws-" + a.workspace)
+        if kept and kept["workspace_of"] != owner:
+            raise SystemExit(f"amux box job: workspace {a.workspace} belongs to {kept['workspace_of']}")
+        if kept:
+            img, sha = kept, ""   # it has the commit already, and what the last stage did to it
     if a.save_image:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", a.save_image) or a.save_image == a.image:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", a.save_image) or a.save_image.startswith("ws-"):
             raise SystemExit("amux box job: --save-image takes a new name: lowercase letters, digits, dots and dashes")
-        if (have.get(a.save_image) or {}).get("ref", "modal/").split("/")[0] != "modal":
+        if a.save_image in have and not have[a.save_image].get("made_from"):
             raise SystemExit(f"amux box job: {a.save_image} is an image from a registry; pick another name")
         # What is kept here is run by every land that starts from it, so only main may write it.
         if not sha or a.put or git(a.dir, "merge-base", "--is-ancestor", sha, "origin/main").returncode != 0:
             raise SystemExit("amux box job: --save-image needs --dir and a --ref that is on origin/main, with nothing sent beside it")
-    ttl, (cpu, mem) = B.parse_ttl(a.ttl), B.MODAL_SIZES[a.size]
-    q = B.modal_quote(cpu, mem, a.gpu)
-    if a.dry_run:
-        B.say(json.dumps({"dry_run": True, "image": pinned(img), "commit": sha, "cpu": cpu, "memory_mb": mem, "ttl_s": ttl, "quote": q, "volumes": vols}))
+    SB, ttl = sandbox(B), B.parse_ttl(a.ttl)
+    bound = B.bound_place(owner)
+    place, size, rows = a.place or bound or "modal", sizes[0], []
+    if bound and place not in (bound, "auto"):
+        raise SystemExit(f"amux box job: this worker's work runs in {bound} (AMUX_BOX_PLACE on the worker or its group)")
+    if place == "auto" or len(sizes) > 1:
+        needs = {"image"} | ({"gpu"} if a.gpu else set()) | ({"volume"} if vols else set()) | ({"save"} if a.save_image else set())
+        place, size, rows = SB.choose(B, a.stage, needs, sizes, owner, a.within, only=[place] if place != "auto" else sorted(img["places"]) if img.get("made_from") else None)
+    if a.explain:
+        print(json.dumps({"place": place, "size": size, "ways": rows}))
         return 0
-    if not B.day_limit_ok(owner, q, ttl, "modal"):
+    kind, P = SB.enter(B, place)
+    if img.get("made_from") and place not in img["places"]:
+        raise SystemExit(f"amux box job: {a.image} was saved in {', '.join(img['places'])} and is not in {place}; use {img['made_from'].split('@')[0]} there")
+    if not SB.proved(B, place, P):
+        raise SystemExit(f"amux box job: {place} has not passed the checks every place passes. Run: amux box prove {place}")
+    if (a.save_image or a.workspace) and "save" not in P.can:
+        raise SystemExit(f"amux box job: {place} cannot keep a machine's files")
+    cpu, mem = B.MODAL_SIZES[size]
+    q = P.price(size, a.gpu)
+    if a.dry_run:
+        B.say(json.dumps({"dry_run": True, "image": pinned(img), "commit": sha, "place": place, "size": size, "cpu": cpu, "memory_mb": mem, "ttl_s": ttl, "quote": q, "volumes": vols}))
+        return 0
+    if not (P.free and q.get("usd_hour") == 0) and not B.day_limit_ok(owner, q, ttl, kind):
         return 3
     # Being told to stop still ends the machine: a caller's time limit left one running until its own (2026-12-26).
     def stop(sig, _frame):
@@ -335,46 +380,59 @@ def cmd_job(a, B, stdin=b""):
         signal.signal(sig, stop)
     t0 = time.time()
     jid = f"box-job-{B.slug(owner, 24)}-{secrets.token_hex(3)}"
-    st = {"id": jid, "owner": owner, "goal": f"job: {a.stage or a.command[0][:60]}", "check": "", "cwd": os.getcwd(), "provider": "modal",
-          "transport": "modal", "machine": f"modal {cpu} CPU / {mem // 1024} GiB" + (f" / {a.gpu}" if a.gpu else ""), "spot": False, "ttl_s": ttl,
-          "created": int(t0), "expires": int(t0) + ttl, "grants": [], "quote": q, "state": "creating", "bare": True, "project": "", "zone": "modal",
-          "account": "", "job": {"stage": a.stage, "image": a.image, "digest": img["digest"], "commit": sha}}
+    st = {"id": jid, "owner": owner, "goal": f"job: {a.stage or a.command[0][:60]}", "check": "", "cwd": os.getcwd(), "provider": kind,
+          "transport": "modal" if kind == "modal" else "iap", "machine": f"{place} {cpu} CPU / {mem // 1024} GiB" + (f" / {a.gpu}" if a.gpu else ""), "spot": False, "ttl_s": ttl,
+          "created": int(t0), "expires": int(t0) + ttl, "grants": [], "quote": q, "state": "creating", "pid": os.getpid(), "bare": True, "project": getattr(getattr(P, "g", None), "project", ""),
+          "zone": getattr(getattr(P, "g", None), "zone", kind), "account": "", "job": {"stage": a.stage, "place": place, "size": size, "image": a.image, "digest": img["digest"], "commit": sha}}
     B.save(st)
     logs = B.box_dir() / "job-logs"
     logs.mkdir(parents=True, exist_ok=True)
     log = Path(a.log) if a.log else logs / f"{jid}.log"
     answer, why, start_s, run_s, files, sid = "unmeasured", "", None, None, 0, ""
     try:
-        warm = (img["places"].get("modal") or {})
+        warm = img["places"].get(place) or {}
+        near = closest(img, a.dir, sha) if sha and img.get("made_from") else None
+        if near and near.get("place") == place:
+            warm = {"image_id": near["image_id"], "digest": img["digest"]}
+            B.say(f"verdict=box_image_closest image={a.image} built_from={near['commit'][:12]} same_tools={'yes' if near.get('key') == contents_key(a.dir, sha, img['made_from']) else 'no'} n_considered={len(img['versions'])}")
         req = {"id": jid, "ref": pinned(img), "ttl_s": ttl, "cpu": cpu, "memory_mb": mem, "gpu": a.gpu, "volumes": vols,
                "tags": {"amux-box": jid, "owner": owner, "stage": a.stage}}
         if warm.get("digest") == img["digest"]:
             req["image_id"] = warm["image_id"]
-        v = B.modal_call(["job-create"], stdin=json.dumps(req), timeout=1800)
-        sid = v["sandbox_id"]
+        v = P.start(req)
+        sid, work = v["sandbox_id"], v.get("work") or WORK
+        mark = work + ".exit" if v.get("work") else MARK
         st.update({"sandbox_id": sid, "image_id": v["image_id"], "state": "running"})
         B.save(st)
         if sha:
-            put, data = source(a.dir, sha)
-            rc, said, _ = on_job(B, sid, f"( {put} ) 2>&1", stdin=data)
+            put, data = source(a.dir, sha, work)
+            rc, said, _ = P.run(sid, f"( {put} ) 2>&1", stdin=data)
             if rc != 0:
                 raise RuntimeError("the commit did not arrive whole: " + said.decode(errors="replace").strip()[-200:])
         if a.put:
-            rc, said, _ = on_job(B, sid, f"mkdir -p {WORK} && tar -xf - -C {WORK} 2>&1", stdin=packed(B, a.put))
+            rc, said, _ = P.run(sid, f"mkdir -p {work} && tar -xf - -C {work} 2>&1", stdin=packed(B, a.put))
             if rc != 0:
                 raise RuntimeError("the files sent beside it did not arrive whole: " + said.decode(errors="replace").strip()[-200:])
         start_s = round(time.time() - t0, 1)
-        B.say(f"verdict=box_job_started id={jid} stage={a.stage or '-'} image={a.image}@{img['digest'][7:19]} commit={sha[:12] or '-'} start_s={start_s} log={log}")
+        B.say(f"verdict=box_job_started id={jid} stage={a.stage or '-'} place={place} size={size} image={a.image}@{img['digest'][7:19]} commit={sha[:12] or '-'} start_s={start_s} log={log}")
         t1 = time.time()
+        if started:
+            started()
+        SB.launch(P, sid, script(a.command, env, work, mark), work, mark, stdin)
         with open(log, "wb") as f:
-            _, _, late = on_job(B, sid, script(a.command, env), stdin=stdin, timeout=max(60, st["expires"] - int(time.time())), log=f)
+            late, again = SB.follow(P, sid, work, mark, f, time.time() + max(60, st["expires"] - int(time.time())))
+        if again:
+            B.say(f"verdict=box_job_reconnected id={jid} times={again}")
         run_s = round(time.time() - t1, 1)
-        rc, mark, _ = on_job(B, sid, f"cat {MARK}", timeout=120) if not late else (1, b"", True)
-        answer, why = verdict(mark, rc, late)
+        rc, code, _ = P.run(sid, f"cat {mark}", timeout=120) if not late else (1, b"", True)
+        answer, why = verdict(code, rc, late)
         if a.save_image and answer == "pass":
-            keep_image(B, a.save_image, pinned(img), sha, sid, run_s)
+            parent = img.get("made_from") or pinned(img)
+            keep_image(B, P, place, a.save_image, parent, sha, sid, run_s, contents_key(a.dir, sha, parent))
+        if a.workspace and answer != "unmeasured":
+            keep_image(B, P, place, "ws-" + a.workspace, img.get("made_from") or pinned(img), sha or img.get("commit", ""), sid, run_s, owner=owner)
         if a.out and answer != "unmeasured":
-            rc, data, _ = on_job(B, sid, f"cd {WORK} && tar -cf - {' '.join(shlex.quote(o) for o in a.out)}", timeout=900)
+            rc, data, _ = P.run(sid, f"cd {work} && tar -cf - {' '.join(shlex.quote(o) for o in a.out)}", timeout=900)
             if rc == 0:
                 files = unpack(data, Path(a.dest or "."))
             elif answer == "pass":
@@ -385,7 +443,7 @@ def cmd_job(a, B, stdin=b""):
         cleanup = []
         if sid:
             try:
-                B.modal_call(["terminate", sid], timeout=180)
+                P.end(sid)
             except (RuntimeError, subprocess.SubprocessError) as e:
                 cleanup.append(str(e)[-200:])   # its own time limit still ends it
         end = time.time()
@@ -398,7 +456,7 @@ def cmd_job(a, B, stdin=b""):
             f.write(json.dumps(receipt) + "\n")
         st.update({"state": "ended", "receipt": receipt})
         B.save(st)
-    result = {"answer": answer, "why": why, "id": jid, "stage": a.stage, "image": pinned(img), "commit": sha, "start_s": start_s, "run_s": run_s, "usd": usd, "files": files, "log": str(log)}
+    result = {"answer": answer, "why": why, "id": jid, "stage": a.stage, "place": place, "size": size, "image": pinned(img), "commit": sha, "start_s": start_s, "run_s": run_s, "usd": usd, "files": files, "log": str(log)}
     B.say(f"verdict=box_job_done id={jid} answer={answer} start_s={start_s} run_s={run_s} usd={usd} why={why or '-'}")
     print(json.dumps(result))
     return EXIT[answer]
@@ -436,9 +494,97 @@ def registration(name, slug):
     return r.stdout.strip()
 
 
+def alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def our_runners(B, states=("creating", "running")):
+    return [r for r in B.box_records() if (r.get("job") or {}).get("stage") == "land-runner" and r.get("state") in states
+            and r.get("expires", 0) > time.time() and alive(r.get("pid"))]
+
+
+def count_runners(B, line: Path):
+    """Keeps `runners`, which the land gate reads to know how many checks may be out, equal to the machines there are:
+    the standing ones, plus ours that are up. A number somebody else writes there is the new standing number."""
+    line.mkdir(parents=True, exist_ok=True)
+    f, mine = line / "runners", line / "runners.boxes.json"
+    with open(line / ".boxes.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            now = int(f.read_text().strip())
+        except (OSError, ValueError):
+            return None   # nobody runs a pool here
+        try:
+            was = json.loads(mine.read_text())
+        except (OSError, ValueError):
+            was = {}
+        base = was["base"] if was.get("wrote") == now else now
+        n = base + len(our_runners(B, ("running",)))
+        for path, text in ((mine, json.dumps({"base": base, "wrote": n})), (f, f"{n}\n")):
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text)
+            os.replace(tmp, path)
+        return base, n
+
+
+def the_line(B) -> Path:
+    return Path(os.environ.get("AMUX_HOME") or Path.home() / ".amux") / "land-ci" / "pool"
+
+
+def waiting(line: Path) -> list:
+    """The checks nobody has taken yet, oldest first, whose land is still there to hear the answer."""
+    out = []
+    for f in sorted((line / "one").glob("*")):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if not d.get("claimed") and alive(d.get("pid")):
+            out.append(d)
+    return out
+
+
+def cmd_pool(a, B):
+    """Machines only help a line that waits for machines, so this counts the checks that wait for one, and starts no more
+    than that, `--max`, or the day's money allow. Every box ends by itself."""
+    line = the_line(B)
+    count = None if a.dry_run else count_runners(B, line)
+    wait, ours = waiting(line), our_runners(B)
+    free = [r for r in ours if not (B.box_dir() / "job-logs" / f"{r['id']}.log").exists()
+            or b"took_job" not in (B.box_dir() / "job-logs" / f"{r['id']}.log").read_bytes()]
+    day, spent = time.mktime(time.localtime()[:3] + (0,) * 6), 0.0
+    try:
+        for l in (B.box_dir() / "receipts.jsonl").read_text().splitlines()[-4000:]:
+            r = json.loads(l)
+            if r.get("ended", 0) >= day and (r.get("job") or {}).get("stage") == "land-runner":
+                spent += r.get("usd") or 0
+    except (OSError, ValueError):
+        pass
+    each = [r["usd"] for r in map(json.loads, (B.box_dir() / "receipts.jsonl").read_text().splitlines()[-400:]) if (r.get("job") or {}).get("stage") == "land-runner" and r.get("usd")] \
+        if (B.box_dir() / "receipts.jsonl").exists() else []
+    guess = sorted(each)[len(each) // 2] if each else 0.8
+    money = int(max(0, a.usd_day - spent - guess * len(ours)) / guess)
+    n = max(0, min(len(wait) - len(free), a.max - len(ours), money))
+    B.say(f"verdict=box_pool_looked waiting={len(wait)} oldest_min={round((time.time() - wait[0]['at']) / 60) if wait else 0} ours={len(ours)} free={len(free)} "
+          f"runners={count[1] if count else '-'} spent_today={spent:.2f} each={guess:.2f} limit={a.usd_day:.2f} start={n}{' why=money' if not money and wait else ''}")
+    if a.dry_run or not n:
+        return 0
+    logs = B.box_dir() / "job-logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    for _ in range(n):
+        with open(logs / "pool.log", "ab") as f:
+            subprocess.Popen([sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size],
+                             stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+    return 0
+
+
 def cmd_runner(a, B):
     if a.count > 1:   # each is a process of its own, so one that dies takes no other with it
-        me = [sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--size", a.size, "--ttl", a.ttl, "--idle", str(a.idle)]
+        me = [sys.executable, str(Path(B.__file__).resolve()), "runner", "--image", a.image, "--place", a.place, "--size", a.size, "--ttl", a.ttl, "--idle", str(a.idle)]
         kids = [subprocess.Popen(me) for _ in range(min(a.count, 8))]
         return max(k.wait() for k in kids)
     name = f"amux-box-{secrets.token_hex(4)}"
@@ -446,9 +592,26 @@ def cmd_runner(a, B):
     if not img:
         raise SystemExit(f"amux box runner: no image named {a.image}")
     reg = registration(name, "mixpeek/amux")
-    job = argparse.Namespace(image=a.image, dir="", ref="", size=a.size, gpu="", ttl=a.ttl, stage="land-runner", owner="", log="", dest="", out=[],
-                             volume=[], env=[], put=[], dry_run=False, save_image="", command=[RUNNER.replace("IDLE_S", str(max(30, min(a.idle, 1800))))])
-    return cmd_job(job, B, stdin=(reg + "\n").encode())
+    job = argparse.Namespace(image=a.image, dir="", ref="", place=a.place, within=0, explain=False, size=a.size, gpu="", ttl=a.ttl, stage="land-runner", owner="", log="", dest="", out=[],
+                             volume=[], env=[], put=[], dry_run=False, save_image="", workspace="", command=[RUNNER.replace("IDLE_S", str(max(30, min(a.idle, 1800))))])
+    try:
+        return cmd_job(job, B, stdin=(reg + "\n").encode(), started=lambda: count_runners(B, the_line(B)))
+    finally:
+        count_runners(B, the_line(B))
+
+
+def cmd_prove(a, B):
+    have = images(B)
+    name = a.image or next((n for n, i in sorted(have.items()) if not i.get("made_from")), "")
+    if name not in have:
+        raise SystemExit("amux box prove: connect an image first: amux box image connect ghcr.io/ORG/NAME")
+    warm = have[name]["places"].get(a.place) or {}
+    rows = sandbox(B).prove(B, a.place, pinned(have[name]), warm.get("image_id", "") if warm.get("digest") == have[name]["digest"] else "")
+    for what, ok, more in rows:
+        B.say(f"{'ok  ' if ok else 'FAIL'} {what}{'  ' + more if more else ''}")
+    bad = sum(not ok for _, ok, _ in rows)
+    B.say(f"verdict=box_place_{'proved' if not bad else 'not_proved'} place={a.place} checks={len(rows)} failed={bad}")
+    return 1 if bad else 0
 
 
 def main(argv, B):
@@ -465,6 +628,9 @@ def main(argv, B):
     j.add_argument("--image", required=True)
     j.add_argument("--dir", default="", help="a git repository; the job gets --ref of it, never the working tree")
     j.add_argument("--ref", default="HEAD")
+    j.add_argument("--place", default="", help="a name from places.json, a provider (modal, docker, gcp, here), or auto")
+    j.add_argument("--within", type=int, default=0, metavar="SECONDS", help="with auto: the cheapest place that ends in this long, else the soonest")
+    j.add_argument("--explain", action="store_true", help="say where it would run and why, and run nothing")
     j.add_argument("--size", default="m")
     j.add_argument("--gpu", default="")
     j.add_argument("--ttl", default="30m")
@@ -476,13 +642,25 @@ def main(argv, B):
         j.add_argument(f, action="append", default=[])
     j.add_argument("--dry-run", action="store_true")
     j.add_argument("--save-image", default="", help="keep the machine's files after a pass, as an image of this name")
+    j.add_argument("--workspace", default="", help="start where this pipeline's last stage ended, and keep the files for the next")
+    o = sub.add_parser("pool")
+    o.add_argument("--image", default="land-warm")
+    o.add_argument("--place", default="modal")
+    o.add_argument("--size", default="l")
+    o.add_argument("--max", type=int, default=4)
+    o.add_argument("--usd-day", type=float, default=10.0)
+    o.add_argument("--dry-run", action="store_true")
+    v = sub.add_parser("prove")
+    v.add_argument("place")
+    v.add_argument("--image", default="")
     r = sub.add_parser("runner")
     r.add_argument("--image", required=True)
     r.add_argument("--count", type=int, default=1)
+    r.add_argument("--place", default="modal")
     r.add_argument("--size", default="l")
     r.add_argument("--ttl", default="60m")
     r.add_argument("--idle", type=int, default=300, metavar="SECONDS", help="end when no check came in this long")
     cut = argv.index("--") if "--" in argv else len(argv)
     a = p.parse_args(argv[:cut])
     a.command = argv[cut + 1:]
-    return {"image": cmd_image, "job": cmd_job, "runner": cmd_runner}[a.cmd](a, B)
+    return {"image": cmd_image, "job": cmd_job, "runner": cmd_runner, "prove": cmd_prove, "pool": cmd_pool}[a.cmd](a, B)

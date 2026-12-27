@@ -106,6 +106,7 @@ def modal(args, stdin="", timeout=0):
 
 
 B.modal_call = modal
+B.helper("sandbox").proved = lambda *_: True   # scripts/test-box-sandbox.py proves places
 B.modal_python = lambda: ["bash", str(tmp / "exec.sh")]
 B.modal_helper = lambda: "helper"
 J.WORK, J.MARK = str(tmp / "machine"), str(tmp / "mark")
@@ -189,9 +190,64 @@ ok("nor over an image from a registry", "registry" in refused(J.main, ["job", "-
 if main_was:
     git_main("update-ref", "refs/remotes/origin/main", main_was)
 
+# a workspace: put away between stages, taken up by the next, one worker's own
+rc, r, _ = job("echo stage-one > note", "--workspace", "w1", "--size", "s")
+ws = J.images(B).get("ws-w1") or {}
+ok("a stage's files are put away when it ends", rc == 0 and ws.get("workspace_of") == "lane-a", ws)
+calls.clear()
+rc, r, _ = job("true", "--workspace", "w1")
+ok("the next stage starts from them, and sends no commit again", dict(calls)["job-create"].get("image_id") == "im-frozen" and r["commit"] == "", (calls, r))
+ok("nobody else may", "belongs to lane-a" in refused(J.main, ["job", "--image", "img", "--owner", "lane-b", "--workspace", "w1", "--", "true"], B)
+   and "unfinished work" in refused(J.main, ["job", "--image", "ws-w1", "--owner", "lane-b", "--", "true"], B))
+ok("and it never becomes an image others start from", "unfinished work" in refused(J.main, ["job", "--image", "ws-w1", "--dir", str(repo), "--save-image", "warm3", "--", "true"], B))
+
+# an image is named by what went into it, and the nearest one is where a step starts
+(repo / "Cargo.lock").write_text("v1"), g("add", "."), g("commit", "-qm", "lock")
+k1 = J.contents_key(str(repo), "HEAD", "p")
+c1 = git_main("rev-parse", "HEAD")
+(repo / "f").write_text("other"), g("add", "."), g("commit", "-qm", "code")
+ok("a change to the code keeps the key", J.contents_key(str(repo), "HEAD", "p") == k1 and J.contents_key(str(repo), "HEAD", "q") != k1)
+c2 = git_main("rev-parse", "HEAD")
+(repo / "Cargo.lock").write_text("v2"), g("add", "."), g("commit", "-qm", "lock 2")
+k2 = J.contents_key(str(repo), "HEAD", "p")
+ok("a change to its dependencies is another image", k2 != k1)
+v = lambda c, k, i: {"commit": c, "key": k, "image_id": i}
+have = {"made_from": "p", "versions": [v(c1, k1, "old"), v(c2, k1, "near"), {"commit": c2}]}
+ok("the nearest with the same tools is used", J.closest(have, str(repo), c2)["image_id"] == "near")
+have["versions"].append(v(git_main("rev-parse", "HEAD"), k2, "tools"))
+ok("the same tools outrank fewer files", J.closest(have, str(repo), "HEAD")["image_id"] == "tools")
+
+# the line: as many machines as wait for one, never more than the money allows, and an honest count
+import time
+os.environ["AMUX_HOME"] = str(tmp / "ahome")
+line = J.the_line(B)
+(line / "one").mkdir(parents=True)
+for i, d in enumerate([{"pid": os.getpid()}, {"pid": os.getpid()}, {"pid": os.getpid(), "claimed": 1}, {"pid": 2 ** 22 + 1}]):
+    (line / "one" / f"{i}").write_text(json.dumps({"at": time.time() - 600, **d}))
+ok("a check that was taken, or whose land is gone, waits for nobody", len(J.waiting(line)) == 2)
+began, plain = [], subprocess.Popen
+J.subprocess.Popen = lambda argv, **k: began.append(argv)
+look = lambda *x: (began.clear(), cli("pool", *x), len(began))[2]
+ok("no pool on this machine: no count is written", J.count_runners(B, line) is None and not (line / "runners").exists())
+(line / "runners").write_text("2")
+ok("one for each that waits", look() == 2)
+ok("never more than asked for", look("--max", "1") == 1)
+ok("never past the day's money", look("--usd-day", "0.9") == 1 and look("--usd-day", "0") == 0)
+ok("a dry run starts nothing", look("--dry-run") == 0)
+J.subprocess.Popen = plain
+rec = lambda s, pid: B.save({"id": f"box-job-r-{s}{pid}", "owner": "x", "goal": "", "machine": "", "ttl_s": 99, "zone": "", "project": "", "spot": False, "quote": {}, "provider": "modal", "state": s, "pid": pid, "created": 1, "expires": time.time() + 99, "job": {"stage": "land-runner"}})
+rec("running", os.getpid()), rec("running", 2 ** 22 + 1), rec("creating", os.getpid())
+ok("the count is the standing machines and ours that are up", J.count_runners(B, line) == (2, 3) and (line / "runners").read_text() == "3\n")
+ok("asked again it does not grow", J.count_runners(B, line) == (2, 3))
+(line / "runners").write_text("4")
+ok("a number somebody wrote is the new standing number", J.count_runners(B, line) == (4, 5))
+for f in (tmp / "boxes").glob("box-job-r-*.json"):
+    f.unlink()
+ok("a machine that ended is no longer counted", J.count_runners(B, line) == (4, 4))
+
 got = {}
 J.registration = lambda name, slug: got.update(name=name, slug=slug) or "ONE-TIME-REG"
-real, J.cmd_job = J.cmd_job, lambda a, B, stdin=b"": got.update(a=a, stdin=stdin) or 0
+real, J.cmd_job = J.cmd_job, lambda a, B, stdin=b"", started=None: got.update(a=a, stdin=stdin) or 0
 J.main(["runner", "--image", "warm", "--idle", "120"], B)
 J.cmd_job = real
 ok("a runner's registration goes in on stdin and nowhere else", got["stdin"] == b"ONE-TIME-REG\n" and "ONE-TIME" not in json.dumps(vars(got["a"])), got)

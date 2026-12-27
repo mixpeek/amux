@@ -208,8 +208,8 @@ def scope_env() -> dict:
 # own project. Limits (the cap check, idle minutes, labels) still come from the scopes. ──
 WHERE = ("PROJECT", "ZONE", "ACCOUNT", "IMPERSONATE", "NETWORK", "SUBNET", "TAG", "RM_TAGS", "SERVICE_ACCOUNT", "IMAGE",
          "GPU_IMAGE", "SNAPSHOT", "DISK_TYPE", "TAILSCALE_CLIENT_ID", "TAILSCALE_CLIENT_SECRET", "TAILSCALE_TAG")
-WHERE_PREFIX = ("AWS_", "MODAL_", "GKE_")
-NEEDS = {"gcp": ("AMUX_BOX_PROJECT",), "modal": (), "gke": (),
+WHERE_PREFIX = ("AWS_", "MODAL_", "GKE_", "DOCKER_")
+NEEDS = {"gcp": ("AMUX_BOX_PROJECT",), "modal": (), "gke": (), "docker": (), "here": (),
          "aws": ("AMUX_BOX_AWS_ACCOUNT", "AMUX_BOX_AWS_REGION", "AMUX_BOX_AWS_SUBNET", "AMUX_BOX_AWS_SECURITY_GROUP",
                  "AMUX_BOX_AWS_ENDPOINT", "AMUX_BOX_AWS_END_RULE")}
 _PLACE: dict = {}
@@ -279,6 +279,8 @@ def bound_place(lane: str) -> str:
 
 def choose_place(argv: list) -> list:
     """Takes --place out of the command line and applies it, or the worker's, group's or global one."""
+    if argv[:1] in (["job"], ["image"], ["runner"], ["prove"], ["pool"]):
+        return argv   # a step chooses for itself (scripts/amux-box-sandbox.py)
     own = argv.index("--") if "--" in argv else len(argv)
     want, owner, rest, i = "", "", [], 0
     while i < len(argv):
@@ -3391,7 +3393,7 @@ def main(argv=None):
     argv = choose_place(argv)
     if gke_route(argv):
         return gke_helper().main(argv, sys.modules[__name__])
-    if argv[:1] in (["job"], ["image"], ["runner"]):
+    if argv[:1] in (["job"], ["image"], ["runner"], ["prove"], ["pool"]):
         return job_helper().main(argv, sys.modules[__name__])
     p = argparse.ArgumentParser(prog="amux box", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
