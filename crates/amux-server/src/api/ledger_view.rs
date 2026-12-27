@@ -465,6 +465,7 @@ async fn outcomes_route(State(state): State<AppState>, h: HeaderMap, Query(q): Q
         let total = hits.len();
         let page: Vec<Value> = hits.iter().skip(offset).take(limit).map(|o| outcome_json(c, o)).collect();
         Ok(Some(json!({"outcomes": page, "total": total, "next_offset": if offset + limit < total { Some(offset + limit) } else { None },
+            "kinds": outcomes::KINDS.iter().map(|k| (k.0, k.2)).collect::<Vec<_>>(),
             "unread": unread, "measured": true, "n_considered": total})))
     })
     .await;
@@ -620,6 +621,7 @@ pub fn events(c: &Connection, home: &Path, q: &EventsQ, v: &Viewer) -> rusqlite:
     Ok(json!({
         "events": hits.iter().map(|r| words::brief(r, &super::attribution::label)).collect::<Vec<_>>(),
         "next_before": next, "searched_back_to": if ended { since } else { before },
+        "categories": words::CATEGORIES,
         "measured": true, "n_considered": read,
     }))
 }

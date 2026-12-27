@@ -87,6 +87,36 @@ fn a_standing_approval_is_a_rule_and_no_decision_is_no_one() {
     assert_eq!(signoff(&c, &o)["by"], "none");
 }
 
+/// An approval card and the email it approved were two outcomes, the card with no owner.
+#[test]
+fn a_question_to_a_person_is_not_an_outcome_and_still_opens_with_who_asked() {
+    let c = db();
+    for (id, session, kind, asked, creator) in [
+        ("A-1", None, "decision", Some("gtm"), "approval-cards"),
+        ("A-2", None, "decision", None, "harness:scheduler"),
+        ("A-3", None, "task", None, "helper"),
+        ("A-4", Some("gtm"), "decision", None, "gtm"),
+    ] {
+        c.execute("INSERT INTO issues (id, title, status, session, type, requested_by, creator, created, updated, closed_at) VALUES (?1,'t','done',?2,?3,?4,?5,?6,?6,?6)",
+            params![id, session, kind, asked, creator, T / 1000]).unwrap();
+    }
+    let (got, unread) = list(&c, Path::new("/nowhere"), T - 1000, T + 1000, "task");
+    let mut ids: Vec<_> = got.iter().map(|o| (o.id.as_str(), o.who.as_str())).collect();
+    ids.sort();
+    assert_eq!((ids, unread.len()), (vec![("A-3", "worker:helper"), ("A-4", "worker:gtm")], 0));
+    let who = |id: &str| find(&c, Path::new("/nowhere"), id).unwrap().unwrap().who;
+    assert_eq!((who("task:A-1").as_str(), who("task:A-2").as_str()), ("worker:gtm", "system:scheduler"));
+}
+
+#[test]
+fn a_post_is_named_by_its_words_and_its_service() {
+    let draft = r#"{"platform":"linkedin","account":"amux","file":"/m/a.mp4","files":[],"caption":"Hello there","title":null}"#;
+    assert_eq!(post_text(draft), ("Hello there".into(), "Hello there\n\nFile: /m/a.mp4".into()));
+    assert_eq!(post_text("plain words").0, "plain words");
+    let names: Vec<_> = ["linkedin", "youtube", "imessage", "somewhere"].iter().map(|c| channel_name(c)).collect();
+    assert_eq!(names, ["LinkedIn", "YouTube", "iMessage", "Somewhere"]);
+}
+
 #[test]
 fn waiting_lists_old_items_and_leaves_out_expired_ones() {
     let c = db();

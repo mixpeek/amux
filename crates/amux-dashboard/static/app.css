@@ -12747,8 +12747,8 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 #ledger-bar :is([aria-current], [aria-pressed="true"]) { background:var(--bg-inset); border-color:var(--accent); color:var(--accent); }
 .ld-links a.btn { display:inline-flex; align-items:center; gap:var(--space-1); text-decoration:none; }
 #ledger-bar .pol-title { margin-right:var(--space-2); }
-#ledger-bar .input { flex:0 0 auto; width:auto; }
-#ledger-bar .ld-q { flex:1 1 180px; min-width:160px; max-width:340px; }
+#ledger-bar .input { flex:0 1 auto; width:auto; min-width:92px; text-overflow:ellipsis; }
+#ledger-bar .ld-q { flex:1 1 180px; min-width:140px; max-width:340px; }
 #ledger-bar #ld-package { margin-left:auto; }
 .ld-body { flex:1; min-height:0; overflow-y:auto; padding:var(--space-3); }
 .ld-body > * { max-width:1280px; }
@@ -12821,6 +12821,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 /* The action graph (app.js _lg*): the canvas fills the tab, its panel beside it. */
 .ld-body.ld-fill { display:flex; flex-direction:column; overflow:hidden; padding-bottom:0; }
 .ld-fill > * { max-width:none; }
+#ledger-view:has(.ld-fill) { flex:none !important; height:max(420px, calc(100dvh - var(--mv-top, 120px))); }
 .ld-fill .ld-head { flex-shrink:0; }
 .lg { flex:1; min-height:0; display:flex; margin:var(--space-2) calc(-1 * var(--space-3)) 0; border-top:1px solid var(--border); }
 .lg-stage { position:relative; flex:1; min-width:0; min-height:0; }
@@ -12845,6 +12846,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .lg-form { display:flex; gap:var(--space-2); margin-top:var(--space-2); }
 .lg-form .input { flex:1; min-width:0; }
 @media (max-width: 900px) {
+  #ledger-view:has(.ld-fill) { height:auto; }
   .ld-body.ld-fill { overflow-y:auto; }
   .lg { flex:none; flex-direction:column; }
   .lg-stage { flex:none; height:46dvh; }
@@ -12863,6 +12865,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .ld-tv { font-size:var(--fs-2xl); }
   #ledger-bar .btn, .ld-body .btn { min-height:44px; }
   #ledger-bar #ld-package { margin-left:0; }
+  #ledger-bar .input { flex-shrink:0; }
   .ld-row, .ld-split { min-height:44px; }
   .ld-split { grid-template-columns:minmax(0, 2fr) minmax(0, 2fr) 4em; }
   .ld-open { padding-left:var(--space-2); }

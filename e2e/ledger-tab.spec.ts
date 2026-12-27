@@ -61,6 +61,15 @@ test('a finished task can be followed from the Ledger tab to the proof of one st
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await expect(page.locator('#lg-side')).toContainText('Unchanged since it was written', { timeout: 5000 });
     }).toPass({ timeout: 25000 });
+    // A long panel scrolls beside the graph. It used to stretch the graph past the
+    // screen, so on real stories the nodes were drawn below the fold.
+    if ((page.viewportSize()?.width || 0) > 900) {
+      const low = await page.evaluate(() => {
+        document.querySelector('.lg-info')!.insertAdjacentHTML('beforeend', '<div style="height:3000px"></div>');
+        return document.getElementById('lg-canvas')!.getBoundingClientRect().bottom - innerHeight;
+      });
+      expect(low).toBeLessThanOrEqual(1);
+    }
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await expect(page.locator('.ld-steps')).toContainText('created a task');
     // Nothing asked for this through a message, so the story says that is missing.
@@ -101,6 +110,8 @@ test('the first screen counts the work, and says who was looking', async ({ page
   await expect(page.locator('.ld-tile')).toHaveCount(5);
   await expect(page.locator('#ledger-body')).toContainText('Waiting for a person');
   await page.locator('#ledger-bar [data-page="actions"]').click();
+  // The kinds of action are the server's list, with its words.
+  await expect(page.locator('#ld-cat option', { hasText: 'Approvals and decisions' })).toHaveCount(1, { timeout: 15000 });
   // Specs running beside this one fill the first page, so it is searched for.
   await page.locator('#ld-q').fill('looked at the ledger');
   await expect(page.locator('#ledger-body .ld-row', { hasText: 'looked at the ledger' }).first()).toBeVisible({ timeout: 15000 });

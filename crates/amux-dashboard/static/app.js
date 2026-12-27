@@ -105350,12 +105350,7 @@ async function _obBulk(verb, where = 'main') {
 // and a change is shown by the file editor's line diff.
 const _LD_RANGES = [['24', 'Last 24 hours'], ['168', 'Last 7 days'], ['720', 'Last 30 days'], ['2160', 'Last 90 days']];
 const _LD_PAGES = [['', 'Overview'], ['outcomes', 'Outcomes'], ['actions', 'Actions']];
-const _LD_KINDS = [['', 'Every kind'], ['outbound', 'Outside messages'], ['email', 'Emails'], ['social', 'Social posts'], ['crm', 'Sales messages'], ['call', 'Phone calls'],
-  ['publish', 'Published pages'], ['grant', 'Spending requests'], ['capability', 'Permission requests'], ['land', 'Code changes'], ['task', 'Tasks']];
 const _LD_STATES = [['', 'Every state'], ['done', 'Done'], ['waiting', 'Waiting for a person'], ['moving', 'In progress'], ['stopped', 'Stopped'], ['failed', 'Failed']];
-const _LD_CATS = [['', 'Every kind of action'], ['outside', 'Sent outside'], ['decision', 'Approvals and decisions'], ['task', 'Tasks'], ['message', 'Messages'],
-  ['browser', 'Browser and computer'], ['code', 'Code'], ['file', 'Files and documents'], ['schedule', 'Scheduled work'], ['worker', 'Workers'],
-  ['access', 'Access and settings'], ['other', 'Other'], ['check', 'Automatic checks']];
 const _LD_VERDICTS = [['', 'Any result'], ['blocked', 'Stopped'], ['warned', 'Would have been stopped'], ['failed', 'Failed'], ['ok', 'Went through']];
 const _LD_TRUST = [['', 'Any identity'], ['proven', 'Identity proven'], ['named', 'Named, not proven'], ['none', 'Nobody named']];
 const _ld = { page: '', layer: '', range: '24', q: '', kind: '', state: '', cat: '', verdict: '', trust: '', team: '', who: '',
@@ -105455,11 +105450,11 @@ async function _ldLoad(quiet) {
     } else if (_ld.page === 'outcomes') {
       const d = await _ldGet('outcomes', { since_h: _ld.range, kind: _ld.kind, state: _ld.state, team: _ld.team, who: _ld.who, q: _ld.q });
       if (gen !== _ld.gen) return;
-      _ld.outs = d;
+      _ld.outs = d; _ld.kinds = d.kinds; _ldFill();
     } else if (_ld.page === 'actions') {
       const d = await _ldGet('events', _ldActsQ());
       if (gen !== _ld.gen) return;
-      _ld.acts = d;
+      _ld.acts = d; _ld.cats = d.categories; _ldFill();
     } else {
       const [d, o] = await Promise.all([_ldGet('overview', { since_h: _ld.range }), _ldGet('outcomes', { since_h: _ld.range, limit: 8 })]);
       if (gen !== _ld.gen) return;
@@ -105495,7 +105490,18 @@ async function _ldMore() {
 // ── The one row of controls ──────────────────────────────────────────────────
 function _ldPick(id, label, list, value) {
   return '<select class="input input-sm" id="ld-' + id + '" aria-label="' + label + '" onchange="_ldSet(\'' + id + '\',this.value)">'
-    + list.map(o => '<option value="' + o[0] + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>';
+    + _ldOpts(list, value) + '</select>';
+}
+const _ldOpts = (list, value) => list.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
+// The server names the kinds, and sends them with the list they filter.
+const _ldKinds = () => [['', 'Every kind'], ...(_ld.kinds || [])];
+const _ldCats = () => [['', 'Every kind of action'], ...(_ld.cats || [])];
+// The controls are drawn before the first answer, so it fills the two menus.
+function _ldFill() {
+  [['ld-kind', _ldKinds(), _ld.kind], ['ld-cat', _ldCats(), _ld.cat]].forEach(([id, list, value]) => {
+    const s = document.getElementById(id);
+    if (s && s.options.length !== list.length) s.innerHTML = _ldOpts(list, value);
+  });
 }
 function _ldBar() {
   const bar = document.getElementById('ledger-bar');
@@ -105507,8 +105513,8 @@ function _ldBar() {
     + _LD_PAGES.map(p => '<button class="btn btn-sm" data-page="' + p[0] + '" onclick="_ldGo(\'' + p[0] + '\')">' + p[1] + '</button>').join('') + '</div>'
     + (_ld.layer ? '' : '<input class="input input-sm ld-q" id="ld-q" type="search" placeholder="Search who, what or an id" aria-label="Search the ledger" value="' + esc(_ld.q) + '" oninput="_ldQuery(this.value)">'
       + _ldPick('range', 'Time range', _LD_RANGES, _ld.range))
-    + (page === 'outcomes' ? _ldPick('kind', 'Kind of outcome', _LD_KINDS, _ld.kind) + _ldPick('state', 'State', _LD_STATES, _ld.state) : '')
-    + (page === 'actions' ? _ldPick('cat', 'Kind of action', _LD_CATS, _ld.cat) + _ldPick('verdict', 'Result', _LD_VERDICTS, _ld.verdict) + _ldPick('trust', 'Identity', _LD_TRUST, _ld.trust) : '')
+    + (page === 'outcomes' ? _ldPick('kind', 'Kind of outcome', _ldKinds(), _ld.kind) + _ldPick('state', 'State', _LD_STATES, _ld.state) : '')
+    + (page === 'actions' ? _ldPick('cat', 'Kind of action', _ldCats(), _ld.cat) + _ldPick('verdict', 'Result', _LD_VERDICTS, _ld.verdict) + _ldPick('trust', 'Identity', _LD_TRUST, _ld.trust) : '')
     + (_ld.layer.startsWith('o:') ? '<div class="ld-pages" role="group" aria-label="Show as">' + [['graph', 'Graph'], ['list', 'List']].map(v => '<button class="btn btn-sm" aria-pressed="' + (_ld.view === v[0]) + '" onclick="_ldView(\'' + v[0] + '\')">' + v[1] + '</button>').join('') + '</div>' : '')
     + (_ld.layer.startsWith('t:') || (_ld.layer.startsWith('o:') && _ld.view === 'graph') ? '<button class="btn btn-sm" onclick="_lgWhole()">See it all</button><button class="btn btn-sm" onclick="_lgZoom(0.8)" data-repeatable aria-label="Zoom out">' + _icon('minimize-2') + '</button><button class="btn btn-sm" onclick="_lgZoom(1.25)" data-repeatable aria-label="Zoom in">' + _icon('maximize-2') + '</button>'
       + (_lg.d && _lg.d.problems ? '<button class="btn btn-sm" id="lg-problems" aria-pressed="' + _lg.problems + '" onclick="_lgProblems()">' + _icon('octagon-x') + ' Show ' + _ldNum(_lg.d.problems) + (_lg.d.problems === 1 ? ' problem' : ' problems') + '</button>' : '') : '')
@@ -105534,6 +105540,15 @@ async function _ldPackage() {
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
+// The graph fills the screen below the tab's top. A banner above it moves that
+// top, so it is measured again whenever the page changes size.
+function _ldFit() {
+  const view = document.getElementById('ledger-view');
+  if (!view || activeView !== 'ledger') return;
+  const top = Math.max(0, Math.round(view.getBoundingClientRect().top + scrollY)) + 'px';
+  if (view.style.getPropertyValue('--mv-top') !== top) view.style.setProperty('--mv-top', top);
+}
+if (window.ResizeObserver) new ResizeObserver(_ldFit).observe(document.body);
 function _ldRender(loaded) {
   const root = document.getElementById('ledger-body');
   if (!root) return;
@@ -105545,6 +105560,7 @@ function _ldRender(loaded) {
   // The graph keeps its canvas: a redraw of the page would throw away where someone is in it.
   const graph = _ld.layer.startsWith('t:') || (_ld.layer.startsWith('o:') && _ld.view === 'graph');
   root.classList.toggle('ld-fill', graph && !_ld.err);
+  _ldFit();
   if (graph && !_ld.err && data && root.dataset.graph === want && _lgCanvas()) { _lgPaint(); return; }
   root.dataset.graph = graph && !_ld.err && data ? want : '';
   const err = _ld.err ? '<div class="ld-note" role="alert">' + _icon('circle-alert', 'ic-err') + '<span>' + esc(_ld.err) + '</span><button class="btn btn-sm" onclick="_ldLoad()">Try again</button></div>' : '';
@@ -105573,7 +105589,7 @@ function _ldOutRow(o) {
   return '<button class="ld-row" data-go="' + esc('o:' + o.ref) + '" onclick="_ldGo(this.dataset.go)">' + _ldState(o)
     + '<span class="ld-main"><span class="ld-t">' + esc(o.title) + '</span><span class="ld-s">' + _ldWho(o.who_kind, o.who_label) + '<span>' + esc(o.state_label) + '</span>'
     + (o.leaves_amux && o.signoff && o.state !== 'waiting' ? '<span>' + esc(_ldSign(o.signoff)) + '</span>' : '') + '</span></span>'
-    + '<span class="ld-when" title="' + esc(_ldFull(o.at)) + '">' + esc(_ldAgo(o.at)) + (took ? '<br>' + esc(took) : '') + '</span></button>';
+    + '<span class="ld-when" title="' + esc(_ldFull(o.at)) + '">' + (o.state === 'waiting' ? '' : esc(_ldAgo(o.at)) + (took ? '<br>' : '')) + esc(took) + '</span></button>';
 }
 function _ldActRow(e) {
   const ic = { blocked: ['octagon-x', 'ic-err'], warned: ['triangle-alert', 'ic-warn'], failed: ['circle-alert', 'ic-err'] }[e.verdict];

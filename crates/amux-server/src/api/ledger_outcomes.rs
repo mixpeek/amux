@@ -22,18 +22,18 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-/// (key, singular, whether it leaves amux and so should have a person or a rule behind it).
-pub const KINDS: &[(&str, &str, bool)] = &[
-    ("outbound", "Outside message", true),
-    ("email", "Email", true),
-    ("social", "Social post", true),
-    ("crm", "Sales message", true),
-    ("call", "Phone call", true),
-    ("publish", "Published page", true),
-    ("grant", "Spending request", true),
-    ("capability", "Permission request", false),
-    ("land", "Code change", false),
-    ("task", "Task", false),
+/// (key, singular, plural, whether it leaves amux and so should have a person or a rule behind it).
+pub const KINDS: &[(&str, &str, &str, bool)] = &[
+    ("outbound", "Outside message", "Outside messages", true),
+    ("email", "Email", "Emails", true),
+    ("social", "Social post", "Social posts", true),
+    ("crm", "Sales message", "Sales messages", true),
+    ("call", "Phone call", "Phone calls", true),
+    ("publish", "Published page", "Published pages", true),
+    ("grant", "Spending request", "Spending requests", true),
+    ("capability", "Permission request", "Permission requests", false),
+    ("land", "Code change", "Code changes", false),
+    ("task", "Task", "Tasks", false),
 ];
 const PER_KIND: i64 = 1000;
 /// Rows of one request chain read for a story.
@@ -73,7 +73,7 @@ impl Outcome {
         self.finished.unwrap_or(self.started)
     }
     pub fn leaves(&self) -> bool {
-        KINDS.iter().any(|k| k.0 == self.kind && k.2)
+        KINDS.iter().any(|k| k.0 == self.kind && k.3)
     }
     pub fn json(&self, signoff: Value) -> Value {
         json!({
@@ -112,6 +112,28 @@ pub fn clip(s: &str, n: usize) -> String {
 fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// A channel by the name its service uses.
+fn channel_name(id: &str) -> String {
+    use super::connectors::label_of;
+    match id {
+        "imessage" => "iMessage".into(),
+        "hackernews" => "Hacker News".into(),
+        _ => label_of(id).or_else(|| label_of(&format!("google-{id}"))).map(String::from).unwrap_or_else(|| cap(id)),
+    }
+}
+
+/// What a queued post says: its name in a list, and its full text. A draft is
+/// the publish request as JSON; an old one is the caption alone.
+fn post_text(draft: &str) -> (String, String) {
+    let Ok(Value::Object(d)) = serde_json::from_str(draft) else { return (draft.into(), draft.into()) };
+    let s = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let (title, caption) = (s("title"), s("caption"));
+    let files = d.get("files").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).chain([s("file")]);
+    let mut full: Vec<String> = [title.clone(), caption.clone()].into_iter().filter(|t| !t.is_empty()).collect();
+    full.extend(files.filter(|f| !f.is_empty()).map(|f| format!("File: {f}")));
+    (if title.is_empty() { caption } else { title }, full.join("\n\n"))
 }
 
 /// `(state, words)` for an approval card.
@@ -154,7 +176,7 @@ fn outbound(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
             Ok(Outcome {
                 kind: "outbound",
                 id: format!("OUT-{}", r.get::<_, i64>(0)?),
-                title: clip(&format!("{} on {}{}", cap(&action), cap(&channel), if to.is_empty() { String::new() } else { format!(" to {to}") }), 140),
+                title: clip(&format!("{} on {}{}", cap(&action.replace('_', " ")), channel_name(&channel), if to.is_empty() { String::new() } else { format!(" to {to}") }), 140),
                 state: st,
                 state_label: label,
                 who: words::norm(&r.get::<_, String>(1)?),
@@ -260,10 +282,11 @@ fn social(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
                 "held" | "pending" => ("waiting", "Waiting for a person".into()),
                 _ => ("moving", "Queued to post".into()),
             };
+            let (name, text) = post_text(&draft);
             Ok(Outcome {
                 kind: "social",
                 id: r.get::<_, i64>(0)?.to_string(),
-                title: clip(&format!("{} post{}: {draft}", cap(&platform), if account.is_empty() { String::new() } else { format!(" from {account}") }), 140),
+                title: clip(&format!("{} post{}: {name}", channel_name(&platform), if account.is_empty() { String::new() } else { format!(" from {account}") }), 140),
                 state,
                 state_label: label,
                 who: words::norm(&r.get::<_, String>(6)?),
@@ -271,8 +294,8 @@ fn social(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
                 finished: if matches!(state, "done" | "failed" | "stopped") { secs(r.get(8)?) } else { None },
                 decided: secs(r.get(10)?),
                 url: r.get(5)?,
-                proposal: draft.clone(),
-                fin: draft,
+                proposal: text.clone(),
+                fin: text,
                 note: r.get(9)?,
                 decided_in: r.get::<_, Option<String>>(11)?.zip(r.get::<_, Option<String>>(12)?),
                 standing: r.get(13)?,
@@ -358,10 +381,14 @@ fn lands(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
 }
 
 fn tasks(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
+    // A question to a person with no worker on it (an approval card, a failing
+    // schedule) is not work that finished. What it approved is its own outcome,
+    // and the answer is an action, so the list leaves the card out.
     // Two shapes, so the list walks the closed_at index and one id is a lookup.
-    let tail = if p.id.is_some() { "id = ?1" } else { "closed_at BETWEEN ?2 AND ?3 AND status IN ('done','verified') AND ?1 IS NULL" };
+    let tail = if p.id.is_some() { "id = ?1" } else { "closed_at BETWEEN ?2 AND ?3 AND status IN ('done','verified') AND ?1 IS NULL
+        AND NOT (COALESCE(session,'') = '' AND COALESCE(type,'') = 'decision')" };
     let mut st = c.prepare_cached(&format!(
-        "SELECT id, title, status, COALESCE(session,''), created, closed_at, COALESCE(evidence,''), substr(desc, 1, 4000)
+        "SELECT id, title, status, COALESCE(NULLIF(session,''), NULLIF(requested_by,''), creator, ''), created, closed_at, COALESCE(evidence,''), substr(desc, 1, 4000)
            FROM issues WHERE deleted IS NULL AND {tail} ORDER BY closed_at DESC LIMIT ?4"
     ))?;
     let v = st
@@ -381,7 +408,7 @@ fn tasks(c: &Connection, p: Pick) -> rusqlite::Result<Vec<Outcome>> {
                 title: clip(&r.get::<_, String>(1)?, 140),
                 state,
                 state_label: label,
-                who: words::norm(&owner),
+                who: owner.strip_prefix("harness:").map(|h| format!("system:{h}")).unwrap_or_else(|| words::norm(&owner)),
                 started: r.get::<_, i64>(4)? * 1000,
                 finished: r.get::<_, Option<i64>>(5)?.filter(|_| matches!(state, "done" | "stopped")).map(|s| s * 1000),
                 proposal: r.get(7)?,

@@ -466,6 +466,11 @@ pub(crate) fn connector_for_platform(platform: &str) -> &str {
     }
 }
 
+/// How a service writes its own name.
+pub fn label_of(id: &str) -> Option<&'static str> {
+    REGISTRY.iter().find(|p| p.id == id).map(|p| p.label)
+}
+
 /// Social connectors that also post through the amux browser when no API
 /// token is set (api/social_tiktok.rs, social_threads.rs, social_browser.rs),
 /// and the site whose login the publisher's profile must hold.
