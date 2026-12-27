@@ -70,8 +70,9 @@ test('a person in a sequence shows each message they received and will receive, 
   // A refresh while reading keeps the reader's place.
   const body = rec.locator('.cx-dbody');
   // A live event can repaint between two calls, so scroll until it holds.
-  await expect.poll(() => body.evaluate(el => { if (!el.scrollTop) el.scrollTo(0, 160); return el.scrollTop; }), { message: 'the messages scroll' }).toBeGreaterThan(0);
-  const top = await body.evaluate(el => el.scrollTop);
+  // The place is the one that held: read again, it can be the 0 of an element just replaced.
+  let top = 0;
+  await expect.poll(async () => (top = await body.evaluate(el => { if (!el.scrollTop) el.scrollTo(0, 160); return el.scrollTop; })), { message: 'the messages scroll' }).toBeGreaterThan(0);
   await page.evaluate('_crmDrawerRender()');
   expect(await page.locator('#crm-drawer .cx-dbody').evaluate(el => el.scrollTop)).toBe(top);
 

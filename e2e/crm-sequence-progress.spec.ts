@@ -67,8 +67,10 @@ test('a sequence shows each person by step with per-step totals, and opens and c
   // boundingBox() does not wait, and a drawer refresh between the asserts above
   // and this read left it null (CI, 2026-12-23).
   await expect(rec.locator('.crm-prog-wrap')).toBeVisible();
-  const wrap = await rec.locator('.crm-prog-wrap').boundingBox();
-  expect(wrap!.x + wrap!.width).toBeLessThanOrEqual(vw + 1);
+  // A live refresh can replace the table between two calls, and one that is gone has no size.
+  let right = 0;
+  await expect.poll(async () => (right = await rec.locator('.crm-prog-wrap').evaluate(el => el.getBoundingClientRect().right))).toBeGreaterThan(0);
+  expect(right).toBeLessThanOrEqual(vw + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath('sequence-progress.png') });
 
