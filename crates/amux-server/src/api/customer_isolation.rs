@@ -267,6 +267,12 @@ pub fn private_tmp(home: &Path, lane: &str) -> PathBuf {
     home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("tmp")
 }
 
+/// Whether this worker's CLI runs a sandbox inside ours, and so needs what sealed_calls.rs refuses the others. Its settings
+/// file does not say: in `report`, the default, it is written with the sandbox off and handed to nobody.
+fn makes_its_own_sandbox(mode: super::cli_sandbox::Mode, p: &Plan) -> bool {
+    mode == super::cli_sandbox::Mode::Enforce && p.mounts.iter().any(|m| m.path.ends_with(".claude-settings.json"))
+}
+
 fn attachments(home: &Path, lane: &str) -> PathBuf {
     home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("uploads")
 }
@@ -630,7 +636,7 @@ pub fn wrap_with(
                         Ok(exe) => exe,
                         Err(why) => return (Err(refusal_message(lane, &p.boundary.layer, &why)), Outcome::Refused(why), Some(p)),
                     };
-                    enter = super::sealed_net::enter(&exe, p.mounts.iter().any(|m| m.path.ends_with(".claude-settings.json"))).iter().map(|s| q(s)).collect();
+                    enter = super::sealed_net::enter(&exe, makes_its_own_sandbox(super::cli_sandbox::mode(), &p)).iter().map(|s| q(s)).collect();
                     let folder = super::sealed_net::folder(home, lane).to_string_lossy().into_owned();
                     p.mounts.push(Mount { kind: "ro", path: super::sealed_net::INSIDE.into(), source: "this worker's ways out: amux, its model, the proxy".into(), from: Some(folder) });
                     p.mounts.push(Mount { kind: "ro", path: exe.to_string_lossy().into_owned(), source: "amux's own program, which carries them".into(), from: None });
@@ -1302,6 +1308,17 @@ mod tests {
         _t: tempfile::TempDir,
         home: PathBuf,
         hd: PathBuf,
+    }
+
+    #[test]
+    fn a_settings_file_alone_does_not_loosen_the_filter_on_system_calls() {
+        use crate::api::cli_sandbox::Mode as Cli;
+        let with = |path: &str| Plan { boundary: Boundary { layer: "worker".into(), group: None }, work_dir: "/".into(),
+            mounts: vec![Mount { kind: "ro", path: path.into(), source: "x".into(), from: None }] };
+        let written = with("/h/.amux/sandbox/desk.claude-settings.json");
+        assert!(!makes_its_own_sandbox(Cli::Report, &written) && !makes_its_own_sandbox(Cli::Off, &written));
+        assert!(makes_its_own_sandbox(Cli::Enforce, &written));
+        assert!(!makes_its_own_sandbox(Cli::Enforce, &with("/h/x")));
     }
 
     #[test]
