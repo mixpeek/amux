@@ -162,8 +162,13 @@ PINS
     }
     mem_report() {
       kill "$watch" 2>/dev/null || true
-      [ -s "$DIR.mem" ] || return 0
-      say "memory: least available $(awk 'NR==1||$1<m{m=$1} END{print m}' "$DIR.mem") MB, swap in use at the end $(free -m 2>/dev/null | awk '/^Swap/{print $3}') MB verdict=mac_server_memory"
+      [ -z "${mem_said:-}" ] || return 0
+      mem_said=1
+      if [ -s "$DIR.mem" ]; then
+        say "memory: least available $(awk 'NR==1||$1<m{m=$1} END{print m}' "$DIR.mem") MB, swap in use at the end $(free -m 2>/dev/null | awk '/^Swap/{print $3}') MB measured=true n_considered=$(awk 'END{print NR}' "$DIR.mem") verdict=mac_server_memory"
+      else
+        say "WARN memory: not measured while compiling measured=false n_considered=0 verdict=mac_server_memory"
+      fi
       rm -f -- "$DIR.mem"
     }
     rm -f -- "$DIR.mem"; mem_watch & watch=$!
