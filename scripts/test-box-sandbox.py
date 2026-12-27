@@ -149,6 +149,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     ok("with no hurry, the cheapest", pick()[1] == "m", pick())
     ok("the cheapest that ends in time", pick(within_s=700)[1] == "l", pick(within_s=700))
     ok("nothing ends in time: the soonest", pick(within_s=60)[1] == "xl")
+    ok("another run's same stage teaches this one", S.choose(B, "run-9.rust.1", {"image"}, ["m", "l", "xl"], "lane-a", 700)[1] == "l")
     ok("a run that never answered teaches nothing", next(r for r in pick()[2] if r["size"] == "xl")["run_s"] == 500)
     os.environ["AMUX_BOX_PLACES_ALLOWED"] = "modal,rack,here"
     p, _, rows = pick()

@@ -184,6 +184,13 @@ async fn look(app: &AppState, home: &Path, run: &Run) -> Vec<Event> {
                 out.extend(tokio::task::spawn_blocking(move || super::pipeline_rollout::look(crate::api::analytics::shared(), &id, &w, &stage, &s, on)).await.ok().flatten());
             }
             Check::Time { secs } if t - ready >= *secs => out.push(Event { at: ready + secs, ..amux(&stage.id, Kind::Passed) }),
+            // It names a place, so it runs in a sandbox and its receipt is the answer. A failed one waits for its worker.
+            Check::Command { run: cmd } if super::pipeline_box::is_box(stage) => {
+                if s.state != St::Failed {
+                    let (h, r, w, stage, s, cmd, d) = (home.to_path_buf(), run.id.clone(), run.worker.clone(), stage.clone(), s.clone(), cmd.clone(), dir.clone());
+                    out.extend(tokio::task::spawn_blocking(move || super::pipeline_box::look(&h, &r, &w, &stage, &s, &cmd, &d)).await.ok().flatten());
+                }
+            }
             Check::Command { run: cmd } => {
                 // Asked at once when anything before it was made again: the pause is for asking the same thing twice.
                 let made: Vec<&str> = now.stages.iter().filter_map(|x| x.version.as_deref()).collect();

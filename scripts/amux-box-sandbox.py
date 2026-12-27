@@ -341,6 +341,12 @@ def prove(B, name, img, image_id, size="s"):
     return out
 
 
+def sort_of(stage):
+    """What kind of step it is: `run-01ab.tests.2`, a pipeline's second try at `tests`, is `tests`."""
+    m = re.fullmatch(r"run-[^.]+\.([^.]+)\.\d+", stage or "")
+    return m[1] if m else stage
+
+
 def history(B, stage, days=30):
     """What this stage took before: {(place, size): ([start seconds], [run seconds])}, from the receipts."""
     out, since = {}, time.time() - days * 86400
@@ -359,7 +365,7 @@ def history(B, stage, days=30):
         s = out.setdefault((j.get("place") or "modal", j["size"]), ([], []))
         if j.get("start_s") is not None:
             s[0].append(j["start_s"])
-        if stage and j.get("stage") == stage:
+        if stage and sort_of(j.get("stage")) == sort_of(stage):
             s[1].append(j["run_s"])
     return out
 

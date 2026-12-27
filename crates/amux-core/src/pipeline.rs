@@ -139,10 +139,14 @@ pub struct Stage {
     /// How long it usually takes, in seconds. Past it by half, it is late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_s: Option<i64>,
+    /// Where its command runs: a place, a provider or `auto`, through Amux Box. Absent or `local`: on this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// What it starts from there, and how big a machine: names from `amux box image ls`, and `s` to `2xl`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,7 +699,7 @@ mod tests {
     use super::*;
 
     fn st(id: &str, role: Role, check: Check) -> Stage {
-        Stage { id: id.into(), name: id.replace('_', " "), role, check, needs: None, required: false, target_s: None, place: None, image: None }
+        Stage { id: id.into(), name: id.replace('_', " "), role, check, needs: None, required: false, target_s: None, place: None, image: None, size: None }
     }
     fn boss(of: &str) -> Check {
         Check::Approve { who: "the boss".into(), of: Some(of.into()) }

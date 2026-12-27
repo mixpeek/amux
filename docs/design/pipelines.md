@@ -9,6 +9,7 @@ record). Dashboard: `_pipe*` in `app.js`. It keeps no record of its own. It join
 gate, the merge queues, git, the builder and GitHub already record.
 
 The plan for where stages run, images and the whole release: [`pipeline-placement.md`](pipeline-placement.md).
+The next design of this screen and of Boxes: [`pipelines-and-boxes-ux.md`](pipelines-and-boxes-ux.md).
 
 ## Work as stages
 

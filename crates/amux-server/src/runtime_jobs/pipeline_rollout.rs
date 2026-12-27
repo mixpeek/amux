@@ -141,7 +141,7 @@ mod tests {
     }
     fn stage(hold_s: i64) -> Stage {
         Stage { id: "canary".into(), name: "Canary".into(), role: Role::Rollout, check: Check::Rollout { project: "site".into(), flag: "hero".into(), percent: 10, hold_s, people: 5, errors_max: 2 },
-            needs: None, required: false, target_s: None, place: None, image: None }
+            needs: None, required: false, target_s: None, place: None, image: None, size: None }
     }
     fn at(state: State, began: i64) -> StageNow {
         StageNow { id: "canary".into(), state, attempt: 1, ready_at: Some(began), started_at: (state != State::Ready).then_some(began), ..Default::default() }

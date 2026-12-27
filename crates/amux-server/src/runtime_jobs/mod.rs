@@ -84,6 +84,7 @@ pub mod goal_check;
 pub mod goal_keeper;
 pub mod task_titles;
 pub mod desc_refresh;
+pub mod pipeline_box;
 pub mod pipeline_rollout;
 pub mod pipeline_watch;
 pub mod release_keeper;
