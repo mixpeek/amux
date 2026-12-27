@@ -30,6 +30,21 @@ fn sql_asked_of_one_site_reads_that_site() {
     assert_eq!(n("p", "SELECT COUNT(*) FROM main.events"), 3, "every site, when that is what was asked");
     assert!(db.read_one("p").unwrap().execute("DELETE FROM main.events", []).is_err());
 }
+#[tokio::test]
+async fn a_crawler_is_not_recorded() {
+    let (_d, db) = with(&[]);
+    db.write(|c| c.execute("UPDATE projects SET body='{\"replay\":100}'", [])).unwrap();
+    let send = |session: &str, ua: &str| {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("user-agent", ua.parse().unwrap());
+        let body = json!({"api_key": "k", "session": session, "tab": "t", "seq": 0, "distinct_id": "ada", "url": "/", "events": [{"timestamp": 1}]});
+        super::replay::intake(axum::Extension(db.clone()), h, body.to_string().into())
+    };
+    assert!(send("bot", "Mozilla/5.0 HeadlessChrome/159.0").await.status().is_success(), "it is told nothing");
+    assert!(send("person", "Mozilla/5.0 Chrome/159.0").await.status().is_success());
+    let kept: Vec<String> = db.read().unwrap().prepare("SELECT session FROM replays").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(kept, ["person"]);
+}
 fn step(event: &str, math: &str) -> Step {
     Step { event: event.into(), math: math.into(), ..Default::default() }
 }

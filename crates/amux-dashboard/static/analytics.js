@@ -25,7 +25,8 @@
       const r = await call(A); if (my !== gen || !el) return;
       all = r;
       let last = ''; try { last = localStorage.getItem('amux_analytics_project') || ''; } catch (e) { console.warn('[analytics] last project not read', e); }
-      p = r.projects.find(x => x.id === (p ? p.id : last)) || r.projects[0] || null;
+      // Nobody has picked one here yet: the site heard from last, not the oldest project.
+      p = r.projects.find(x => x.id === (p ? p.id : last)) || r.projects.reduce((a, x) => !a || (x.last || 0) > (a.last || 0) ? x : a, null);
       if (p) meta = await api('/meta');
       if (my === gen && el) draw();
     } catch (e) { if (my === gen && el) el.replaceChildren(empty('Analytics could not load', e.message, btn('Try again', load))); }

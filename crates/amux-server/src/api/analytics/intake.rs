@@ -226,7 +226,7 @@ async fn take(Extension(db): Extension<Db>, st: Option<AppState>, h: HeaderMap, 
             }
         }
         let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
-        let bot = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(is_bot);
+        let bot = from_bot(&h);
         blocking(move || {
             let Some(p) = store::project_by_key(&db.read()?, &key)? else {
                 tracing::warn!(verdict = "analytics_unknown_key", measured = true, n_considered = list.len(), "events for a project key amux does not have");
@@ -257,6 +257,11 @@ async fn take(Extension(db): Extension<Db>, st: Option<AppState>, h: HeaderMap, 
         Ok(()) => axum::Json(json!({"status": 1})).into_response(),
         Err(e) => e.into_response(),
     })
+}
+
+/// One rule for events and recordings, so a crawler is in neither.
+pub fn from_bot(h: &HeaderMap) -> bool {
+    h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(is_bot)
 }
 
 fn is_bot(ua: &str) -> bool {

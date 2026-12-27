@@ -14,7 +14,7 @@ Imported events carry `$imported: posthog`.
     # after the snippet is on the site: only what the site itself does not send
     scripts/analytics-import-posthog.py ... --hours 3 --not-host mixpeek.com,www.mixpeek.com
 
-Left behind: recordings, heatmap points, flag calls, element trees, IP addresses, and the
+Left behind: visits to a copy on localhost or a private address, recordings, heatmap points, flag calls, element trees, IP addresses, and the
 noisy server events named in SKIP.
 """
 import argparse, concurrent.futures, datetime, gzip, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
@@ -23,6 +23,13 @@ SKIP = ["$snapshot", "$heatmap", "$$heatmap", "$feature_flag_called", "$groupide
         "search_executed", "vectors_upserted", "server_api_4xx", "health_score_computed", "batch_completed", "batch_submitted", "auth_refresh_401"]
 DROP = re.compile(r"^(\$ip|token|\$elements.*|\$set.*|\$sdk.*|\$config.*|\$device_id|\$user_id|\$autocapture_.*|\$web_vitals_.*_event|\$active_feature_flags|\$feature/.*|\$replay.*|\$recording.*|\$session_recording.*|\$geoip_(lat|long|accuracy|postal|subdivision).*|\$raw_user_agent|\$transformations.*|\$lib_.*|\$process_.*|\$prev_.*|\$insert_id|\$time|distinct_id|\$groups|\$group_\d|\$initial_.*|\$anon_distinct_id|\$performance.*)$")
 PAGE = 5000
+# A page open on somebody's own machine is work on the site, not a visit to it.
+DEV = re.compile(r"(localhost|127\.|10\.|192\.168\.|[^:]+\.(local|ts\.net)(:|$))")
+
+
+def host_of(row):
+    p = json.loads(row[4]) if isinstance(row[4], str) else row[4] or {}
+    return str(p.get("$host") or "")
 
 
 def secret(name):
@@ -54,14 +61,17 @@ def day_rows(a, span):
     skip = ",".join("'%s'" % s for s in SKIP)
     at, end = (t.strftime("%Y-%m-%d %H:%M:%S") for t in span)
     seen, out = set(), []
-    hosts = [h for h in a.not_host.split(",") if re.fullmatch(r"[a-z0-9.-]+", h)]
+    hosts = [h for h in a.not_host.split(",") if h]
+    odd = [h for h in hosts if not re.fullmatch(r"[a-z0-9.-]+(:[0-9]+)?", h)]
+    if odd:
+        sys.exit("--not-host: not a host: %s" % ", ".join(odd))   # dropped quietly, it would let that host in
     but = "AND ifNull(properties.$host, '') NOT IN (%s) " % ",".join("'%s'" % h for h in hosts) if hosts else ""
     while True:
         got = ask(a, "SELECT uuid, event, timestamp, distinct_id, properties, person.properties.email, person.properties.name FROM events WHERE timestamp >= toDateTime64('%s', 6, 'UTC') "
                      "AND timestamp < toDateTime64('%s', 6, 'UTC') AND event NOT IN (%s) %sORDER BY timestamp, uuid LIMIT %d" % (at, end, skip, but, PAGE))
         new = [r for r in got if r[0] not in seen]
         seen.update(r[0] for r in new)
-        out += new
+        out += [r for r in new if not DEV.match(host_of(r))]
         if len(got) < PAGE:
             return out
         if not new:

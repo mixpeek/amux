@@ -60,13 +60,14 @@ pub async fn intake(Extension(db): Extension<Db>, h: HeaderMap, body: axum::body
     let r = async {
         let v = intake::decode(&body)?;
         let origin = h.get("origin").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let bot = intake::from_bot(&h);
         blocking(move || {
             let Some(p) = store::project_by_key(&db.read()?, v["api_key"].as_str().unwrap_or(""))? else { return Ok(Err(No(StatusCode::UNAUTHORIZED, "key", "amux has no project with this key.".into()))) };
             let b = project_body(&db.read()?, &p)?.unwrap_or_default();
             if b["replay"].as_f64().unwrap_or(0.0) <= 0.0 || sites::refuses(&b, origin.as_deref()) {
                 return Ok(Err(No(StatusCode::FORBIDDEN, "replay_off", "Replay is off for this site.".into())));
             }
-            if !db.write(|c| keep(c, &p, &v, now_ms(), cap_day()))? {
+            if !bot && !db.write(|c| keep(c, &p, &v, now_ms(), cap_day()))? {
                 tracing::warn!(project = %p, verdict = "analytics_replay_full", measured = true, n_considered = 1, "a replay piece was dropped: this visit or this day is at its size limit");
                 return Ok(Err(No(StatusCode::PAYLOAD_TOO_LARGE, "full", "This visit is at its size limit.".into())));
             }
