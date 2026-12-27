@@ -26,7 +26,7 @@ use std::time::Duration;
 pub const PLATFORM: &str = "imessage";
 const SAME_WORDS_WINDOW_S: f64 = 120.0;
 
-fn db_path() -> PathBuf {
+pub(crate) fn db_path() -> PathBuf {
     setting("AMUX_IMESSAGE_DB").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Messages/chat.db")
     })

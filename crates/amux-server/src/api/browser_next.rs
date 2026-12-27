@@ -23,7 +23,8 @@ const FORGET: Duration = Duration::from_secs(30 * 60);
 
 /// What only the owner does, said the same way everywhere.
 pub fn owner_step(session: &str) -> String {
-    format!("A CAPTCHA, a password or a 2-step prompt is the owner's: do not try to solve it. Give the owner the dashboard link \
+    format!("A sign-in code texted to the owner is yours to read: amux code <site> --wait. A CAPTCHA, a password or any other \
+        2-step prompt is the owner's: do not try to solve it. Give the owner the dashboard link \
         #browser={session}, which opens this page live for them, say what it asks for, and go on with other work.")
 }
 

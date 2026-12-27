@@ -436,8 +436,9 @@ the computer; a page that opens on a bot check moves by itself and says `moved`.
 Every failure carries `next`, the command to run: never repeat a refused call
 unchanged. A failed action is never replayed after a move, so observe first. Scope
 refusals stay refusals on both. A busy profile is joined in a tab of your own.
-Cookies move to the computer; localStorage and IndexedDB do not. A CAPTCHA, a
-password or a 2-step prompt is the owner's.
+Cookies move to the computer; localStorage and IndexedDB do not. A sign-in code
+texted to the owner is `amux code <site> --wait`. A CAPTCHA, a password or any
+other 2-step prompt is the owner's.
 
 ---
 

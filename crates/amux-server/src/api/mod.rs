@@ -232,6 +232,7 @@ pub(crate) mod hook_python;
 pub(crate) mod native_status;
 pub(crate) mod claude_config;
 pub(crate) mod cross_site;
+pub mod message_codes;
 pub mod metrics;
 pub mod traces;
 pub mod observability;
@@ -784,6 +785,8 @@ pub fn router_with_connector_transport(
         // Declarative environment config: one YAML -> the primitives
         // (groups, workers; phase 2: schedules/columns/gates/files) — AMUX-2977.
         .nest("/api/env", env_config::routes())
+        // A sign-in code texted to the owner, for the worker signing in.
+        .nest("/api/message-codes", message_codes::routes())
         .nest("/api/history", history::routes())
         // Logs tab (AMUX-2605): python-shape /api/logs + /api/logs/raw over
         // the structured request log + tracing tail (api/request_log.rs).

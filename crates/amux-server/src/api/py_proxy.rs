@@ -137,6 +137,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/whatsapp", "WhatsApp from the owner's own account through a linked device: link, status, send (api/whatsapp.rs, bridge/whatsapp_native.rs). Net-new"),
     ("/api/telegram", "Telegram bot connector — outbound send and poll status; chat links are bridge_links (api/telegram.rs, db/telegram.rs, runtime_jobs/telegram_poll.rs). Net-new: python never had this route"),
     ("/api/memories", "memories CRUD"),
+    ("/api/message-codes", "a sign-in code texted to the owner, for the worker signing in (message_codes.rs)"),
     ("/api/messages", "human-message accountability rollup (/api/messages/accountability)"),
     ("/api/schedules", "scheduler CRUD + runs"),
     ("/api/search", "universal FTS5 search over cards (incl. their log lines), messages, memories, workers, journal, schedules + the index's own drift status/reindex (api/search.rs, migration 0013, RR-0110). Net-new: python never had this route"),

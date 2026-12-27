@@ -103,6 +103,12 @@ are left alone. A name that matches nothing gets one line back saying so.
   Answers go through `~/.amux/imessage/send-imessage.sh` (the `/imessage`
   skill's script), and only ever to your own thread. Off with
   `AMUX_IMESSAGE_BRIDGE=0`.
+- **Sign-in codes:** the same `chat.db` and grant serve `amux code <site>
+  --wait` (`api/message_codes.rs`): the newest code texted to you for that
+  site, and nothing else from Messages. Codes that approve a payment or reset
+  a password are withheld. Each read is in the ledger. Texts reach the Mac only
+  with Text Message Forwarding on (iPhone Settings, Messages). Off with
+  `AMUX_MESSAGE_CODES=0`.
 - **Email:** the account is `AMUX_BRIDGE_EMAIL`, else `AMUX_OWNER_EMAIL`, and
   it must be a connected Gmail account. With neither set it is off: no other
   connected account is guessed. Replies go through the amux email API,

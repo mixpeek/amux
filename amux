@@ -8606,7 +8606,8 @@ takes x,y from route shot.
 A failed call carries "next", the command to run. "repeating" means the same
 call failed the same way three times: do what it says instead.
 A page that opens on a bot check moves to the computer by itself and says
-"moved". A CAPTCHA, a password or a 2-step prompt is the owner's: give the owner the
+"moved". A sign-in code texted to the owner: amux code <site> --wait prints it.
+A CAPTCHA, a password or any other 2-step prompt is the owner's: give the owner the
 dashboard link #browser=<you>, then stay on the page instead of ending your turn:
 amux browser route wait-sign-in        returns when they are through (up to 105 s a call)
 Verify the intended page effect after each action; ok means dispatch only.
@@ -9501,6 +9502,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux directive ls [W] [--open]
   amux unreleased [W]            Commits not on main, what stopped them, what is next
   amux requests [W|--all] [--open] The owner's requests to a worker: open, on main, live, or closed
+  amux code <site> [--wait]      The sign-in code just texted to the owner for that site
   amux review <verb>             Ask for, give and see reviews of an exact version: request, waiting, approve, changes, status
   amux overlap [paths...]        Who else has unlanded work on these files, in any checkout; run it before you start
   amux call <number> --stdin [--context-file F]  Phone a number with the goal on stdin; held for the owner unless allowlisted
@@ -16314,6 +16316,59 @@ PY
   return "$rc"
 }
 
+cmd_code() {
+  # amux code <site> [--wait [S]] [--from SENDER] [--since 10m] [--json]
+  #
+  # The sign-in code just texted to the owner for <site> (a name, host or URL),
+  # read from Messages on the Mac the server runs on. Prints the code alone.
+  #   --wait [S]     wait for it to arrive (60 s, 100 at most)
+  #   --from SENDER  take it from this sender, when the text names no site
+  #   --since 10m    how old it may be (3 minutes; 30 at most)
+  # Codes that approve a payment or reset a password stay with the owner.
+  # Every read is in the ledger: amux audit <worker>.
+  local site="" from="" wait=0 since="" json=0
+  local usage="usage: amux code <site> [--wait [S]] [--from SENDER] [--since 10m] [--json]"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --wait) wait=60; shift; case "${1:-}" in [0-9]*) wait="${1%s}"; shift ;; esac ;;
+      --from) from="${2:?--from needs a sender}"; shift 2 ;;
+      --since) since="${2:?--since needs a value like 10m}"; shift 2 ;;
+      --json) json=1; shift ;;
+      -h|--help) sed -n '/^cmd_code()/,/^  local site/p' "$0" | grep '^  #' | sed 's/^  # \{0,1\}//'; return 0 ;;
+      -*) die "$usage" ;;
+      *) site="$1"; shift ;;
+    esac
+  done
+  [ -n "$site" ] || die "$usage"
+  local unit=1
+  case "$since" in *m) unit=60; since="${since%m}" ;; *s) since="${since%s}" ;; esac
+  case "$since$wait" in *[!0-9]*) die "--wait takes seconds and --since takes a time like 10m or 90s" ;; esac
+  [ -z "$since" ] || since=$((10#$since * unit))
+  local me="${AMUX_SESSION:-${AMUX_WORKER:-${AMUX_ISOLATED_WORKER:-}}}" api="${AMUX_API:-$(cmd_url)}" body resp
+  body=$(S="$site" F="$from" W="$wait" N="$since" python3 -c '
+import json, os
+e = os.environ
+d = {"for": e["S"], "from": e["F"], "wait_s": int(e["W"])}
+if e["N"]: d["newer_than_s"] = int(e["N"])
+print(json.dumps(d))') || return 1
+  resp=$(_curl -sk --max-time 115 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: $me" \
+    -d "$body" "$api/api/message-codes/read") || die "amux code: no answer from $api"
+  if [ "$json" = 1 ]; then printf '%s\n' "$resp"; fi
+  printf '%s' "$resp" | J="$json" python3 -c '
+import json, os, sys
+try: d = json.load(sys.stdin)
+except ValueError: sys.exit("amux code: the server sent no JSON (is it older than this command?)")
+if os.environ["J"] == "1": sys.exit(0 if d.get("ok") else 1)
+if d.get("ok"):
+    print(d["code"])
+    print("from %s, %s s ago%s" % (d["from"], d["age_s"], "" if d["named_site"] else "; the text does not name the site"), file=sys.stderr)
+    sys.exit(0)
+print("amux code: %s" % d.get("error", d), file=sys.stderr)
+for o in d.get("others") or []: print("  from %s, %s s ago: %s" % (o["from"], o["age_s"], o["text"]), file=sys.stderr)
+if d.get("next"): print("next: %s" % d["next"], file=sys.stderr)
+sys.exit(1)'
+}
+
 cmd_explain() {
   # amux explain <path>... [--since 14d] [--save] [--model M]
   #
@@ -22271,6 +22326,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     remember)         shift; cmd_remember "$@" ;;
     remote|remotes)   [[ "$1" == remotes ]] && set -- remote remotes "${@:2}"; shift; cmd_remote "$@" ;;
     land)             shift; own_cpu_group land "$@"; cmd_land "$@" ;;
+    code)             shift; cmd_code "$@" ;;
     explain)          shift; cmd_explain "$@" ;;
     ci)               shift; cmd_ci "$@" ;;
     watch)            shift; cmd_watch "$@" ;;
