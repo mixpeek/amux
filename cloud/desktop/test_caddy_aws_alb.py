@@ -133,6 +133,10 @@ try:
                              ("/pub/%s/" % LINK, "Bearer app-token", False), ("/pub/%s/x/api/y" % LINK, "Bearer app-token", False), ("/pub/sign/api/open", "Bearer app-token", False)):
         s, b, _ = ask(web, path, None, {**FORGED, "Authorization": sent}); h = json.loads(b)["h"]
         check("only an app's API gets a token, and only a bearer one: %s %s" % (path, sent), h.get("authorization") == (sent if kept else None) and "forged" not in b and "cookie" not in h, h)
+    for path, to in (("/a/%s" % LINK, "/pub/%s/?" % LINK), ("/a/%s/" % LINK, "/pub/%s/?" % LINK), ("/a/%s/x/y.css?v=2" % LINK, "/pub/%s/x/y.css?v=2" % LINK)):
+        s, b, h = ask(web, path); got = {k.lower(): v for k, v in dict(h).items()}.get("location"); check("the short link leads to the public one: %s" % path, s == 302 and got == to, (s, got))
+    for path in ("/a/", "/a/demo", "/a/%sf/" % LINK, "/a/%s/%%0d%%0aX:1" % LINK, "/x/a/%s/" % LINK):
+        s, b, _ = ask(web, path); check("a short link by exact id only: %s" % path, s in (400, 401, 404), (s, b))
     for path in ("/pub/", "/pub/x", "/pub/sign-in", "/pub/..%2fapi/sessions", "/pub//api/sessions", "/%70ub/sign"):
         s, b, _ = ask(web, path); check("public by exact path only: %s" % path, s in (401, 400, 404) or json.loads(b)["path"].startswith("/pub/sign"), (s, b))
     s, b, _ = ask(web, "/_door/health", host="10.0.1.5"); check("the health check asks by address", s == 200, (s, b))

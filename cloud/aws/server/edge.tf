@@ -159,14 +159,15 @@ resource "aws_lb_listener" "https" {
   depends_on = [aws_vpc_security_group_egress_rule.door_to_cognito, aws_cognito_managed_login_branding.people]
 }
 
-# The only paths a stranger's request reaches the server on. The same expression as cloud/desktop/caddy-public-links.caddy,
+# The only paths a stranger's request reaches the server on: public links, and /a/<id>, the short form amux shows and copies,
+# which the server answers with a redirect to /pub/<id>. The same expression as cloud/desktop/caddy-public-links.caddy,
 # which checks it again on the server. A path pattern can't say this: a rule holds five wildcards at most and an id is 32
 # characters, so /pub/* would be the closest, and that is open to every name under /pub/.
 resource "aws_lb_listener_rule" "public" {
   listener_arn = aws_lb_listener.https["site"].arn
   priority     = 10
   condition {
-    path_pattern { regex_values = ["^/pub/([0-9a-f]{32}|sign)(/.*)?$"] }
+    path_pattern { regex_values = ["^/(pub/([0-9a-f]{32}|sign)|a/[0-9a-f]{32})(/.*)?$"] }
   }
   action {
     type             = "forward"

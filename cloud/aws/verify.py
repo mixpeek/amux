@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from awsread import Reader, Unread  # noqa: E402
 
-PUBLIC_PATHS = "^/pub/([0-9a-f]{32}|sign)(/.*)?$"   # server/edge.tf, and cloud/desktop/caddy-public-links.caddy on the server
+PUBLIC_PATHS = "^/(pub/([0-9a-f]{32}|sign)|a/[0-9a-f]{32})(/.*)?$"   # server/edge.tf, and cloud/desktop/caddy-public-links.caddy on the server
 COUNTED_ON_PURPOSE = {"SizeRestrictions_BODY", "SizeRestrictions_Cookie_HEADER", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "EC2MetaDataSSRF_BODY"}
 # How each service says "there is none", which is an answer.
 NONE = {"NoSuchPublicAccessBlockConfiguration", "ServerSideEncryptionConfigurationNotFoundError", "NoSuchLifecycleConfiguration",

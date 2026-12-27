@@ -56,6 +56,13 @@ handle @pub_link {
 # Apple fetches this without a sign-in to learn that the amux iOS app opens
 # this server's copied file links (/f/<path>, crates/amux-server/src/api/
 # deep_links.rs). It names only the app; nothing else passes the door here.
+# The short form of a link, as the Apps tab shows and copies it. Answered here: nothing of the request reaches amux.
+@a_link path_regexp a_link ^/a/([0-9a-f]{32})(?:/([A-Za-z0-9._~/-]*))?$
+handle @a_link {
+  header Cache-Control no-store
+  redir /pub/{re.a_link.1}/{re.a_link.2}?{query} 302
+}
+
 handle /.well-known/apple-app-site-association {
   request_header -Cookie
   request_header -Authorization

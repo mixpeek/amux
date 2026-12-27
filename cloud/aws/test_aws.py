@@ -265,9 +265,10 @@ class Sessions(unittest.TestCase):
         with open(os.path.join(HERE, "server", "edge.tf")) as f:
             self.assertIn('regex_values = ["%s"]' % verify.PUBLIC_PATHS, f.read())
         with open(os.path.join(HERE, "..", "desktop", "caddy-public-links.caddy")) as f:
-            caddy = re.search(r"path_regexp pub_link (\S+)", f.read()).group(1)
+            text = f.read()
+        caddy = "|".join("(?:%s)" % re.search(r"path_regexp %s (\S+)" % n, text).group(1) for n in ("pub_link", "a_link"))
         for path, public in {"/pub/" + "a" * 32: 1, "/pub/" + "a" * 32 + "/x": 1, "/pub/sign": 1, "/pub/sign/": 1, "/pub/signature": 0, "/pub/": 0, "/PUB/sign/": 0,
-                             "/pub/" + "A" * 32: 0, "/pub/" + "a" * 31: 0, "/pub/" + "a" * 33: 0, "/x/pub/sign": 0, "/api/sessions": 0}.items():
+                             "/pub/" + "A" * 32: 0, "/pub/" + "a" * 31: 0, "/pub/" + "a" * 33: 0, "/x/pub/sign": 0, "/a/" + "a" * 32: 1, "/a/" + "a" * 32 + "/x": 1, "/a/demo": 0, "/a/": 0, "/a/" + "a" * 33: 0, "/x/a/" + "a" * 32: 0, "/api/sessions": 0}.items():
             self.assertEqual(bool(re.search(verify.PUBLIC_PATHS, path)), bool(public), path)
             self.assertEqual(bool(re.search(caddy, path)), bool(public), path)
         self.assertLessEqual(len(verify.PUBLIC_PATHS), 128)   # the longest a load balancer takes
