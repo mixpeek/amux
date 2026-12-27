@@ -271,6 +271,13 @@ fn attachments(home: &Path, lane: &str) -> PathBuf {
     home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("uploads")
 }
 
+/// Before each start: a mount whose folder is not there is left out, and what is attached later would never be seen.
+fn make_attachments(home: &Path, lane: &str) {
+    if let Err(e) = std::fs::create_dir_all(attachments(&super::capabilities::normalize(home), lane)) {
+        tracing::warn!(session = %lane, error = %e, verdict = "customer_isolation_mount_missing", "this worker's folder of attachments could not be created");
+    }
+}
+
 /// The files a message to a sealed worker names in the uploads folder, copied to the one that worker sees. Its message then
 /// names a file that is there, and nobody else's is.
 pub(crate) fn share_attachments(home: &Path, lane: &str, text: &str) {
@@ -602,14 +609,10 @@ pub fn wrap_with(
     }
     match rn {
         Runner::Bwrap => {
+            make_attachments(home, lane);
             for m in p.mounts.iter().filter(|m| m.kind == "tmp" || (m.kind == "rw" && !Path::new(&m.path).exists())) {
                 // The private /tmp and the worker's own status and transcript
                 // folders are created; a missing work folder is not invented.
-                if m.path.ends_with("/uploads") {
-                    if let Err(e) = std::fs::create_dir_all(m.origin()) {
-                        tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "this worker's folder of attachments could not be created");
-                    }
-                }
                 if m.kind == "tmp" || m.path.contains("/status-events/") || m.path.contains("/.claude/projects/") {
                     if let Err(e) = std::fs::create_dir_all(&m.path) {
                         tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "a private folder for the boundary could not be created");
@@ -1314,6 +1317,13 @@ mod tests {
         let got: Vec<_> = std::fs::read_dir(&mine).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(got, ["a1-plan.pdf"]);
         assert_ne!(mine, attachments(&f.home, "fabrikam"));
+        // A worker that was never sent anything has the folder from its first start, or it could not see what comes later.
+        let new = attachments(&f.home, "fabrikam");
+        assert!(!new.exists());
+        let _ = wrap_with(&f.home, "fabrikam", &f.home, "true", Mode::Enforce, &Runner::Bwrap, || {
+            Some(Plan { boundary: Boundary { layer: "worker".into(), group: None }, mounts: vec![], work_dir: "/".into() })
+        });
+        assert!(new.is_dir());
     }
 
     fn setup() -> Fx {

@@ -57,6 +57,9 @@ class Copies(unittest.TestCase):
         self.app("board", 2)
         M.take([])
         self.assertEqual(self.rows("board"), 5)
+        c = sqlite3.connect(M.TAKEN + "/board.db")
+        self.addCleanup(c.close)
+        self.assertEqual(c.execute("PRAGMA journal_mode").fetchone()[0], "wal", "what copies it to S3 reads its log")
 
     def test_a_link_put_there_after_the_look_gives_root_nothing(self):
         """What the reader's user cannot read stays unread, since root never opens the path."""
