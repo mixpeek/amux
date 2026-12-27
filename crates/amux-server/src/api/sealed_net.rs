@@ -29,9 +29,10 @@ const ENTER: &str = "sealed-net";
 const FORWARD: &str = "sealed-net-forward";
 const NESTED: &str = "--nested";
 const PROXY_PORT: u16 = 3128;
-/// The proxy's other door (egress.sh): the same list without the model provider. A sealed worker has the relay for that, and
-/// could be talked into sending what it knows to the provider under somebody else's key (security, 2026-12-27).
-const PROXY_NO_MODEL: u16 = 3129;
+/// The proxy's other door (egress.sh), the one sealed workers have: the same list without what amux alone may reach. That is
+/// Google, whose grant amux holds, and the model provider while the relay carries it. Either could take what a worker knows
+/// to somebody else's account (security, 2026-12-27).
+const WORKERS_DOOR: u16 = 3129;
 /// Where a worker finds its own sockets, whoever it is.
 pub(crate) const INSIDE: &str = "/run/amux-net";
 
@@ -45,8 +46,8 @@ fn doors() -> [(&'static str, u16); 3] {
 }
 
 /// The same doors from this server's side.
-fn leads_to(relay: bool) -> [(&'static str, u16); 3] {
-    doors().map(|(n, p)| (n, if n == "proxy" && relay { PROXY_NO_MODEL } else { p }))
+fn leads_to() -> [(&'static str, u16); 3] {
+    doors().map(|(n, p)| (n, if n == "proxy" { WORKERS_DOOR } else { p }))
 }
 
 fn root(home: &Path) -> PathBuf {
@@ -80,7 +81,7 @@ static SERVED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Serve one worker's sockets, once. Called before its sandbox is made, so they are there when it opens.
 pub(crate) fn serve(home: &Path, lane: &str) -> Result<(), String> {
     let dir = folder(home, lane);
-    serve_folder(&dir, &leads_to(super::model_relay::on())).map_err(|e| format!("its network could not be made: {e}"))
+    serve_folder(&dir, &leads_to()).map_err(|e| format!("its network could not be made: {e}"))
 }
 
 /// At start: the sockets of workers that kept running while this server was replaced.
@@ -88,7 +89,7 @@ pub fn resume(home: &Path) {
     let mut n = 0usize;
     for d in std::fs::read_dir(root(home)).into_iter().flatten().flatten().filter(|d| d.path().is_dir()) {
         n += 1;
-        if let Err(error) = serve_folder(&d.path(), &leads_to(super::model_relay::on())) {
+        if let Err(error) = serve_folder(&d.path(), &leads_to()) {
             tracing::warn!(%error, folder = %d.path().display(), measured = true, n_considered = 1, verdict = "sealed_net_not_resumed",
                 "a sealed worker that is still running has lost its way to amux");
         }
@@ -297,13 +298,12 @@ mod tests {
     }
 
     #[test]
-    fn with_the_relay_on_the_proxy_door_leads_where_the_model_provider_is_refused() {
-        let p = |relay| leads_to(relay).into_iter().find(|(n, _)| *n == "proxy").unwrap().1;
-        assert_eq!((p(true), p(false)), (3129, 3128));
-        assert_eq!(leads_to(true)[..2], doors()[..2]);
+    fn the_proxy_door_leads_where_what_is_amuxs_alone_is_refused() {
+        assert_eq!(leads_to()[2], ("proxy", 3129));
+        assert_eq!((doors()[2], &leads_to()[..2]), (("proxy", 3128), &doors()[..2]));
         // The proxy listens where egress.sh says. The two are one number.
         let sh = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud/desktop/egress.sh")).unwrap();
-        for (name, port) in [("PORT", PROXY_PORT), ("NO_MODEL", PROXY_NO_MODEL)] {
+        for (name, port) in [("PORT", PROXY_PORT), ("WORKERS_DOOR", WORKERS_DOOR)] {
             let there = sh.lines().find_map(|l| l.strip_prefix(&format!("{name}="))).and_then(|v| v.split_whitespace().next());
             assert_eq!(there, Some(port.to_string().as_str()), "{name} in cloud/desktop/egress.sh");
         }
