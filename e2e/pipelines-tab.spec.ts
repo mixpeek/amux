@@ -231,12 +231,12 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     const phase = (n: string) => body.locator('.pipe-phase', { hasText: n });
     await expect(phase('Live').locator('b'), 'one deploy two hours ago took the six older commits live with it').toHaveText('7');
     await expect(phase('Deploying').locator('b')).toHaveText('1');
-    await expect(phase('Stopped').locator('b')).toHaveText('1');
+    await expect(phase('Refused').locator('b')).toHaveText('1');
     await expect(phase('Written'), 'said, not drawn as zero').toContainText('not recorded');
     await expect(body.locator('[data-part="waits"]')).toContainText(s.mine);
     await expect(body.locator('[data-part="waits"]')).toContainText('reviews by workers and people are not recorded yet');
     await body.locator('.pipe-by').getByRole('button', { name: 'Worker' }).click();
-    await expect(body.locator('[data-part="table"] .pipe-wait-row', { hasText: s.mine })).toContainText('1 stopped in 7 days', { timeout: 20_000 });
+    await expect(body.locator('[data-part="table"] .pipe-wait-row', { hasText: s.mine })).toContainText('1 refused in 7 days', { timeout: 20_000 });
 
     // A tap on a phase lists the changes behind its number.
     await phase('Deploying').click();

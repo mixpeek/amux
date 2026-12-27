@@ -11576,11 +11576,8 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .md-worker-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--radius-round); margin: 0 var(--space-1) 0 var(--space-0-5);
   vertical-align: 0.1em; background: var(--dim); opacity: 0.6; }
 .md-worker-dot[data-status="working"] { background: var(--green); opacity: 1; }
-.md-worker-dot[data-status="waiting"], .md-worker-dot[data-status="starting"] { background: var(--yellow); opacity: 1; }
-.md-worker-dot[data-status="needs_input"] { background: var(--yellow); opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 35%, transparent); }
-.md-worker-dot[data-status="error"], .md-worker-dot[data-status="blocked"], .md-worker-dot[data-status="rate_limited"],
-.md-worker-dot[data-status="api_error"] { background: var(--red); opacity: 1; }
-.md-worker-dot[data-status="stopped"], .md-worker-dot[data-status="none"] { background: transparent; border: 1px solid var(--dim); }
+.md-worker-dot[data-status="needs_you"] { background: var(--yellow); opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 35%, transparent); }
+.md-worker-dot[data-status="paused"], .md-worker-dot[data-status="none"] { background: transparent; border: 1px solid var(--dim); }
 .md-task-card { position: fixed; z-index: 10060; width: min(460px, calc(100vw - 16px)); max-height: min(70vh, 560px);
   display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); background: var(--bg);
   border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 10px 32px color-mix(in srgb, var(--shade) 35%, transparent); }

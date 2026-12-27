@@ -30,14 +30,14 @@ async function prepare(page: Page) {
 test('a background job shows what it waits on and its age, and the tooltip names every job', async ({ page }) => {
   await prepare(page);
   const badge = page.locator('#cards .card[data-session="etl-lane"] .status-badge.background');
-  await expect(badge).toHaveText('waiting on etl_rest2 · 1h02m +1');
+  await expect(badge).toHaveText('working · etl_rest2 · 1h02m +1');
   await expect(badge).not.toHaveClass(/\blong\b/);
   const tip = await badge.getAttribute('title');
   expect(tip).toContain('etl_rest2.sh (1h02m)');
   expect(tip).toContain('cargo build (5m)');
   expect(tip).not.toContain('until grep');
   // A lane whose row carries no job list still says it waits.
-  await expect(page.locator('#cards .card[data-session="plain-lane"] .status-badge.background')).toHaveText('waiting on a job');
+  await expect(page.locator('#cards .card[data-session="plain-lane"] .status-badge.background')).toHaveText('working · a job');
 });
 
 // On 2026-12-22 eight of eleven such lanes sat on a land or a watch loop for 3
@@ -56,10 +56,10 @@ test('a job running for hours is flagged as possibly stuck', async ({ page }) =>
   await page.goto('/');
   const card = (n: string) => page.locator(`#cards .card[data-session="${n}"]`);
   const old = card('old-land').locator('.status-badge.background');
-  await expect(old).toHaveText('waiting on a land · 6h18m');
+  await expect(old).toHaveText('working · a land · 6h18m');
   await expect(old).toHaveClass(/\blong\b/);
   expect(await old.getAttribute('title')).toContain('check it is not stuck');
-  await expect(card('raw-cmd').locator('.status-badge.background')).toHaveText('waiting on a job · 4m');
+  await expect(card('raw-cmd').locator('.status-badge.background')).toHaveText('working · a job · 4m');
 });
 
 // Owner, 2026-12-15: a card read "idle" and "waiting" while the same worker's
@@ -88,7 +88,7 @@ test('a worker whose own job runs is not shown idle, and an inferred status is l
   await expect(page.locator('#cards .card[data-session]')).toHaveCount(rows.length);
   const card = (n: string) => page.locator(`#cards .card[data-session="${n}"]`);
   for (const n of ['idle-with-job', 'waiting-with-job', 'unattributed-with-job']) {
-    await expect(card(n).locator('.status-badge.background'), n).toHaveText('waiting on a land · 10m');
+    await expect(card(n).locator('.status-badge.background'), n).toHaveText('working · a land · 10m');
     await expect(card(n).locator('.status-badge.idle'), n).toHaveCount(0);
   }
   await expect(card('asks-owner-with-job').locator('.status-badge.background')).toHaveCount(0);

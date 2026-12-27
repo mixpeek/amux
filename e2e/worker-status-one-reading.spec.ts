@@ -18,16 +18,23 @@ test('the card badge, the filter group and the board predicates agree on every s
 
   const cases = [
     // The three disagreements, each with what every reader must now say.
-    { state: { status: 'waiting', waiting_reason: 'owner', running: false }, group: 'stopped', label: 'stopped', not: 'needs input' },
-    { state: { lifecycle: 'paused', running: true, status: 'active' }, group: 'blocked', label: 'pause incomplete' },
-    { state: { lifecycle: 'paused', running: false }, group: 'stopped', label: 'paused' },
-    { state: { agent_state: 'unknown', status: 'active' }, group: 'unknown', label: 'unknown' },
+    { state: { status: 'waiting', waiting_reason: 'owner', running: false }, group: 'idle', label: 'idle · closed', not: 'needs you' },
+    { state: { lifecycle: 'paused', running: true, status: 'active' }, group: 'needs_you', label: 'pause incomplete' },
+    { state: { lifecycle: 'paused', running: false }, group: 'paused', label: 'paused' },
+    { state: { agent_state: 'unknown', status: 'active' }, group: 'working', label: 'not confirmed' },
     // Controls: ordinary states keep their reading.
     { state: { status: 'active' }, group: 'working', label: 'working' },
-    { state: { status: 'waiting', waiting_reason: 'owner' }, group: 'waiting', label: '' },
-    { state: { status: 'waiting', waiting_reason: 'rate_limit' }, group: 'waiting', label: '' },
-    { state: { status: 'blocked', waiting_reason: 'permission_prompt' }, group: 'blocked', label: 'blocked' },
+    { state: { status: 'waiting', waiting_reason: 'owner' }, group: 'needs_you', label: '' },
+    { state: { status: 'waiting', waiting_reason: 'rate_limit' }, group: 'working', label: 'usage limit' },
+    { state: { status: 'blocked', waiting_reason: 'permission_prompt' }, group: 'needs_you', label: 'permission' },
     { state: { status: 'idle' }, group: 'idle', label: 'idle' },
+    { state: { status: 'rate_limited' }, group: 'working', label: 'usage limit' },
+    { state: { status: 'error' }, group: 'needs_you', label: 'error' },
+    // A scratch worker has one job, so at rest it is done; a named worker is idle.
+    { state: { status: 'idle', work: true, work_ended_at: 1 }, group: 'done', label: 'done' },
+    { state: { status: 'idle', work: true, work_ended_at: 1, landing: 1 }, group: 'working', label: 'landing' },
+    { state: { status: '', running: false, work: true, last_activity: 1 }, group: 'done', label: 'done · closed' },
+    { state: { status: '', running: false, start_failure: { at: 1, message: 'no memory' } }, group: 'needs_you', label: 'start failed' },
   ];
   for (const c of cases) {
     const w = { ...base, ...c.state };
@@ -36,7 +43,7 @@ test('the card badge, the filter group and the board predicates agree on every s
       const win = window as any;
       win.render();
       return {
-        group: win._workerStatus(w).group,
+        group: win._workerState(w),
         filterKey: win._sessStatusKey(w),
         attr: document.querySelector('#cards .card[data-session="one-reading"]')?.getAttribute('data-worker-status'),
         badge: win._workerExecutionBadge(w, {}, { inspect: false }).replace(/<[^>]*>/g, ' '),
@@ -46,8 +53,8 @@ test('the card badge, the filter group and the board predicates agree on every s
     expect(got.filterKey, 'the filter reads the same group').toBe(c.group);
     if (c.label) expect(got.badge, JSON.stringify(c.state)).toContain(c.label);
     if (c.not) expect(got.badge).not.toContain(c.not);
-    // Paused workers live in the paused section, not in the card list.
-    if ((c.state as any).lifecycle) continue;
+    // Paused workers live in the paused section and scratch workers in Home, not in the card list.
+    if ((c.state as any).lifecycle || (c.state as any).work) continue;
     expect(got.attr, 'the card carries the same group').toBe(c.group);
     const badge = page.locator('#cards .card[data-session="one-reading"] .status-badge').first();
     if (c.label) await expect(badge, JSON.stringify(c.state)).toContainText(c.label);
@@ -83,6 +90,15 @@ test('queue mode trusts only a fresh waiting status', async ({ page }) => {
   expect(await read(1000, 'waiting'), 'fresh waiting: send to answer it').toBe(true);
   expect(await read(30000, 'waiting'), 'stale waiting: keep it queued').toBe(false);
   expect(await read(1000, 'active'), 'not waiting').toBe(false);
+});
+
+// A filter saved under the old names still finds the same workers.
+test('a saved status filter from before the five states is carried over', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._applyListView === 'function');
+  const got = await page.evaluate(() => { (window as any)._applyListView({ statuses: ['waiting', 'blocked', 'rate_limited', 'stopped', 'nonsense'] }); return eval('[...filterStatuses].sort()'); });
+  expect(got).toEqual(['idle', 'needs_you', 'working']);
 });
 
 // An acknowledged pause survives a stale snapshot until the server agrees (#31).

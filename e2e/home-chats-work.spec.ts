@@ -35,9 +35,28 @@ async function boot(page: Page, mode = 'chats') {
   await page.addInitScript((m) => { localStorage.setItem('amux_walkthrough_done', '1'); if (!localStorage.getItem('amux_home_mode')) localStorage.setItem('amux_home_mode', m); }, mode);
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._homeSetMode === 'function' && (window as any).eval('sessions').length === 4);
+  // Most tests here act on a closed terminal, which only the whole list shows.
+  await page.evaluate(() => (window as any).eval('_home.workAll = true'));
   await page.evaluate(() => (window as any).switchView('home'));
   await expect(page.locator('#home-view')).toBeVisible();
 }
+
+test('a closed worker is done, out of the list, and found by See all and by search', async ({ page }, info) => {
+  await boot(page, 'work');
+  await page.evaluate(() => { const w = window as any; w.eval('_home.workAll = false'); w._homeRenderWork(); });
+  const titles = page.locator('#home-list .home-row-title'), all = page.locator('#home-list .home-see-all');
+  await expect(titles).toHaveText(['Fix the invoice', 'Rename the photos']);
+  await expect(all).toHaveText('See all 3');
+  await page.screenshot({ path: info.outputPath('work-closed-hidden.png') });
+  await all.click();
+  await expect(titles).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
+  await expect(page.locator('#home-list [data-work="zz-done"].home-row')).toContainText(/Done .* · closed/);
+  await expect(all).toHaveText('Show fewer');
+  await all.click();
+  await page.evaluate(() => { const w = window as any; w.eval("_home.q = 'convert'"); w._homeRenderWork(); });
+  await expect(titles).toHaveText(['Convert the video']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
 
 test('Chats and Work are one toggle, each list grouped, and nothing overflows', async ({ page }, info) => {
   await boot(page);
@@ -55,7 +74,7 @@ test('Chats and Work are one toggle, each list grouped, and nothing overflows', 
   await expect(snips.nth(0)).toHaveText(/^Waiting for you since \d+:\d\d [AP]M$/);
   await expect(snips.nth(1)).toHaveText(/^Working since \d+:\d\d [AP]M$/);
   const day = await page.evaluate(t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), OLD);
-  await expect(snips.nth(2), 'another day is just the day, and the day it finished').toHaveText('Completed ' + day);
+  await expect(snips.nth(2), 'another day is just the day, and the day it finished').toHaveText('Done ' + day + ' · closed');
   await expect(page.locator('#home-list .home-row-when'), 'the time is said once').toHaveCount(0);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(wide).toBeLessThanOrEqual(0);
@@ -416,8 +435,8 @@ test('a terminal is pinned to the top of the list from its menu, and unpinned', 
   await expect(act('delete'), 'the server refuses to delete a pinned one').toHaveCount(0);
   await expect(act('pin')).toContainText('Unpin');
   await act('pin').click();
-  await expect(titles).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
-  await expect(groups).toHaveText(['Needs you', 'Working', 'Older']);
+  await expect(titles, 'closed and no longer pinned, it leaves the list').toHaveText(['Fix the invoice', 'Rename the photos']);
+  await expect(groups).toHaveText(['Needs you', 'Working']);
 });
 
 test('a terminal is tracked under a worker later, from its menu', async ({ page }) => {
@@ -442,7 +461,7 @@ test("a worker's Tasks tab lists its separate jobs, and New job starts one under
   await expect(jobs).toHaveCount(2);
   await expect(jobs.first()).toContainText('Working · 2 messages · 1 on main, 1 not on main');
   await expect(jobs.first()).toContainText('wip: more (not on main)');
-  await expect(jobs.last(), 'an unread repo never reads as no commits').toContainText('Finished · 1 message · commits not readable');
+  await expect(jobs.last(), 'an unread repo never reads as no commits').toContainText('Done · closed · 1 message · commits not readable');
   await page.screenshot({ path: info.outputPath('worker-jobs.png') });
   await page.locator('#peek-jobs .btn', { hasText: 'New job' }).click();
   await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
@@ -576,7 +595,7 @@ test('a message to a terminal that shut down says it is waking up, here and in t
   let sent = 0;
   await page.route(/\/api\/sessions\/zz-done\/send$/, async r => { sent++; await new Promise(z => setTimeout(z, 1500)); return r.fulfill({ json: { ok: true, message: 'sent' } }); });
   await page.evaluate(() => { const w = window as any; w.openPeek('zz-done'); });
-  await expect(page.locator('#peek-session-status')).toContainText(/stopped/i);
+  await expect(page.locator('#peek-session-status')).toContainText(/done/i);
   await page.evaluate(() => { (window as any).doSend('zz-done', 'carry on'); });
   await expect(page.locator('#work-waking')).toHaveText(/Waking it up/);
   await expect(page.locator('#peek-session-status')).toContainText(/starting/i);
@@ -612,7 +631,7 @@ test('work on its way to main shows its step, not the word Landing', async ({ pa
   await land(null);
   await expect(row, 'a server that names no step').toContainText('Running checks');
   await land(null, 0);
-  await expect(row).toContainText('Completed');
+  await expect(row).toContainText(/^.*Done .* · closed/);
   await expect(row.locator('.home-steps')).toHaveCount(0);
 });
 
@@ -871,16 +890,16 @@ test('a terminal says whether it needs you, is working or is done, and moves bet
   await is({ status: 'active' }, 'Working', /^Working since /);
   await is({ status: 'waiting', waiting_reason: 'owner', owner_block: { card: '', ask: 'Should I land it?', source: 'asked' } }, 'Needs you', /^Waiting for you · Should I land it\?$/);
   await page.screenshot({ path: info.outputPath('work-asks.png') });
-  await is({ status: 'waiting', waiting_reason: 'owner', owner_block: { card: '', ask: 'Next I\'ll rerun the tests.', source: 'partway' } }, 'Needs you', /^Stopped partway · Next I'll rerun the tests\.$/);
+  await is({ status: 'waiting', waiting_reason: 'owner', owner_block: { card: '', ask: 'Next I\'ll rerun the tests.', source: 'partway' } }, 'Needs you', /^Ended partway · Next I'll rerun the tests\.$/);
   await is({ status: 'blocked' }, 'Needs you', /^Waiting for your OK since /);
-  await is({ status: 'api_error' }, 'Needs you', /^Stopped on an error /);
+  await is({ status: 'api_error' }, 'Needs you', /^Ended on an error /);
   await is({ status: 'active', activity: 'background_shell', background_jobs: [{ label: 'build.sh', elapsed_s: 120, waiting: false }] }, 'Working', /^Waiting on build · /);
   await is({ status: 'idle', landing: 1, landing_step: { step: 'merging' } }, 'Working', /^Merging$/);
   await is({ status: 'idle', background_jobs: [{ label: 'watch-live.sh', elapsed_s: 120, waiting: true }] }, 'Working', /^Waiting on watch-live · /);
   await is({ status: 'idle' }, 'Today', /^Done \d+:\d\d [AP]M$/);
   await is({ status: 'idle', work_idle_minutes: 10 }, 'Today', /^Done .* · closes \d+:\d\d [AP]M$/);
   await page.screenshot({ path: info.outputPath('work-done.png') });
-  await is({ running: false, status: 'stopped', last_activity: 1, work_ended_at: 1 }, 'Older', /^Stopped /);
+  await is({ running: false, status: 'stopped', last_activity: 1, work_ended_at: 1 }, 'Older', /^Done .* · closed$/);
   expect(await page.evaluate(() => (window as any)._needsInputSessions().length), 'its question stays in Home, not the triage count').toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });

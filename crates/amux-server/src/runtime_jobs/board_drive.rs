@@ -3674,6 +3674,7 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
     let home = crate::config::amux_home();
     let mut report = EphemeralReaperReport { measured: true, ..Default::default() };
     let Ok(entries) = std::fs::read_dir(home.join("sessions")) else { return report };
+    let unreleased = super::release_keeper::read(&home);
     let now_ms = chrono::Utc::now().timestamp_millis();
     for entry in entries.flatten() {
         let file = entry.file_name().to_string_lossy().to_string();
@@ -3726,8 +3727,10 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             let queued = state.store.read_async(move |conn| Ok(conn.query_row("SELECT COUNT(*) FROM steering_queue WHERE session=?1", [lane], |r| r.get::<_, i64>(0))?)).await;
             let landing = crate::api::work::landing_count(&home, name);
             let open = crate::api::work_turn::open_item(&crate::api::session_verbs::load_meta(name), &events, true, now_ms as f64 / 1000.0);
-            if !read || !matches!(queued, Ok(0)) || landing > 0 || open.is_some() {
-                tracing::debug!(session = %name, read, ?queued, landing, open = open.map_or("", |o| o.source), measured = read && queued.is_ok(),
+            // Commits that are not on main, a refused land's among them, are not done either.
+            let unlanded = unreleased.workers.iter().any(|u| u.worker == name);
+            if !read || !matches!(queued, Ok(0)) || landing > 0 || open.is_some() || unlanded {
+                tracing::debug!(session = %name, read, ?queued, landing, unlanded, unlanded_measured = unreleased.measured, open = open.map_or("", |o| o.source), measured = read && queued.is_ok(),
                     n_considered = 1, verdict = "work_kept_not_done", "a Work terminal is idle but not done; kept");
                 continue;
             }
@@ -13591,6 +13594,13 @@ mod tests {
         std::fs::write(&land, "w\n").unwrap();
         assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 0, "its land is on the way");
         std::fs::remove_file(&land).unwrap();
+        let record = home.path().join("run/unreleased.json");
+        std::fs::create_dir_all(home.path().join("run")).unwrap();
+        let left_behind = |worker: &str| std::fs::write(&record, serde_json::json!({"measured_at": 1, "measured": true, "n_considered": 1,
+            "workers": [serde_json::to_value(crate::runtime_jobs::release_keeper::Unreleased { worker: worker.into(), ..Default::default() }).unwrap()]}).to_string()).unwrap();
+        left_behind("w");
+        assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 0, "its land was refused: its commits are not on main");
+        left_behind("someone-else");
         assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 1, "nothing left: it closes");
     }
 

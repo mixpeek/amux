@@ -1317,7 +1317,7 @@ let _msgSearchTimer = null;
 let _msgSearchAbort = null;
 // Filters modal facets (session list). Multi-select within a facet.
 let filterProviders = new Set();   // 'claude' | 'codex' | 'gemini' | 'iterm2' | 'ollama' | 'grok' | 'muse'
-let filterStatuses = new Set();    // 'working' | 'blocked' | 'waiting' | 'idle' | 'stopped'
+let filterStatuses = new Set();    // keys of _WORKER_STATES
 // Stable status key for filtering: card WORKING = 'active' internally.
 // THE ONE CLIENT READING of a worker's status (implicit state machines
 // inventory 2026-10-31, #1). The card badge, the status filter and groups,
@@ -1360,7 +1360,32 @@ function _workerStatus(s) {
   if (s.status === 'api_error') return g('api_error');
   return g('idle');
 }
-function _sessStatusKey(s) { return _workerStatus(s).group; }
+// THE FIVE STATES A PERSON SEES (owner, 2026-12-26: "theres too many terminal states"). `key`
+// above is the evidence and stays what the logic reads; every badge, filter, group, sort and
+// dot shows one of these, with the detail after it. Idle is a named worker with nothing to do;
+// Done is a scratch worker whose one job is over, whether its terminal is still up or closed.
+// Paused is only ever the owner's own.
+const _WORKER_STATES = [
+  { key: 'needs_you', label: 'Needs you' },
+  { key: 'working', label: 'Working' },
+  { key: 'idle', label: 'Idle' },
+  { key: 'done', label: 'Done' },
+  { key: 'paused', label: 'Paused' },
+];
+// Filters saved before the five.
+const _WORKER_STATE_WAS = { starting: 'working', rate_limited: 'working', waiting: 'needs_you', blocked: 'needs_you', error: 'needs_you', api_error: 'needs_you', unknown: 'idle', stopped: 'idle' };
+function _workerState(s) {
+  const k = _workerStatus(s).key, rest = s.work && (s.work_ended_at || s.archived || !s.running) ? 'done' : 'idle';
+  if (k === 'paused') return 'paused';
+  if (k === 'stopped') return s.landing > 0 ? 'working' : s.archived ? 'done' : s.start_failure || s.start_error ? 'needs_you' : rest;
+  if (k === 'waiting') return s.waiting_reason === 'rate_limit' ? 'working' : 'needs_you';
+  if (['pause_incomplete', 'needs_input', 'blocked', 'error', 'api_error'].includes(k)) return 'needs_you';
+  // Only a guess is known: the state it guesses, and the badge says it is one.
+  if (k === 'unknown') return s.status === 'active' ? 'working' : ['waiting', 'blocked'].includes(s.status) ? 'needs_you' : rest;
+  if (k === 'idle') return s.landing > 0 || (s.work && (s.background_jobs || []).length) ? 'working' : rest;
+  return 'working';
+}
+function _sessStatusKey(s) { return _workerState(s); }
 let filterModels = new Set();      // typed model family/capability from /api/models
 // Group pills HIDE as well as filter (owner, 2026-09-24: "press a pill/group
 // and that will hide them from the list"). A tap cycles neutral -> only this
@@ -1514,7 +1539,7 @@ function _applyListView(v) {
   hiddenTags = new Set(arr(v.hidden));
   filterProviders = new Set(arr(v.providers));
   filterModels = new Set(arr(v.models));
-  filterStatuses = new Set(arr(v.statuses));
+  filterStatuses = new Set(arr(v.statuses).map(k => _WORKER_STATE_WAS[k] || k).filter(k => _WORKER_STATES.some(x => x.key === k)));
   searchQuery = typeof v.q === 'string' ? v.q : '';
   logSearchMode = !!v.logs;
   msgSearchMode = !!v.msgs;
@@ -9076,16 +9101,15 @@ async function _fetchSessionsOnce() {
 function _waitingLabel(s) {
   const wr = s.waiting_reason || '';
   // AMUX-5277: blocked on the owner's own card ("Needs input · TP-37").
-  if (wr === 'owner') return s.waiting_label || 'Needs input';
-  if (wr === 'permission_prompt') return 'permission prompt';
-  if (wr === 'rate_limit') return 'rate limited';
+  if (wr === 'owner') return (s.waiting_label || 'Needs you').replace(/^needs input/i, 'Needs you');
+  if (wr === 'permission_prompt') return 'needs you · permission';
+  if (wr === 'rate_limit') return 'working · usage limit';
   // Unsubmitted text is sitting in the composer with no live turn or agents
   // (AMUX-2904) — a message queued behind phantom background tasks, or an
   // Enter that never landed. Named distinctly from a generic "needs input"
   // because the remedy is different: look at the composer, not a picker.
-  if (s.composer_stuck_since) return 'unsubmitted text';
-  if (wr === 'user_input') return 'needs input';
-  return 'waiting';
+  if (s.composer_stuck_since) return 'needs you · unsubmitted text';
+  return 'needs you';
 }
 // NEEDS INPUT (AMUX-5277). The owner, 2026-09-27: "there should've been a status
 // indicator so i can see clearly". tailspin-parity read "working" for 27
@@ -10350,7 +10374,7 @@ function _stoppedWhy(s) {
 function _workerExecutionBadge(s, runtimeBoard, opts) {
   const k = _workerStatus(s).key;
   if (k === 'pending') return '<span class="status-badge idle">' + _workerLifecyclePendingLabel(s) + '…</span>';
-  if (k === 'pause_incomplete') return '<span class="status-badge blocked" title="Pause has not finished stopping this worker. Retry Pause.">pause incomplete</span>';
+  if (k === 'pause_incomplete') return '<span class="status-badge blocked" title="Pause has not finished stopping this worker. Retry Pause.">needs you · pause incomplete</span>';
   if (k === 'paused') return '<span class="status-badge paused">paused</span>';
   let badge = '';
   const tele = s.telemetry || {};
@@ -10359,8 +10383,8 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   // not "working".
   if (k === 'unknown') badge = '<button type="button" class="status-badge unknown" title="'
     + esc('Agent state unknown: only a screen guess (' + (s.status || '?') + ') is available and the status channel is ' + (tele.health || 'unmeasured') + '. ' + (tele.reason || '') + ' Automation will not act on it.')
-    + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">unknown ' + _icon('chevron-down') + '</button>';
-  else if (k === 'retrying') badge = '<span class="status-badge rate-limited" title="A request to the API failed; the agent is waiting to retry it on its own.">retrying</span>';
+    + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">' + _workerState(s).replace('_', ' ') + ' · not confirmed ' + _icon('chevron-down') + '</button>';
+  else if (k === 'retrying') badge = '<span class="status-badge rate-limited" title="A request to the API failed; the agent is waiting to retry it on its own.">working · retrying</span>';
   else if (k === 'background') {
     // A status name and the job's age (MSG-99658: "idle" for 16 minutes while
     // etl_rest2.sh ran for 1h02m). The badge never shows the job's command: a
@@ -10373,22 +10397,22 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     const lead = jobs[0];
     const nRun = s.background_jobs_running ?? jobs.length;
     const long = !!lead && lead.elapsed_s >= _BG_JOB_LONG_S;
-    const text = 'waiting on ' + (lead ? _bgJobName(lead.label) + ' · ' + _bgJobAge(lead.elapsed_s) + (nRun > 1 ? ' +' + (nRun - 1) : '') : 'a job');
+    const text = 'working · ' + (lead ? _bgJobName(lead.label) + ' · ' + _bgJobAge(lead.elapsed_s) + (nRun > 1 ? ' +' + (nRun - 1) : '') : 'a job');
     const tip = 'Its turn is finished and it is waiting on a job it started. It picks up on its own when the job ends.'
       + (long ? ' The job has run ' + _bgJobAge(lead.elapsed_s) + ', which is long: open the terminal to check it is not stuck.' : '')
       + (jobs.length ? ' Jobs: ' + jobs.map(j => j.label + ' (' + _bgJobAge(j.elapsed_s) + ')').join(', ') : '');
     badge = '<span class="status-badge background' + (long ? ' long' : '') + '" title="' + esc(tip) + '">' + (long ? _icon('triangle-alert', 'ic-warn') + ' ' : '') + esc(text) + '</span>';
   }
-  else if (k === 'starting') badge = '<span class="status-badge idle">starting</span>';
+  else if (k === 'starting') badge = '<span class="status-badge idle">working · starting</span>';
   // SAY WHY IT IS STOPPED: amux's own idle stop, and a start that failed, read
   // the same as the owner's Stop otherwise.
   else if (k === 'stopped') badge = s.start_failure || s.idle_stopped_at
     ? '<button type="button" class="status-badge ' + (s.start_failure ? 'blocked' : 'idle') + '" title="' + esc(_stoppedWhy(s)) + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">'
-      + (s.start_failure ? 'start failed' : s.idle_stop_reason === 'memory_pressure' ? 'stopped, low memory' : 'stopped, idle') + ' ▾</button>'
-    : '<span class="status-badge idle">stopped</span>';
+      + (s.start_failure ? 'needs you · start failed' : _workerState(s) + (s.idle_stop_reason === 'memory_pressure' ? ' · closed, low memory' : ' · closed')) + ' ▾</button>'
+    : '<span class="status-badge idle">' + (s.start_error ? 'needs you · did not start' : _workerState(s) + ' · closed') + '</span>';
   else if (k === 'needs_input') badge = _needsInputBadge(s);
   else if (k === 'waiting') badge = '<span class="status-badge waiting"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';
-  else if (k === 'error') badge = '<button type="button" class="status-badge blocked" title="' + esc(s.error_detail || s.state_detail || 'Worker failed; inspect the terminal for the provider error') + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">error ' + _icon('chevron-down') + '</button>';
+  else if (k === 'error') badge = '<button type="button" class="status-badge blocked" title="' + esc(s.error_detail || s.state_detail || 'Worker failed; inspect the terminal for the provider error') + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">needs you · error ' + _icon('chevron-down') + '</button>';
   // ONE PILL FOR ONE STATE (owner, 2026-12-22: backend's header read "Working
   // · agents · Ca", three pills with the last cut off). Live subagents are part
   // of the label; a cardless turn is board bookkeeping, so it is in the tooltip.
@@ -10398,10 +10422,11 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
       + (runtimeBoard.cardless ? ' This turn is informational or control work, not a board card.' : '')) + '">'
       + (s.agents_working ? 'working · agents' : 'working') + '</span>';
   else if (k === 'unattributed') badge = _runtimeBoardSplitBadge(s);
-  else if (k === 'blocked') badge = '<button type="button" class="status-badge blocked" title="Agent is waiting on a permission decision. Click for details." onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">blocked ' + _icon('chevron-down') + '</button>';
-  else if (k === 'rate_limited') badge = '<span class="status-badge rate-limited">rate limited</span>';
-  else if (k === 'api_error') badge = `<button type="button" class="status-badge rate-limited" title="API Error ${esc(s.api_error_code || '5xx')} — server-side and retryable. Send &quot;continue&quot;." onclick="event.stopPropagation();_openStatusDetail('${escJs(s.name)}')">API ${esc(s.api_error_code || '5xx')} ${_icon('chevron-down')}</button>`;
-  else if (k === 'idle' && s.work && !(s.landing > 0) && s.work_ended_at) badge = '<span class="status-badge idle" title="Its last turn is over, nothing of its own is running and it asked you nothing.">done</span>';
+  else if (k === 'blocked') badge = '<button type="button" class="status-badge blocked" title="Agent is waiting on a permission decision. Click for details." onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">needs you · permission ' + _icon('chevron-down') + '</button>';
+  else if (k === 'rate_limited') badge = '<span class="status-badge rate-limited">working · usage limit</span>';
+  else if (k === 'api_error') badge = `<button type="button" class="status-badge rate-limited" title="API Error ${esc(s.api_error_code || '5xx')} — server-side and retryable. Send &quot;continue&quot;." onclick="event.stopPropagation();_openStatusDetail('${escJs(s.name)}')">needs you · API ${esc(s.api_error_code || '5xx')} ${_icon('chevron-down')}</button>`;
+  else if (k === 'idle' && _workerState(s) === 'working') badge = '<span class="status-badge active" title="Its turn is over and its work is still on the way.">working · ' + (s.landing > 0 ? 'landing' : 'waiting on a job') + '</span>';
+  else if (k === 'idle' && _workerState(s) === 'done') badge = '<span class="status-badge idle" title="Its last turn is over, nothing of its own is running and it asked you nothing.">done</span>';
   else if (k === 'idle')    badge = '<span class="status-badge idle"' + _idleMovedTitle(s) + '>idle' + _idleMovedSuffix(s) + '</span>';
 
   // SAY WHEN THE STATUS IS A GUESS (owner, 2026-12-15). `inferred` means amux
@@ -10468,7 +10493,7 @@ function updatePeekStatus() {
     if (_niRow.dataset.markup !== _niHtml) { _niRow.innerHTML = _niHtml; _niRow.dataset.markup = _niHtml; }
     _niRow.hidden = !_niWaiting;
   }
-  if (_niWaiting) badge = badge.replace(_needsInputBadge(s), '<span class="status-badge waiting">needs input</span>');
+  if (_niWaiting) badge = badge.replace(_needsInputBadge(s), '<span class="status-badge waiting">needs you</span>');
   // ONE STATUS, NOT THREE (owner, 2026-12-23, screenshot: "Working", "agents"
   // and "Cardless tu…" crowded the name and pushed the model chip to "c…").
   // The header keeps the status; background agents shrink to the gear alone.
@@ -11417,13 +11442,11 @@ document.addEventListener('mouseout', (e) => {
 function _mdWorkerDotStatus(name) {
   const s = (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === name);
   if (!s) return 'none';
-  const st = _workerStatus(s);
-  return st.key === 'needs_input' ? 'needs_input' : st.group;
+  return _workerState(s);
 }
 function _mdWorkerStatusText(name) {
   const k = _mdWorkerDotStatus(name);
   if (k === 'none') return 'Not running here';
-  if (k === 'needs_input') return 'Waiting on you';
   return _STATUS_LABELS[k] || k;
 }
 function _mdWorkerDotsPaint() {
@@ -16619,7 +16642,7 @@ function _homeRenderList() {
   const items = list.map(o => {
     // Asked and unanswered is "working" only while its worker is on it.
     const w = (sessions || []).find(x => x.name === o.worker), asked = o.status !== 'ready', fresh = Date.now() - o.updated_ms < 120000;
-    const working = asked && (fresh || (!!w && !w.archived && ['working', 'starting'].includes(_sessStatusKey(w)))), held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
+    const working = asked && (fresh || (!!w && !w.archived && _sessStatusKey(w) === 'working')), held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
     const snip = _homePlainReply(o.latest_reply || '').replace(/[#*_`>]/g, '').slice(0, 140);
     return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', by: o.created_by, find: (o.latest_reply || '') + ' ' + (o.worker || ''),
       line: held ? 'An email is waiting for your OK' : working ? 'Working since ' + _homeDay(o.updated_ms) : asked ? 'No answer yet' : snip || 'Answered',
@@ -16658,7 +16681,8 @@ function _homeGroupedHtml(items, allKey, redraw) {
   if (!items.length) return '<div class="home-none">Nothing matches</div>';
   const today = new Date().toDateString();
   const sorted = items.slice().sort((a, b) => (!!b.pinned - !!a.pinned) || (b.needs - a.needs) || (!!(b.busy || b.working) - !!(a.busy || a.working)) || (b.at - a.at));
-  const shown = _home[allKey] ? sorted : sorted.slice(0, 30);
+  // Closed ones are done and gone from the list: "See all" and a search still have them.
+  const shown = _home[allKey] ? sorted : sorted.filter(x => !x.closed || x.pinned || _home.q).slice(0, 30), more = sorted.length > shown.length || _home[allKey];
   // One group per heading.
   const groups = [];
   for (const x of shown) {
@@ -16675,7 +16699,7 @@ function _homeGroupedHtml(items, allKey, redraw) {
       + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : x.step != null ? _landStepHtml(x.step) : '')
       + (several && _madeByText(x.by) ? '<span class="home-row-by">' + esc(x.by.human_name || x.by.text) + '</span> · ' : '') + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
-  return '<div class="home-lines">' + rows + '</div>' + (items.length > 30 ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
+  return '<div class="home-lines">' + rows + '</div>' + (more ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
     + '=!_home.' + allKey + ';' + redraw + '">' + (_home[allKey] ? 'Show fewer' : 'See all ' + items.length) + '</button>' : '');
 }
 function _homeMore(kind, id) {
@@ -16772,13 +16796,13 @@ function _workRowState(s) {
   // Its work can still be on its way after it closed.
   const land = s.landing > 0 ? _landStep(s) : null;
   if (off && land) return row(land.text, ended, { ...busy, step: land.n });
-  if (off) return s.archived ? row(when('Completed', ended), ended) : s.start_error ? row(when('Did not start', ended), ended, needs) : row(when('Stopped', ended), ended);
+  if (off) return s.start_error && !s.archived ? row(when('Did not start', ended), ended, needs) : row(when('Done', ended) + ' · closed', ended, { closed: true });
   if (k === 'starting') return row(when('Starting since', sent), sent, { working: true, busy: true });
-  if (k === 'error' || k === 'api_error') return row(when('Stopped on an error', ended), ended, needs);
-  if (k === 'rate_limited') return row('Waiting for the usage limit' + (s.rate_limited_until ? ', resets ' + _fmtResetTime(s.rate_limited_until) : ''), ended, busy);
+  if (k === 'error' || k === 'api_error') return row(when('Ended on an error', ended), ended, needs);
+  if (k === 'rate_limited' || (k === 'waiting' && s.waiting_reason === 'rate_limit')) return row('Waiting for the usage limit' + (s.rate_limited_until ? ', resets ' + _fmtResetTime(s.rate_limited_until) : ''), ended, busy);
   if (k === 'waiting' || k === 'blocked') {
     const b = s.owner_block || {}, ask = String(b.ask || '').replace(/\s+/g, ' ').trim();
-    if (b.source === 'partway' && ask) return row('Stopped partway · ' + ask, ended, needs);
+    if (b.source === 'partway' && ask) return row('Ended partway · ' + ask, ended, needs);
     return row(ask ? 'Waiting for you · ' + ask : when(k === 'blocked' ? 'Waiting for your OK since' : 'Waiting for you since', ended), ended, needs);
   }
   // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
@@ -16808,7 +16832,7 @@ function _homeRenderWork() {
   const html = _homeGroupedHtml(list.map(s => {
     const st = _workRowState(s), at = st.at;
     const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
-    return { at, needs: st.needs, working: st.working, busy: st.busy, step: st.step, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name,
+    return { at, needs: st.needs, working: st.working, busy: st.busy, closed: st.closed, step: st.step, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name,
       line: st.line + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
@@ -16877,7 +16901,7 @@ async function _peekJobsLoad() {
 }
 function _peekJobHtml(j) {
   const s = (sessions || []).find(x => x.name === j.name) || { name: j.name, archived: j.archived }, k = _sessStatusKey(s);
-  const state = s.archived || k === 'stopped' ? 'Finished' : k === 'waiting' || k === 'blocked' ? 'Waiting for you' : k === 'working' || k === 'starting' ? 'Working' : 'Ready for more';
+  const state = _WORKER_STATES.find(x => x.key === k).label + (s.archived || !s.running ? ' · closed' : '');
   const main = j.commits.filter(c => c.on_main).length, rest = j.commits.length - main;
   const made = !j.commits_measured ? 'commits not readable' : [main ? main + ' on main' : '', rest ? rest + ' not on main' : ''].filter(Boolean).join(', ');
   const n = j.messages + ' message' + (j.messages === 1 ? '' : 's');
@@ -33555,19 +33579,15 @@ document.addEventListener('focusin', e => {
 // prompt") because that is the state where knowing WHY decides whether you
 // should be sending anything at all.
 function _atStatusBadge(s) {
-  const k = _sessStatusKey(s);
-  if (k === 'stopped') {
-    return '<span class="status-badge" style="background:color-mix(in srgb, var(--on-solid) 6%, transparent);' +
-      'color:var(--dim);border:1px solid var(--border);margin-right:var(--space-1-5);">stopped</span>';
-  }
+  const k = _workerStatus(s).key, state = _workerState(s);
   const b = (cls, txt, extra) =>
     `<span class="status-badge ${cls}" style="margin-right:var(--space-1-5);"${extra || ''}>${txt}</span>`;
-  if (k === 'working') return b('active', 'working') + _atAgentsChip(s);
-  if (k === 'waiting' && s.waiting_reason === 'owner') return b('needs-input', esc(_waitingLabel(s)));
+  if (k === 'needs_input') return b('needs-input', esc(_waitingLabel(s)));
   if (k === 'waiting') return b('waiting', esc(_waitingLabel(s)), _waitingTitle(s));
-  if (k === 'rate_limited') return b('rate-limited', 'rate limited');
-  if (k === 'api_error') return b('rate-limited', 'API ' + esc(s.api_error_code || '5xx'));
-  return b('idle', 'idle');
+  if (k === 'rate_limited') return b('rate-limited', 'working · usage limit');
+  if (k === 'api_error') return b('rate-limited', 'needs you · API ' + esc(s.api_error_code || '5xx'));
+  if (state === 'working') return b('active', 'working') + _atAgentsChip(s);
+  return b(state === 'needs_you' ? 'blocked' : state === 'paused' ? 'paused' : 'idle', state.replace('_', ' ') + (!s.running && state !== 'paused' ? ' · closed' : ''));
 }
 // Same chip as the peek header, minus the left margin that assumes a badge
 // precedes it. Whether a lane has live background agents is the difference
@@ -41039,13 +41059,13 @@ function closeFiltersModal() {
 const _PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', iterm2: 'iTerm2', ollama: 'Ollama', grok: 'Grok' };
 const _MODEL_LABELS = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', gpt: 'GPT', gemini: 'Gemini', 'o-series': 'o-series' };
 function _mLabel(x){ return _MODEL_LABELS[x] || (x.charAt(0).toUpperCase()+x.slice(1)); }
-const _STATUS_LABELS = { starting: 'Starting', error: 'Error', working: 'Working', blocked: 'Blocked', waiting: 'Waiting', rate_limited: 'Rate limited', api_error: 'API error', idle: 'Idle', stopped: 'Stopped', unknown: 'Unknown' };
+const _STATUS_LABELS = Object.fromEntries(_WORKER_STATES.map(x => [x.key, x.label]));
 function renderFilterOptions() {
   const live = sessions.filter(s => !s.archived && !_workerLifecycleInactive(s));
   // Status chips — fixed order, only states that exist (or are selected)
   const sEl = document.getElementById('filter-statuses');
   if (sEl) {
-    const opts = ['working', 'blocked', 'waiting', 'error', 'starting', 'rate_limited', 'api_error', 'idle', 'unknown', 'stopped']
+    const opts = _WORKER_STATES.map(x => x.key)
       .filter(k => filterStatuses.has(k) || live.some(x => _sessStatusKey(x) === k));
     sEl.innerHTML = opts.length ? opts.map(k => {
       const on = filterStatuses.has(k);
@@ -56062,18 +56082,7 @@ let _tileJustDragged = false; // keep for toggle() guard
 // recency (ha-bed-lights, 2026-11-24). Status order is the 'status' sort's job.
 // Status sorting and grouping share the same keys as the displayed filters.
 // Pins cannot move an idle worker into the working group (AMUX-4237).
-const _WORKER_STATUS_GROUPS = [
-  { key: 'working', label: 'Working', defaultOpen: true },
-  { key: 'waiting', label: 'Waiting', defaultOpen: true },
-  { key: 'blocked', label: 'Blocked', defaultOpen: true },
-  { key: 'error', label: 'Error', defaultOpen: true },
-  { key: 'starting', label: 'Starting', defaultOpen: true },
-  { key: 'api_error', label: 'API Error', defaultOpen: true },
-  { key: 'rate_limited', label: 'Rate Limited', defaultOpen: true },
-  { key: 'idle', label: 'Idle', defaultOpen: true },
-  { key: 'unknown', label: 'Unknown', defaultOpen: true },
-  { key: 'stopped', label: 'Stopped', defaultOpen: false },
-];
+const _WORKER_STATUS_GROUPS = _WORKER_STATES.map(x => ({ ...x, defaultOpen: true }));
 const _WORKER_STATUS_PRI = Object.fromEntries(_WORKER_STATUS_GROUPS.map((g, i) => [g.key, i]));
 let _workerStatusOrderVerdict = '';
 function _naturalSortSessions(a, b) {
@@ -65125,8 +65134,8 @@ function _bqIs(item, val, ix) {
     // looks identical to one still legitimately waiting.
     case 'armedstale': return _BQ_DORMANT.has((item.type || '').toLowerCase()) && !_BQ_CLOSED.has(st)
                               && (Date.now() / 1000 - (item.updated || 0)) / 86400 > _BQ_ROT_DAYS;
-    case 'working':  return !!sess && _workerStatus(sess).group === 'working';
-    case 'waiting':  return !!sess && _workerStatus(sess).group === 'waiting';
+    case 'working':  return !!sess && _workerState(sess) === 'working';
+    case 'waiting':  return !!sess && _workerState(sess) === 'needs_you';
     case 'gated':    return !!sess && !!(sess.credit_limited || sess.rate_limited_until);
     // Needs-you (AMUX-2167): the DURABLE union, not just live session state.
     // A session working other cards while these await your call read as
@@ -71492,8 +71501,8 @@ function _updateGridPane(name) {
   if (!dot && !frame) { removeGridPane(name); return; }  // pane was removed
   if (dot) {
     const s = (sessions || []).find(s => s.name === name);
-    const grp = s ? _workerStatus(s).group : 'stopped';
-    dot.className = 'gp-dot' + (grp === 'stopped' ? '' : grp === 'working' ? ' working' : (grp === 'waiting' || grp === 'blocked') ? ' waiting' : ' idle');
+    const st = s && s.running ? _workerState(s) : '';
+    dot.className = 'gp-dot' + (!st ? '' : st === 'working' ? ' working' : st === 'needs_you' ? ' waiting' : ' idle');
   }
 }
 
@@ -105350,7 +105359,7 @@ function _pipeTop(p, d) {
 }
 
 // ── The overview: every change counted, before any list ──
-const _PIPE_PHASES = { written: 'Written', queued: 'Queued', checked: 'Being checked', reviewed: 'In review', merging: 'Merging', landed: 'Landed', deployed: 'Deploying', live: 'Live', stopped: 'Stopped' };
+const _PIPE_PHASES = { written: 'Written', queued: 'Queued', checked: 'Being checked', reviewed: 'In review', merging: 'Merging', landed: 'Landed', deployed: 'Deploying', live: 'Live', stopped: 'Refused' };
 const _PIPE_BY = [['group', 'Group'], ['repo', 'Repository'], ['worker', 'Worker'], ['stage', 'Phase'], ['reviewer', 'Reviewer']];
 function _pipeDrill(kind, key, value) {
   const p = _pipe[kind];
@@ -105374,7 +105383,7 @@ function _pipeOverview(p, d, slot) {
   const by = '<div class="pipe-by" role="group" aria-label="Group by">' + _PIPE_BY.filter(([k]) => p.kind === 'main' || !['worker', 'group'].includes(k)).map(([k, t]) => '<button type="button" class="btn pipe-tab" aria-pressed="' + (o.by === k) + '" onclick="_pipeBy(\'' + p.kind + '\',\'' + k + '\')">' + t + '</button>').join('') + '</div>';
   const key = { group: 'group', repo: 'repo', worker: 'worker', stage: 'phase' }[o.by], none = ['no group', 'no worker named', 'not recorded'];
   _pipePut(slot('table'), '<h3>By ' + _PIPE_BY.find(x => x[0] === o.by)[1].toLowerCase() + ' <span class="pol-count">' + o.groups + '</span></h3>' + by + (o.table.length ? o.table.slice(0, 25).map(x => {
-    const inner = '<span class="pipe-grow"><b>' + esc(o.by === 'stage' ? _PIPE_PHASES[x.name] || x.name : x.name) + '</b><br><span class="pipe-dim">' + esc([x.landed_7d + ' landed', x.stopped_7d + ' stopped in 7 days'].join(', ')) + '</span></span><span>' + x.in_flight + ' in progress<span class="pipe-dim">' + (x.oldest_s === null ? '' : ', ' + esc(old(x.oldest_s))) + '</span></span>';
+    const inner = '<span class="pipe-grow"><b>' + esc(o.by === 'stage' ? _PIPE_PHASES[x.name] || x.name : x.name) + '</b><br><span class="pipe-dim">' + esc([x.landed_7d + ' landed', x.stopped_7d + ' refused in 7 days'].join(', ')) + '</span></span><span>' + x.in_flight + ' in progress<span class="pipe-dim">' + (x.oldest_s === null ? '' : ', ' + esc(old(x.oldest_s))) + '</span></span>';
     return key && !none.includes(x.name) ? '<button type="button" class="btn pipe-wait-row" ' + drill(key, x.name) + '>' + inner + '</button>' : '<div class="pipe-line">' + inner + '</div>';
   }).join('') + (o.groups > 25 ? '<div class="pol-why">The busiest 25 of ' + o.groups + '. Filter to reach the rest.</div>' : '') : '<div class="pol-empty">' + (o.by === 'reviewer' ? 'No open review is recorded.' : 'No changes in 7 days.') + '</div>'));
 }
@@ -105568,7 +105577,7 @@ function _pipePage(p, r, full) {
     + _pipeOut() + '</div>'
     + _pipeCard('From message to live', _pipeTrail(r, full), true)
     + _pipeCard('Timeline', _pipeBarHtml(p, r) + '<ol class="pipe-steps">' + r.stages.map(s => '<li class="' + esc(s.state) + '"><span class="pipe-step-n">' + esc(_PIPE_STAGES[s.name] || s.name) + '</span>' + (_pipePlace(p, s) || '<span></span>') + '<span class="pipe-step-t">' + esc(say(s)) + '</span><span class="pipe-dim">' + esc([times(s), full ? _pipeUse(s) : ''].filter(Boolean).join('. ')) + '</span></li>').join('') + '</ol>'
-      + (full ? '<h3 class="pipe-h3">Tries</h3>' + (x.attempts?.length ? x.attempts.map(a => '<div class="pipe-line"><span class="status-badge ' + (a.pass ? 'active">Passed' : 'blocked">Stopped') + '</span><span class="pipe-grow">' + esc(_pipeWhen(a.at)) + ', ' + esc(_pipeDur(a.secs)) + (a.blocked_by?.length ? ', by ' + esc(a.blocked_by.join(' and ')) : '') + '<br><span class="pipe-dim">version ' + esc(String(a.version).slice(0, 9)) + '</span></span>' + (a.run_url ? _pipeOutLink(a.run_url, 'Run') : '') + '</div>').join('') : '<div class="pol-empty">' + esc(x.attempts_why || 'Not recorded.') + '.</div>') + '' : ''), true)
+      + (full ? '<h3 class="pipe-h3">Tries</h3>' + (x.attempts?.length ? x.attempts.map(a => '<div class="pipe-line"><span class="status-badge ' + (a.pass ? 'active">Passed' : 'blocked">Refused') + '</span><span class="pipe-grow">' + esc(_pipeWhen(a.at)) + ', ' + esc(_pipeDur(a.secs)) + (a.blocked_by?.length ? ', by ' + esc(a.blocked_by.join(' and ')) : '') + '<br><span class="pipe-dim">version ' + esc(String(a.version).slice(0, 9)) + '</span></span>' + (a.run_url ? _pipeOutLink(a.run_url, 'Run') : '') + '</div>').join('') : '<div class="pol-empty">' + esc(x.attempts_why || 'Not recorded.') + '.</div>') + '' : ''), true)
     + part('Resource use', _pipeUsage(x))
     + part('Commit and files', c.measured ? '<div class="pipe-acts">' + (r.commit_url ? _pipeOutLink(r.commit_url, 'Diff on GitHub') : '<span class="pipe-dim">Not on GitHub until it lands.</span>') + '</div><pre class="pipe-commit">' + esc(c.message) + '</pre>' + c.files.map(f => '<div class="pipe-line"><span class="pipe-grow pipe-mono">' + esc(f.path) + '</span><span class="pipe-dim">' + (f.added === null ? 'binary' : '+' + f.added + ' -' + f.removed) + '</span></div>').join('') + (c.n_files > c.files.length ? '<div class="pol-why">And ' + (c.n_files - c.files.length) + ' more files.</div>' : '') : '<div class="pol-empty">Not recorded: ' + esc(c.why_unmeasured || 'no commit') + '.</div>')
     + part('Reviews and approvals', _pipeReviews(r, true))
@@ -105591,7 +105600,7 @@ const _pipeStepWords = t => {
   if (t.name === 'message' && t.state === 'done') return _pipeN(n, 'message') + (t.inferred ? ', inferred' : '') + (t.at ? ', ' + _pipeWhen(t.at) : '');
   if (t.name === 'task') return t.state === 'todo' ? 'none yet' : _pipeN(n, 'task') + (t.state === 'active' ? ', no commit yet' : '');
   if (t.name === 'commit') return t.state === 'done' ? 'made' + (t.at ? ' ' + _pipeWhen(t.at) : '') : 'none yet';
-  return ({ done: time ? (t.secs < 1 ? 'no wait' : _pipeDur(t.secs)) : 'done, time not recorded', active: (time ? _pipeDur(t.secs) : 'now') + ' so far', failed: 'stopped here' + (time ? ' after ' + _pipeDur(t.secs) : ''), todo: 'ahead', skipped: 'not needed' }[t.state] || t.state) + (t.why ? ', ' + t.why : '');
+  return ({ done: time ? (t.secs < 1 ? 'no wait' : _pipeDur(t.secs)) : 'done, time not recorded', active: (time ? _pipeDur(t.secs) : 'now') + ' so far', failed: 'refused here' + (time ? ' after ' + _pipeDur(t.secs) : ''), todo: 'ahead', skipped: 'not needed' }[t.state] || t.state) + (t.why ? ', ' + t.why : '');
 };
 function _pipeTrack(r, jump) {
   return (r.trail || []).map(t => {
@@ -105928,7 +105937,7 @@ function _pipeOpenAt(kind, el) {
 function _pipeAskRow(p, m) {
   const text = _pipeClean(String(m.text || '').replace(/^\[\d+:\d+ [AP]M\] /, ''), 160), made = m.releases.map(r => _pipeOpenLink(p, r)).join('');
   return '<article class="pipe-rl pipe-ask" data-land="' + esc(m.id) + '"><div class="pipe-rl-t"><details class="pipe-msg" ontoggle="_pipeMsgRead(this)" data-msg="' + esc(m.id) + '"><summary>' + esc(text || 'An empty message') + '</summary><div class="pipe-msg-t">Loading…</div></details><span class="pipe-dim">' + esc(m.id + ' · ' + m.why) + '</span>' + (made ? '<div class="pipe-made">' + made + (m.n_releases > m.releases.length ? '<span class="pipe-dim">and ' + (m.n_releases - m.releases.length) + ' more</span>' : '') + '</div>' : '') + '</div>'
-    + '<div class="pipe-rl-s"><span class="status-badge ' + (_PIPE_STAND[m.state] || 'idle') + '">' + esc(m.state) + '</span>' + _pipePrio(p, m) + '</div><div class="pipe-rl-k">' + _pipeTrack(m) + '</div>'
+    + '<div class="pipe-rl-s"><span class="status-badge ' + (_PIPE_STAND[m.state] || 'idle') + '">' + esc(m.state === 'Stopped' ? 'Refused' : m.state) + '</span>' + _pipePrio(p, m) + '</div><div class="pipe-rl-k">' + _pipeTrack(m) + '</div>'
     + '<div class="pipe-rl-n"><span class="pipe-lbl">Changes </span>' + m.n_releases + '</div><div class="pipe-rl-e"><span class="pipe-lbl">Asked </span>' + esc(_pipeWhen(m.at)) + '</div>'
     + '<div class="pipe-rl-w">' + _pipeWho(m) + '</div><div class="pipe-rl-m">' + (m.tasks.length ? m.tasks.map(_pipeTask).join('') : '<span class="pipe-dim">No task recorded</span>') + '</div></article>';
 }

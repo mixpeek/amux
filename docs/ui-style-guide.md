@@ -161,7 +161,7 @@ layout comparison across themes.
 | Background work | `runOp()`, `data-op="<kind>:<key>"` (`state/ops.mjs`; `.op-row`) | Work that goes on after the press. Notifications, the bell and any `data-op` element show its progress, Cancel, failure and Retry on every device. Never a poller or a "still running" toast of your own. How to add one: `docs/design/background-operations.md`. |
 | Input/select/textarea | `.input`, `.ui-field`, `.ui-help` | Persistent label, consistent border/height/type size; native mobile selectors. |
 | Invalid field | `aria-invalid="true"`, `.ui-error` | Explain the correction beside the field; connect it with `aria-describedby`. |
-| Status | `.status-badge.active/.waiting/.idle` | Shared semantic treatment with a readable label. |
+| Status | `.status-badge.active/.waiting/.idle` | Shared semantic treatment with a readable label. A worker shows one of five states from `_workerState`, never a raw status: `docs/reference/worker-states.md`. |
 | Icon control | Existing glyph + accessible button label | Keep 🔔 and ⚙ in the toolbar. At least 44×44 pixels on mobile. |
 | Confirmation | `showConfirm` / `showAlert` / `showPrompt` | Use the established helpers; surface the outcome and preserve an unsent draft on cancellation. |
 | Standard dialog | `.modal-overlay > .modal` | Heading and Close, scrollable `.modal-body`, reachable `.modal-footer`. |

@@ -83,7 +83,7 @@ test('needs-input chip has its own row, is not clipped, and opens the card with 
   await page.waitForTimeout(500);
   await page.evaluate(() => (globalThis as any).updatePeekStatus());
   expect(await page.evaluate(() => (globalThis as any).eval('sessions').some((x: any) => x.name === 'ni-worker'))).toBe(true);
-  await expect(page.locator('#peek-title-row')).toContainText('needs input');
+  await expect(page.locator('#peek-title-row')).toContainText('needs you');
   // A status update must not rebuild the chip: polls run constantly, and a
   // button replaced mid-tap swallows the tap.
   // Measured inside one synchronous call, so a background poll that really

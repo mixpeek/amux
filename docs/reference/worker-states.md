@@ -3,15 +3,36 @@
 What each state means, what it costs, what wakes it, and when amux stops a
 worker by itself. Measured on a 32 GB Mac with 47 workers, 2026-12-20.
 
-## States
+## The five states
+
+Every badge, filter, group and list shows one of these, with the detail after it
+("Working · usage limit"). `_workerState` in `app.js` decides it.
+
+| State | Means | Leaves the list |
+|---|---|---|
+| **Needs you** | it cannot go on without you: a question, an approval, an error, a failed start | no, sorts first |
+| **Working** | busy, or waiting on a job, a land or a usage limit | no |
+| **Idle** | a named worker with nothing to do | no |
+| **Done** | a scratch worker whose one job is over | once it closes; "See all" and search keep it, and a message reopens it |
+| **Paused** | you put it on hold | no, until you Resume it |
+
+"Closed" after a state means nothing is running, so it uses no CPU or memory. A
+scratch worker closes when it has been idle for `AMUX_WORK_IDLE_MINUTES` (off
+until set). One that asked you something, has a job or a land under way, or has
+commits that are not on main, such as a refused land, stays open.
+
+A release that failed its checks is **Refused** in Pipelines, so it is not
+confused with a worker.
+
+## What runs behind each state
 
 | State | Processes | Memory | Conversation | What wakes it | Dashboard shows |
 |---|---|---|---|---|---|
 | **Working** | Claude, its MCP servers, tools, jobs | median 375 MiB, 13 GB with dev servers | live | n/a | working, background job, retrying |
 | **Idle**: the turn ended and nothing runs | Claude and its MCP servers | median 131 MiB (87 to 403) | live | any message, schedule or board work | idle |
-| **Waiting, blocked, rate limited, error** | as idle | as idle | live | your answer, or the reset | waiting, blocked, ... |
-| **Stopped, idle**: amux stopped it | none, no terminal | 0 | kept on disk | any message, schedule, board work, Start | stopped, idle (or stopped, low memory) |
-| **Stopped**: you pressed Stop | an empty shell | about 4 MiB | kept | your message or Start; board work and boot recovery hold | stopped |
+| **Waiting, blocked, rate limited, error** | as idle | as idle | live | your answer, or the reset | needs you, or working for a usage limit |
+| **Stopped, idle**: amux stopped it | none, no terminal | 0 | kept on disk | any message, schedule, board work, Start | idle · closed (or closed, low memory) |
+| **Stopped**: you pressed Stop | an empty shell | about 4 MiB | kept | your message or board work and boot recovery hold | idle · closed |
 | **Paused** | an empty shell | about 4 MiB | kept | Resume only; messages wait | paused section |
 | **Archived** | none, no terminal | 0 | kept | Wake only | archived section |
 | **Expired**: its record was retired | none | 0 | kept | Resume | expired section |
@@ -84,7 +105,7 @@ holds it.
 Start, Resume and Wake are refused when the machine is out of memory. The
 message says so and offers to stop the longest-idle workers, or to start anyway.
 That offer is your choice, so it works whether or not idle stop is on.
-A launch that fails later shows **start failed** on the worker with the reason.
+A launch that fails later shows **needs you · start failed** on the worker with the reason.
 
 "Too many open files" is the terminal server's limit, not memory. Each worker
 holds two files in tmux, and a tmux server started by launchd allowed 256, about
