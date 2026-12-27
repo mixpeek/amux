@@ -4373,8 +4373,8 @@ fn subagent_dir_newest(subs: &std::path::Path) -> f64 {
         if !f.file_name().to_string_lossy().ends_with(".jsonl") {
             continue;
         }
-        if let Some(m) = f
-            .metadata()
+        // Through a link: a transcript storage tiering moved keeps its own time.
+        if let Some(m) = std::fs::metadata(f.path())
             .ok()
             .and_then(|md| md.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

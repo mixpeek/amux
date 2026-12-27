@@ -82434,7 +82434,7 @@ async function _tierLoad() {
   const prev = _tier;
   const r = await fetch(API + '/api/tiering').then(r => r.ok ? r.json() : null).catch(() => null);
   _tier = r;
-  const busy = !!(r && (r.ticking || (r.folders || []).some(f => f.op)));
+  const busy = !!(r && (r.ticking || r.files_running || (r.folders || []).some(f => f.op)));
   if (busy && !_tierTimer) _tierTimer = setInterval(_tierPoll, 2000);
   if (!busy) _tierStopPolling();
   // Say when a move finishes, so a click that took minutes does not end in silence.
@@ -82533,7 +82533,7 @@ function _tierPlacesHtml(t) {
   h += '<div class="reclaim-safe-text">Each folder inside a place moves on its own, and new ones are picked up as they appear. * stands for any one folder name.</div>';
   (t.places || []).forEach((p, i) => {
     h += `<div class="reclaim-actions-row" data-tier-place="${esc(p.pattern)}">
-      <label class="reclaim-safe-text tier-inline tier-grow"><input type="checkbox"${p.on ? ' checked' : ''} onchange="_tierPlaceSet(${i},{on:this.checked})"> <span><code>${esc(p.pattern)}</code>${p.on ? `, ${p.roots} found` : ', off'}</span></label>
+      <label class="reclaim-safe-text tier-inline tier-grow"><input type="checkbox"${p.on ? ' checked' : ''} onchange="_tierPlaceSet(${i},{on:this.checked})"> <span><code>${esc(p.pattern)}</code>${p.on ? (p.files ? _tierFilesText(p, t.files_running) : `, ${p.roots} found`) : ', off'}</span></label>
       <label class="reclaim-safe-text tier-inline"><input class="input tier-num" type="number" min="1" max="3650" value="${Number(p.idle_days)}" aria-label="Idle days for ${esc(p.pattern)}" onchange="_tierPlaceSet(${i},{idle_days:Number(this.value)})"> idle days</label>
       <button class="btn" data-tier-act="place-remove" onclick="_tierPlaceSet(${i},null)">Remove</button>
     </div>`;
@@ -82542,8 +82542,15 @@ function _tierPlacesHtml(t) {
     <button class="btn" id="tier-place-add" onclick="_tierPlaceAdd()">Add place</button></div></div>`;
 }
 
+// A place whose transcripts move one by one has sizes to show, not folders found.
+function _tierFilesText(p, running) {
+  const r = p.last_pass, now = running ? ' Checking now.' : '';
+  if (!r) return ', old conversations. ' + (now.trim() || 'Not checked yet.');
+  return `, old conversations: ${_tierBytes(r.on_drive)} on the cold drive, ${_tierBytes(r.on_mac)} on this Mac.${now}${r.why ? ` <span class="tier-unreadable">${esc(r.why)}</span>` : ''}`;
+}
+
 async function _tierPlacesSave(places) {
-  const r = await _tierCall('PUT', '/api/tiering/config', {places: places.map(p => ({pattern: p.pattern, idle_days: p.idle_days, on: p.on}))});
+  const r = await _tierCall('PUT', '/api/tiering/config', {places: places.map(p => ({pattern: p.pattern, idle_days: p.idle_days, on: p.on, files: !!p.files}))});
   if (!r.ok) showToast(r.j?.error || `Could not save the places (HTTP ${r.status})`);
   else {
     showToast('Places saved');

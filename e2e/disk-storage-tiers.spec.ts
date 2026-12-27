@@ -25,7 +25,7 @@ test.beforeAll(async ({}, info) => {
 });
 
 test.afterAll(async () => {
-  for (const d of [base, cold]) if (d) fs.rmSync(d, {recursive: true, force: true});
+  for (const d of [base, cold, cold && cold + '-files']) if (d) fs.rmSync(d, {recursive: true, force: true});
 });
 
 /** A small project-like tree: nested folders, a binary file, a hard link. */
@@ -277,6 +277,44 @@ test('a place covers a new repo by itself, from the Disk tab', async ({page}) =>
   await page.click('#tier-run');
   await expect(b).toHaveCount(0, {timeout: 30_000});
   expect(fs.lstatSync(path.join(dev, 'repo-a/.worktrees/old')).isSymbolicLink()).toBe(true);
+});
+
+test('old conversations move one by one, and still read and grow through their path', async ({page, request}) => {
+  test.setTimeout(150_000);
+  const proj = path.join(base, 'history/projects/-p');
+  fs.mkdirSync(proj, {recursive: true});
+  const line = JSON.stringify({type: 'user', message: {content: 'x'.repeat(1000)}}) + '\n';
+  const body = line.repeat(1500);
+  const old = path.join(proj, 'old.jsonl'), fresh = path.join(proj, 'fresh.jsonl');
+  fs.writeFileSync(old, body);
+  fs.writeFileSync(fresh, body);
+  const t = Date.now() / 1000 - 30 * DAY;
+  fs.utimesSync(old, t, t);
+  const pattern = path.dirname(proj);
+  const put = (places: unknown[]) => request.put('/api/tiering/config', {data: {places}});
+  expect((await put([{pattern, idle_days: 14, on: true, files: true}])).ok()).toBe(true);
+
+  await openDisk(page);
+  const place = page.locator(`[data-tier-place="${pattern}"]`);
+  await expect(async () => {
+    if (!fs.lstatSync(old).isSymbolicLink()) await page.locator('#tier-run').click({timeout: 1000});
+    expect(fs.lstatSync(old).isSymbolicLink()).toBe(true);
+  }).toPass({timeout: 60_000, intervals: [2000]});
+  await expect(place).toContainText('1.5 MB on the cold drive, 1.5 MB on this Mac', {timeout: 30_000});
+  expect(fs.lstatSync(fresh).isSymbolicLink()).toBe(false);
+  expect(fs.readFileSync(old, 'utf8')).toBe(body);
+  expect(fs.readlinkSync(old).startsWith(cold + '-files/')).toBe(true);
+  fs.appendFileSync(old, line);
+  expect(fs.readFileSync(old, 'utf8')).toBe(body + line);
+  expect(await page.locator('#tier-places').evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+
+  // Changing its days from the page keeps it a place for files.
+  await place.locator('input[type=number]').fill('20');
+  await place.locator('input[type=number]').blur();
+  await expect(page.locator('#toast')).toContainText('Places saved');
+  const now = await (await request.get('/api/tiering')).json();
+  expect(now.places).toMatchObject([{pattern, idle_days: 20, files: true}]);
+  expect((await put([])).ok()).toBe(true);
 });
 
 test('refusals are specific and never read as success', async ({page}) => {

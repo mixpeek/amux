@@ -338,7 +338,12 @@ async fn tick(app: crate::api::AppState) {
         codex_sources(&mut sources);
         let now = crate::config::now_f64();
         let live: std::collections::HashSet<String> = sources.iter().map(|s| s.path.to_string_lossy().to_string()).collect();
-        let deleted: Vec<String> = known.keys().filter(|k| !live.contains(*k)).cloned().collect();
+        let deleted: Vec<String> = known
+            .keys()
+            // A transcript on a drive that is away still has its link: not deleted.
+            .filter(|k| !live.contains(*k) && std::fs::symlink_metadata(k).is_err())
+            .cloned()
+            .collect();
         let todo = pick(&sources, &known, now, quiet);
         let backlog = todo.len();
         let claims = crate::api::session_verbs::conversation_claims();

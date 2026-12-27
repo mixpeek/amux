@@ -48,6 +48,8 @@
 //! expanded on every tick into roots whose subfolders age one by one, so a new
 //! repo or worktree is covered the day it appears. The status reports how much
 //! of the used space is watched, so the next gap is a number on the page.
+//! A place marked `files` ages each file instead of each folder; see
+//! `tiering_files.rs`, which does this for conversation transcripts.
 //!
 //! The point of all of it is that a person or an agent never notices: paths
 //! keep working through the link, nothing moves while it is open, and moves are
@@ -91,6 +93,9 @@
 //! link would appear in every lane's `git status`; and nothing may be open in
 //! it. Every refusal is recorded on the folder with its class and logged with
 //! `verdict = "tier_refused"`.
+
+#[path = "tiering_files.rs"]
+mod files;
 
 use super::reclaim::{df_bytes, guard_path, home_dir, now_secs};
 use super::reclaim_owner;
@@ -254,6 +259,12 @@ pub(crate) struct Config {
     /// Patterns expanded into watched roots on every tick. See `Place`.
     #[serde(default = "default_places")]
     pub places: Vec<Place>,
+    /// The last pass over each place marked `files`, by pattern.
+    #[serde(default)]
+    pub files: std::collections::BTreeMap<String, files::FilesReport>,
+    /// Which built-in places this file was offered (`offer_new_places`).
+    #[serde(default)]
+    pub places_rev: u32,
     /// When a tick first found the cold drive not connected; None while it is.
     #[serde(default)]
     pub offline_since: Option<i64>,
@@ -284,6 +295,9 @@ pub(crate) struct Place {
     pub idle_days: u32,
     #[serde(default = "yes")]
     pub on: bool,
+    /// Age each transcript in it, not each folder. Set when the place is made.
+    #[serde(default)]
+    pub files: bool,
 }
 
 /// What amux itself piles up, for an install at the default home only. An e2e
@@ -296,8 +310,25 @@ fn default_places() -> Vec<Place> {
 fn known_places() -> Vec<Place> {
     [("~/Dev/*/.worktrees", 3), ("~/Dev/*/.claude/worktrees", 3), ("~/.amux/restore", 7), ("~/.amux/evidence", 14)]
         .into_iter()
-        .map(|(p, d)| Place { pattern: p.into(), idle_days: d, on: true })
+        .map(|(p, d)| Place { pattern: p.into(), idle_days: d, on: true, files: false })
+        .chain([Place { pattern: "~/.claude/projects".into(), idle_days: 14, on: true, files: true }])
         .collect()
+}
+
+const PLACES_REV: u32 = 1;
+
+/// Add the built-in places newer than this file, once: the list is saved, so a
+/// default alone reaches only a new install, and one a person removed stays gone.
+fn offer_new_places(c: &mut Config, known: Vec<Place>) {
+    if c.places_rev >= PLACES_REV {
+        return;
+    }
+    c.places_rev = PLACES_REV;
+    for p in known.into_iter().filter(|p| p.files) {
+        if !c.places.iter().any(|x| x.pattern == p.pattern) {
+            c.places.push(p);
+        }
+    }
 }
 
 impl Default for Config {
@@ -314,6 +345,8 @@ impl Default for Config {
             watch_scratch: true,
             critical_free_pct: default_critical(),
             places: default_places(),
+            files: Default::default(),
+            places_rev: PLACES_REV,
             offline_since: None,
         }
     }
@@ -1801,7 +1834,7 @@ fn expand_place(pattern: &str, home: &Path) -> Vec<PathBuf> {
 /// where they are (as "Stop watching" does). Returns how many roots were added
 /// and a note for each match that could not be.
 pub(crate) fn discover_places(c: &mut Config, home: &Path) -> (usize, Vec<String>) {
-    let on: Vec<Place> = c.places.iter().filter(|p| p.on).cloned().collect();
+    let on: Vec<Place> = c.places.iter().filter(|p| p.on && !p.files).cloned().collect();
     let moving: std::collections::HashSet<String> = c.folders.iter().filter(|f| f.op.is_some()).filter_map(|f| f.parent.clone()).collect();
     let gone: std::collections::HashSet<String> = c
         .folders
@@ -1997,6 +2030,8 @@ pub(crate) async fn tick(trigger: &'static str) -> Option<TickReport> {
         }
         rep = tick_inner("rerun").await;
     }
+    // Before the tick reads as over, so a page following it sees no gap.
+    files::start_if_due(matches!(trigger, "manual" | "places"), STARTED.get_or_init(Instant::now).elapsed());
     TICKING.store(false, Ordering::SeqCst);
     // A backlog drains on its own. Folders left unmeasured because the walking
     // budget ran out get the next pass shortly, not at the next interval: 323
@@ -2023,7 +2058,10 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not add worker scratch"),
     }
     let mut place_notes = Vec::new();
-    match update(|c| discover_places(c, &home_dir())) {
+    match update(|c| {
+        offer_new_places(c, default_places());
+        discover_places(c, &home_dir())
+    }) {
         Ok((n, notes)) => {
             if n > 0 {
                 tracing::info!(added = n, verdict = "tier_place_watched", "tiering: watching new folders in the listed places");
@@ -2288,7 +2326,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     if critical && rep.moved == 0 {
         // Nothing left that may move and still short: the space is somewhere
         // tiering does not watch, or in use. Say how much each is.
-        let c = coverage(&cfg.folders, mac_free, mac_total);
+        let c = coverage(&cfg.folders, mac_free, mac_total).with_files(&cfg);
         tracing::warn!(mac_free, watched_on_mac = c.on_mac, used = c.used, refused = rep.refused, measured = true, n_considered = rep.considered,
             verdict = "tier_critical_unrelieved", "tiering: the Mac is critically low and nothing watched could move");
     }
@@ -2312,6 +2350,16 @@ pub(crate) struct Coverage {
     pub used: u64,
     pub on_mac: u64,
     pub on_drive: u64,
+}
+
+impl Coverage {
+    fn with_files(mut self, c: &Config) -> Self {
+        for r in c.places.iter().filter(|p| p.files && p.on).filter_map(|p| c.files.get(&p.pattern)) {
+            self.on_mac += r.on_mac;
+            self.on_drive += r.on_drive;
+        }
+        self
+    }
 }
 
 fn coverage(folders: &[Folder], free: u64, total: u64) -> Coverage {
@@ -2600,10 +2648,12 @@ async fn status() -> Response {
         "auto": cfg.auto,
         "watch_scratch": cfg.watch_scratch,
         "places": cfg.places.iter().map(|p| json!({
-            "pattern": p.pattern, "idle_days": p.idle_days, "on": p.on,
+            "pattern": p.pattern, "idle_days": p.idle_days, "on": p.on, "files": p.files,
+            "last_pass": cfg.files.get(&p.pattern).filter(|_| p.files),
             "roots": cfg.folders.iter().filter(|f| f.place.as_ref() == Some(&p.pattern)).count(),
         })).collect::<Vec<_>>(),
-        "coverage": df_bytes(&home_dir()).map(|(free, total)| coverage(&cfg.folders, free, total)),
+        "coverage": df_bytes(&home_dir()).map(|(free, total)| coverage(&cfg.folders, free, total).with_files(&cfg)),
+        "files_running": files::running(),
         "interval_s": TICK_SECS,
         "ticking": TICKING.load(Ordering::SeqCst),
         "volumes": volumes(),
@@ -2737,7 +2787,12 @@ async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response
                     }
                 }
             }
-            c.places = new;
+            // Whether a place ages files or folders is fixed when it is made, so
+            // a page opened before the field existed cannot turn it off.
+            let was = std::mem::replace(&mut c.places, new);
+            for p in c.places.iter_mut() {
+                p.files = was.iter().find(|o| o.pattern == p.pattern).map_or(p.files, |o| o.files);
+            }
         }
         c.critical_free_pct = crit;
         if let Some(p) = cold.clone() {
@@ -3412,7 +3467,7 @@ mod tests {
             fs::create_dir_all(home.join(p)).unwrap();
         }
         let mut c = Config { cold_root: "/Volumes/Bulk/amux/tier".into(), folders: Vec::new(), ..Config::default() };
-        c.places = vec![Place { pattern: "~/Dev/*/.worktrees".into(), idle_days: 3, on: true }];
+        c.places = vec![Place { pattern: "~/Dev/*/.worktrees".into(), idle_days: 3, on: true, files: false }];
         assert_eq!(discover_places(&mut c, home).0, 2);
         assert_eq!(discover(&mut c), (2, 0));
         assert_eq!(discover_places(&mut c, home).0, 0, "idempotent");
@@ -3439,7 +3494,7 @@ mod tests {
         fs::create_dir_all(home.join(".amux/restore/by-hand")).unwrap();
         fs::create_dir_all(home.join(".amux/restore/new")).unwrap();
         let mut c = Config { cold_root: "/Volumes/Bulk/t".into(), folders: vec![folder(&home.join(".amux/restore/by-hand"), None)], ..Config::default() };
-        c.places = vec![Place { pattern: "~/.amux/restore".into(), idle_days: 7, on: true }, Place { pattern: "~/.claude/projects".into(), idle_days: 7, on: true }];
+        c.places = vec![Place { pattern: "~/.amux/restore".into(), idle_days: 7, on: true, files: false }, Place { pattern: "~/.claude/projects".into(), idle_days: 7, on: true, files: false }];
         for i in 0..=MAX_SUBFOLDERS {
             fs::create_dir_all(home.join(format!(".claude/projects/{i}"))).unwrap();
         }
@@ -3459,8 +3514,27 @@ mod tests {
         for p in known_places() {
             assert_eq!(check_place(&p.pattern).as_ref(), Ok(&p.pattern));
         }
-        let twice = vec![Place { pattern: "~/a/b".into(), idle_days: 1, on: true }; 2];
+        let twice = vec![Place { pattern: "~/a/b".into(), idle_days: 1, on: true, files: false }; 2];
         assert!(check_places(twice).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn a_built_in_place_added_later_is_offered_once_and_never_becomes_folder_roots() {
+        let mut c: Config = serde_json::from_str(r#"{"places":[{"pattern":"~/Dev/*/.worktrees"}]}"#).unwrap();
+        assert_eq!(c.places_rev, 0);
+        offer_new_places(&mut c, known_places());
+        assert_eq!(c.places.iter().map(|p| (p.pattern.as_str(), p.files)).collect::<Vec<_>>(), [("~/Dev/*/.worktrees", false), ("~/.claude/projects", true)],
+            "only what is new, and a place a person removed earlier stays removed");
+        c.places.pop();
+        offer_new_places(&mut c, known_places());
+        assert_eq!(c.places.len(), 1, "removed by a person: not offered again");
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join(".claude/projects/p")).unwrap();
+        c.cold_root = "/Volumes/Bulk/t".into();
+        c.places = known_places().into_iter().filter(|p| p.files).collect();
+        assert_eq!(discover_places(&mut c, d.path()), (0, vec![]));
+        c.files.insert("~/.claude/projects".into(), files::FilesReport { on_mac: 5, on_drive: 7, ..Default::default() });
+        assert_eq!(coverage(&[], 100, 1000).with_files(&c), Coverage { used: 900, on_mac: 5, on_drive: 7 });
     }
 
     #[test]
