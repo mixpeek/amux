@@ -742,6 +742,20 @@ class OnTheServer(unittest.TestCase):
                         self.assertNotRegex(block, r"s3:Delete|s3:\*|Bypass")
 
 
+class Packages(unittest.TestCase):
+    def test_no_setup_step_installs_with_the_tool_that_gives_up_on_a_lock(self):
+        """2026-12-26: a new server's first start stopped because Inspector was installing itself at the same minute."""
+        here = os.path.dirname(os.path.abspath(__file__)); n = 0
+        for d in (os.path.join(here, "server"), os.path.join(here, "..", "desktop"), os.path.join(here, "..", "connectors")):
+            for f in sorted(os.listdir(d)):
+                if f.endswith((".sh", ".tftpl")) and not f.startswith("test_"):
+                    n += 1
+                    with open(os.path.join(d, f)) as h:
+                        for line in h:
+                            self.assertNotRegex(line.split("#")[0], r"\bdpkg (-i|--install)\b", f)
+        self.assertGreater(n, 8)
+
+
 class AlreadyOn(unittest.TestCase):
     OFF = {"guardduty.list_detectors": {"DetectorIds": []}, "config.describe_configuration_recorders": {"ConfigurationRecorders": []}, "config.describe_delivery_channels": {"DeliveryChannels": []},
            "iam.get_role": {"error": "NoSuchEntity"}, "securityhub.describe_hub": {"error": "InvalidAccessException"}, "accessanalyzer.list_analyzers": {"analyzers": []}, "ec2.describe_vpcs": {"Vpcs": []}}

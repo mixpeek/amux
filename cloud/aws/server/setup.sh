@@ -73,7 +73,8 @@ if ! command -v litestream >/dev/null; then
   TMP=$(mktemp -d)
   curl -fsSL --retry 5 -o "$TMP/litestream.deb" "https://github.com/benbjohnson/litestream/releases/download/$LV/litestream-$LV-linux-amd64.deb"
   echo "$LV_SHA  $TMP/litestream.deb" | sha256sum -c --status || { say "FATAL: verdict=litestream_checksum_mismatch"; exit 1; }
-  dpkg -i "$TMP/litestream.deb" >/dev/null; rm -rf "$TMP"
+  # apt, for it waits for the lock and dpkg does not: AWS's Inspector installs itself at the same minute on a first start.
+  apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends "$TMP/litestream.deb" >/dev/null; rm -rf "$TMP"
 fi
 
 # ── a database to bring back? Once per instance, before amux starts on it ──
@@ -233,7 +234,7 @@ if [[ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]]; 
   gpg --batch --status-fd 1 --verify "$TMP/agent.sig" "$TMP/agent.deb" 2>/dev/null | grep -q '^\[GNUPG:\] VALIDSIG .*937616F3450B7D806CBD9725D58167303B789C72' \
     || { say "FATAL: verdict=cloudwatch_agent_signature_refused"; exit 1; }
   unset GNUPGHOME
-  dpkg -i "$TMP/agent.deb" >/dev/null; rm -rf "$TMP"
+  apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends "$TMP/agent.deb" >/dev/null; rm -rf "$TMP"
 fi
 jq '{agent: {metrics_collection_interval: 60, run_as_user: "root"},
      metrics: {namespace: (.name + "/server"), append_dimensions: {InstanceId: "${aws:InstanceId}"},

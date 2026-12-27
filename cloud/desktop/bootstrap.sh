@@ -474,7 +474,7 @@ if [[ "$IMAGE_BUILD" == 1 || "$FLEET" == 1 ]]; then
     curl -fsSL -o "$STAGE/litestream.deb" "https://github.com/benbjohnson/litestream/releases/download/$LV/litestream-$LV-linux-amd64.deb"
     echo "$LV_SHA  $STAGE/litestream.deb" | sha256sum -c --status \
       || { log "FATAL: verdict=litestream_checksum_mismatch: $LV is not the file this script expects; not installed"; exit 1; }
-    dpkg -i "$STAGE/litestream.deb" >/dev/null
+    apt-get install -y -qq --no-install-recommends "$STAGE/litestream.deb" >/dev/null   # apt waits for the lock (above), dpkg does not
   fi
   install -d -m 755 /opt/amux /etc/amux
   for f in bootstrap.sh door.py fleet_agent.py; do
