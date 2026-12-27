@@ -35,6 +35,16 @@ Three causes, all in `headline()`: a session that only left a page counted as a
 visit, a visit's length ignored everything except page views and leaves, and a
 click did not stop a visit from being a bounce.
 
+## The same week after the fix, on the running server (build c570f45111a7, 2026-12-27)
+
+`parity_pass`: all 33 numbers for amux.io and all 34 for mixpeek.com are inside their limits.
+
+| amux against PostHog | amux.io | mixpeek.com | Limit |
+|---|---|---|---|
+| Visitors, views, visits | 0% | 0% | 1% |
+| Visit length | 0.0% | -3.4% | 10% |
+| Bounce rate | +0.6 points | +0.7 points | 3 points |
+
 ## What it does not show
 
 - amux's snippet takes the events the page already sends PostHog, so in live mode

@@ -186,6 +186,7 @@
     own.async = true;
     own.src = 'https://e.amux.io/a.js';
     own.setAttribute('data-key', 'amx_d24e1d260e7c7a83d1c9f8c09538bff5');
+    own.setAttribute('data-mirror', 'posthog');   // cta_click and the rest count here too, from the one call
     document.head.appendChild(own);
   }
 
