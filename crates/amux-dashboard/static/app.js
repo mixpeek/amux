@@ -76417,8 +76417,8 @@ function usageRecoveryNote(provider) {
     + esc([checked, provider.stale || !provider.available ? retry : ''].filter(Boolean).join(' · ')) + '</div>';
 }
 // PIN THE CLAUDE ACCOUNT (owner, 2026-12-15: "Provide a way to pin an account
-// so it doesnt auto rotate"). The rotator keeps a pinned login and never moves
-// off it (scripts/claude-rotate.py, POST /api/usage/accounts/pin). undefined:
+// so it doesnt auto rotate"). The rotator keeps a pinned login until it is nearly
+// full, and returns to it (scripts/claude-rotate.py, POST /api/usage/accounts/pin). undefined:
 // the pin could not be read, so no button rather than a wrong one.
 let _usagePinned;
 function _usagePinButton(provider, signedIn) {
@@ -76426,9 +76426,9 @@ function _usagePinButton(provider, signedIn) {
   if (provider.id !== 'claude' || !signedIn || !email || _usagePinned === undefined) return '';
   const on = _usagePinned === email;
   return ' <button type="button" class="btn usage-pin" data-email="' + esc(email) + '" aria-pressed="' + on + '"'
-    + ' title="' + (on ? 'Let the account rotator switch accounts again' : 'Keep this account: the rotator stops switching away from it') + '"'
+    + ' title="' + (on ? 'Let the account rotator switch accounts again' : 'Keep this account: the rotator leaves it only from 95% used, and comes back when it has room') + '"'
     + ' onclick="event.stopPropagation();_usagePinToggle(this)">' + (on ? 'Kept · let it rotate' : 'Keep this account') + '</button>'
-    + (_usagePinned && !on ? '<div class="usage-reset">Kept on ' + esc(_usagePinned) + ': the rotator does not switch.</div>' : '');
+    + (_usagePinned && !on ? '<div class="usage-reset">Kept on ' + esc(_usagePinned) + ' while it has room.</div>' : '');
 }
 // Claude profiles are found automatically (one per CLAUDE_CONFIG_DIR); the owner
 // may name one or hide it (POST /api/usage/profiles). The server's own row

@@ -580,10 +580,23 @@ async fn handle(
             }
         }
     }
+    let row = id.clone();
+    let critical = matches!(verdict, Verdict::Fail(_))
+        && store
+            .read_async(move |c| Ok(c.query_row("SELECT COALESCE(critical,0) FROM schedules WHERE id=?1", [row], |r| r.get::<_, i64>(0))?))
+            .await
+            .is_ok_and(|v| v == 1);
     // Before the dedupe below: a repeat of the same error is suppressed as a
     // notice, but it still counts toward pausing an orphaned schedule.
     if let (Verdict::Fail(f), Some(Route::Owner { cause })) = (&verdict, &route) {
-        if should_pause_orphan(cause, streak) {
+        // A schedule marked critical is never turned off by the harness: the account
+        // rotator (SCHED-706) names no worker, was paused here on 2026-12-23 after three
+        // failures, and four days later every worker stopped on a spent account. It keeps
+        // running and its failure reaches the owner through the notice below.
+        if critical && should_pause_orphan(cause, streak) {
+            tracing::warn!(schedule = %id, cause = %cause, streak, verdict = "critical_schedule_kept_running",
+                measured = true, n_considered = 1, "a critical schedule keeps failing with no worker to fix it; not paused");
+        } else if should_pause_orphan(cause, streak) {
             let card = pause_orphan(store, &id, &worker, cause, streak, &f.error_line, now).await?;
             tracing::warn!(schedule = %id, worker = %worker, cause = %cause, streak, card = %card,
                 verdict = "schedule_paused_owner_gone", measured = true, n_considered = 1,
@@ -661,7 +674,8 @@ async fn handle(
         store_notice(store, &id, &notice).await?;
         return Ok(());
     }
-    if cause == "no_target" {
+    // A critical one is told to the owner: nothing pauses it, so silence would hide it.
+    if cause == "no_target" && !critical {
         tracing::warn!(schedule = %id, streak, kind = %notice.kind, verdict = "schedule_failure_unowned",
             measured = true, n_considered = 1,
             "schedule failed and names no worker; not routed to the owner, paused after repeated failures");
@@ -1451,6 +1465,31 @@ mod tests {
         assert!(!should_pause_orphan("no_target", PAUSE_ORPHAN_AFTER - 1));
         assert!(!should_pause_orphan("paused", 50), "the owner's own pause is not an orphan");
         assert!(!should_pause_orphan("isolated", 50));
+    }
+
+    /// SCHED-706, the account rotator: critical, names no worker, and was paused
+    /// here after three failures (2026-12-23).
+    #[tokio::test]
+    async fn a_critical_schedule_is_never_paused_and_its_failure_reaches_the_owner() {
+        let (fx, _g) = fixture(&[]);
+        let store = fx.store.clone();
+        let fail = exit(1, "the switch failed");
+        for (id, critical, left_on) in [("SCHED-706", 1, 1), ("SCHED-707", 0, 0)] {
+            add(&store, sched(id, "")).await;
+            store.write_async(move |c| {
+                c.execute("UPDATE schedules SET critical=?1 WHERE id=?2", rusqlite::params![critical, id])?;
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            }).await.unwrap();
+            for _ in 0..5 {
+                on_run_outcome_with(&store, &sched(id, ""), &fail, "cron-rs", &Up(false)).await;
+            }
+            let on: i64 = store.read().unwrap()
+                .query_row("SELECT enabled FROM schedules WHERE id=?1", [id], |r| r.get(0)).unwrap();
+            assert_eq!(on, left_on, "{id} critical={critical}");
+        }
+        let cards = owner_cards(&store, "SCHED-706").await;
+        assert_eq!(cards.len(), 1, "the owner is told once");
+        assert_ne!(cards[0].1, "done", "and the card stays open while it fails");
     }
 
     /// The notice is system input about the worker's own schedule, so the
