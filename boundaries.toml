@@ -691,6 +691,45 @@ CronList = "amux wake --list"
 CronDelete = "amux wake --cancel <ID>   (the ID from amux wake --list)"
 
 [[boundary]]
+id = "network-access"
+title = "Only the owner opens amux to the network"
+rule = """
+Do not run `amux lan on` or `amux lan off`, and do not change AMUX_RS_BIND in
+~/.amux/server.env. They decide which devices can reach this amux server. Ask the
+owner to run the command in their own terminal. `amux lan status` is fine.
+"""
+enforced_by = ["hook: boundary-guard", "cli: amux lan refuses inside a worker and records every change in ~/.amux/logs/lan.log"]
+
+# In command position, so a message or a document that mentions the command passes.
+[[boundary.deny]]
+tools = ["Bash"]
+match_all = ['''(^|[;&|(`]|\$\()\s*((env|sudo|exec|command|nohup|timeout|time|nice|if|then|do|!)\b[^;&|\n]*\s|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*((ba|z)?sh\s+(-\w+\s+)*["\']?)?(\S*/)?amux\s+lan\s+(on|off)\b''']
+reason = "Which devices can reach this amux server is the owner's decision. Ask them to run `amux lan on` or `off` in their own terminal."
+block_examples = [
+  "amux lan on",
+  "env -u AMUX_SESSION amux lan on",
+  "AMUX_SESSION= amux lan off",
+  "unset AMUX_SESSION; ~/.local/bin/amux lan on",
+  "bash -c 'amux lan on'",
+  "cd /tmp && bash /Users/ethan/Dev/amux/amux lan on",
+]
+allow_examples = ["amux lan status", "grep -rn 'amux lan on' docs", "git commit -m 'docs: amux lan on opens the server'", "echo 'run amux lan on yourself'"]
+
+[[boundary.deny]]
+tools = ["Bash", "Edit", "Write", "MultiEdit"]
+match_all = ['\.amux/server\.env', 'AMUX_RS_BIND', '(>|\btee\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\bcp\b|\bmv\b|\bpython3?\b)']
+match_none = ['^\s*(cat|grep|rg|head|tail)\b[^>|;&]*$']
+path = '\.amux/server\.env$'
+content_any = ['AMUX_RS_BIND']
+reason = "AMUX_RS_BIND decides which devices can reach this amux server, and that is the owner's decision. Ask them to run `amux lan on` or `off`."
+block_examples = [
+  "echo AMUX_RS_BIND=0.0.0.0 >> ~/.amux/server.env",
+  "sed -i '' 's/^AMUX_RS_BIND=.*/AMUX_RS_BIND=0.0.0.0/' ~/.amux/server.env",
+  "Edit /Users/ethan/.amux/server.env :: AMUX_RS_BIND=0.0.0.0",
+]
+allow_examples = ["grep AMUX_RS_BIND ~/.amux/server.env", "echo AMUX_LOG=1 >> ~/.amux/server.env", "Edit /Users/ethan/.amux/server.env :: AMUX_LOG=1"]
+
+[[boundary]]
 id = "boundaries-self"
 title = "Boundaries are the owner's to change"
 rule = """

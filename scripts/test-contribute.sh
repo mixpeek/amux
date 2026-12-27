@@ -16,7 +16,7 @@ mkdir -p "$T/remotes/mixpeek" "$T/remotes/tester" "$T/bin" "$T/home"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$T/remotes/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/"
 g init -q --bare "$T/remotes/mixpeek/amux.git"
 g clone -q "https://github.com/mixpeek/amux.git" "$T/seed" 2>/dev/null
-(cd "$T/seed" && g checkout -q -b main && echo one > f && g add f && g commit -qm one && g push -q origin main)
+(cd "$T/seed" && g checkout -q -b main && echo one > f && mkdir .github && cp "$HERE/.github/PULL_REQUEST_TEMPLATE.md" .github/ && g add f .github && g commit -qm one && g push -q origin main)
 g clone -q --bare "$T/remotes/mixpeek/amux.git" "$T/remotes/tester/amux.git"
 
 # The fake gh. FAKE_GH_AUTHED / FAKE_GH_PUSH / FAKE_GH_PR_SHA steer it.
@@ -32,6 +32,7 @@ case "$1 $2" in
   "repo list") echo tester/amux ;;
   "pr create")
     printf '%s\n' "$@" > "$R/pr-create.args"
+    cp "$(grep -A1 -x -- --body-file "$R/pr-create.args" | tail -1)" "$R/pr-body.md"
     echo "https://github.com/mixpeek/amux/pull/7" ;;
   "pr view")
     head=$(grep -A1 -x -- --head "$R/pr-create.args" | tail -1)
@@ -72,6 +73,7 @@ check "and for the snapshot"       1 "$(grep -c -- "-$(git --git-dir="$T/remotes
 snap=$(git --git-dir="$T/remotes/mixpeek/amux.git" rev-parse "refs/heads/$br")
 check "snapshot has the edit"      "$(printf 'one\nmine\ndirty')" "$(git --git-dir="$T/remotes/mixpeek/amux.git" show "$snap:f")"
 check "snapshot has untracked"     new "$(git --git-dir="$T/remotes/mixpeek/amux.git" show "$snap:untracked.txt")"
+check "PR carries the template's agreement box" "$(grep 'Contributor License Agreement' "$HERE/.github/PULL_REQUEST_TEMPLATE.md")" "$(grep 'Contributor License Agreement' "$T/pr-body.md")"
 check "PR title is the commit"     1 "$(grep -cx 'local commit' "$T/pr-create.args")"
 check "json carries the PR url"    1 "$(grep -c '"pr_url": "https://github.com/mixpeek/amux/pull/7"' <<<"$out")"
 check "then matches origin/main"   "$(git rev-parse origin/main)" "$(git rev-parse HEAD)"

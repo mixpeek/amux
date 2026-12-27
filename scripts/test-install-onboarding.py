@@ -203,7 +203,12 @@ with tempfile.TemporaryDirectory() as td:
     rc, out = run_lan("on"); text = (lan / "server.env").read_text()
     check(rc == 0 and text == "KEY=secret\nAMUX_RS_BIND=0.0.0.0\n" and (lan / "server.env").stat().st_mode & 0o77 == 0, "amux lan on opens it, keeps every other setting and stays private", out + text)
     check(" amux-server" in (lan / "calls").read_text() or "com.amux.server-rs" in (lan / "calls").read_text(), "amux lan on restarts the server")
-    run_lan("off"); check((lan / "server.env").read_text() == "KEY=secret\nAMUX_RS_BIND=127.0.0.1\n", "amux lan off closes it")
+    log = lan / "logs/lan.log"; line = log.read_text() if log.exists() else ""
+    check(line.count("\n") == 1 and all(x in line for x in ("verdict=lan_access_changed", "from=127.0.0.1 to=0.0.0.0", "by=", "restarted=yes")), "amux lan on records who opened it, from what, and the restart", line)
+    for n in ("launchctl", "systemctl"): (lan / "bin" / n).write_text("#!/bin/sh\nexit 1\n")
+    run_lan("off"); check("from=0.0.0.0 to=127.0.0.1" in log.read_text() and log.read_text().rstrip().endswith("restarted=no"), "a restart that failed is recorded as one", log.read_text())
+    run_lan("status"); check(log.read_text().count("\n") == 2, "reading the status records nothing")
+    check((lan / "server.env").read_text() == "KEY=secret\nAMUX_RS_BIND=127.0.0.1\n", "amux lan off closes it")
     rc, out = run_lan("on", AMUX_SESSION="w"); check(rc != 0 and "127.0.0.1" in (lan / "server.env").read_text(), "a worker cannot open the server to the network", out)
 
     # ---- uninstall.sh ----

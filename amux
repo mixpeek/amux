@@ -11471,9 +11471,10 @@ print(d.get('message','ok') + (' (was %s generations deep)' % d['generations'] i
 }
 
 # `amux lan on|off|status`: may other devices reach this server? It is AMUX_RS_BIND in
-# server.env, which install.sh sets to 127.0.0.1 on a new install.
+# server.env, which install.sh sets to 127.0.0.1 on a new install. Every change is a line in
+# ~/.amux/logs/lan.log: who, from what to what, and whether the server restarted (A4).
 cmd_lan() {
-  local f="${AMUX_HOME:-$HOME/.amux}/server.env" want="" now tmp
+  local f="${AMUX_HOME:-$HOME/.amux}/server.env" want="" now="" tmp restarted=yes log
   [ -r "$f" ] && now="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?AMUX_RS_BIND="?([^"]*)"?[[:space:]]*$/\2/p' "$f" | tail -1)"
   case "${1:-status}" in
     status)
@@ -11487,14 +11488,21 @@ cmd_lan() {
     off) want=127.0.0.1 ;;
     *) echo "usage: amux lan on|off|status" >&2; return 2 ;;
   esac
+  # Said here for a clear message. What refuses a worker that clears this is the boundary
+  # guard (boundaries.toml, network-access), which reads the command before it runs.
   [ -z "${AMUX_SESSION:-}" ] || die "amux lan: a worker cannot open or close this server to the network; run it in your own terminal"
   mkdir -p "$(dirname "$f")"
   tmp="$(umask 077; mktemp "$f.XXXXXX")" || die "amux lan: cannot write beside $f"
   { [ ! -e "$f" ] || grep -vE '^[[:space:]]*(export[[:space:]]+)?AMUX_RS_BIND=' "$f" || true; echo "AMUX_RS_BIND=$want"; } > "$tmp"
-  mv -f "$tmp" "$f"
+  mv -f "$tmp" "$f" || die "amux lan: could not replace $f; nothing changed"
   if [ "$(uname -s)" = Darwin ] && launchctl kickstart -k "gui/$(id -u)/com.amux.server-rs" 2>/dev/null; then :
   elif command -v systemctl >/dev/null 2>&1 && systemctl --user restart amux-server 2>/dev/null; then :
-  else echo "Saved. Restart the amux server for it to take effect."; return 0; fi
+  else restarted=no; fi
+  log="${AMUX_HOME:-$HOME/.amux}/logs/lan.log"
+  { mkdir -p "$(dirname "$log")" && printf '%s verdict=lan_access_changed from=%s to=%s by=%s tty=%s ssh=%s restarted=%s\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${now:-unset}" "$want" "$(id -un)" "$(tty 2>/dev/null | tr ' ' '_' || true)" "${SSH_CONNECTION:+${SSH_CONNECTION%% *}}" "$restarted" >> "$log"; } \
+    || echo "amux lan: WARNING, this change could not be recorded in $log" >&2
+  [ "$restarted" = yes ] || { echo "Saved. Restart the amux server for it to take effect."; return 0; }
   if [ "$want" = 0.0.0.0 ]; then
     echo "Devices on your networks can reach amux now. Each one has to sign in: https://amux.io/guides/remote-access-tailscale/"
   else
@@ -15599,7 +15607,8 @@ cmd_contribute() {
     if [ "$ahead" != 0 ]; then echo "Commits:"; echo; git -C "$top" log --format='- %h %s' "$upr..HEAD" | head -50; echo; fi
     echo "Files:"; echo; echo '```'; git -C "$top" diff --stat "$upr" "$snap" | tail -40; echo '```'
     echo
-    echo "- [ ] I agree to the amux [Contributor License Agreement](https://github.com/$up/blob/main/CLA.md), version 1.0"
+    # The box as the pull request template words it: one copy of the text and version.
+    git -C "$top" show "$upr:.github/PULL_REQUEST_TEMPLATE.md" 2>/dev/null | grep 'Contributor License Agreement' || true
   } > "$body"
   local url
   url="$("$gh" pr create --repo "$up" --base main --head "$headref" --title "$title" --body-file "$body" 2>&1 | grep -Eo 'https://github\.com/[^ ]+/pull/[0-9]+' | tail -1)"
