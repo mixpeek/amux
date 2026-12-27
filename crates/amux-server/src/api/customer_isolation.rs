@@ -267,6 +267,37 @@ pub fn private_tmp(home: &Path, lane: &str) -> PathBuf {
     home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("tmp")
 }
 
+fn attachments(home: &Path, lane: &str) -> PathBuf {
+    home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("uploads")
+}
+
+/// The files a message to a sealed worker names in the uploads folder, copied to the one that worker sees. Its message then
+/// names a file that is there, and nobody else's is.
+pub(crate) fn share_attachments(home: &Path, lane: &str, text: &str) {
+    if sealed(home, lane) {
+        copy_attachments(home, lane, text);
+    }
+}
+
+fn copy_attachments(home: &Path, lane: &str, text: &str) {
+    let (all, mine) = (home.join("uploads"), attachments(home, lane));
+    let lead = format!("{}/", all.to_string_lossy());
+    for part in text.split(&lead).skip(1) {
+        let name: String = part.chars().take_while(|c| !c.is_whitespace() && !"/\"'`<>|".contains(*c)).collect();
+        // A sentence may end right after the name. A name that starts with a dot is an upload that is not finished.
+        let name = [name.as_str(), name.trim_end_matches(['.', ',', ')', ']', ':', ';', '?', '!'])].into_iter()
+            .find(|n| !n.is_empty() && !n.starts_with('.') && std::fs::symlink_metadata(all.join(n)).is_ok_and(|m| m.is_file()));
+        let Some(name) = name else { continue };
+        if mine.join(name).exists() {
+            continue;
+        }
+        if let Err(error) = std::fs::create_dir_all(&mine).and_then(|()| std::fs::copy(all.join(name), mine.join(name))) {
+            tracing::warn!(session = %lane, %error, measured = true, n_considered = 1, verdict = "sealed_attachment_not_shared",
+                "a file attached to a sealed worker's message could not be given to it");
+        }
+    }
+}
+
 /// Directories on `path_env` that live under `roots`, plus the real homes of
 /// the agent CLIs found there (a symlink into `~/.local/share/claude/...`).
 fn path_mounts(path_env: &str, roots: &[&Path]) -> Vec<PathBuf> {
@@ -363,7 +394,6 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
         ("bin", "this server's own amux CLI"),
         ("boundaries.toml", "the owner's boundary overrides"),
         ("trace", "trace ids of deliveries (ids only)"),
-        ("uploads", "files attached to messages"),
     ] {
         let p = home_n.join(rel);
         if p.exists() {
@@ -420,6 +450,9 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
             m.from = Some(mine.join("claude.json").to_string_lossy().into_owned());
         }
     }
+    // Where every message says an attachment is, and there only the ones sent to this worker (share_attachments).
+    mounts.push(Mount { kind: "ro", path: home_n.join("uploads").to_string_lossy().into_owned(), source: "files attached to this worker's own messages".into(),
+        from: Some(attachments(&home_n, lane).to_string_lossy().into_owned()) });
     Some(Plan { boundary, mounts, work_dir: own.to_string_lossy().into_owned() })
 }
 
@@ -572,6 +605,11 @@ pub fn wrap_with(
             for m in p.mounts.iter().filter(|m| m.kind == "tmp" || (m.kind == "rw" && !Path::new(&m.path).exists())) {
                 // The private /tmp and the worker's own status and transcript
                 // folders are created; a missing work folder is not invented.
+                if m.path.ends_with("/uploads") {
+                    if let Err(e) = std::fs::create_dir_all(m.origin()) {
+                        tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "this worker's folder of attachments could not be created");
+                    }
+                }
                 if m.kind == "tmp" || m.path.contains("/status-events/") || m.path.contains("/.claude/projects/") {
                     if let Err(e) = std::fs::create_dir_all(&m.path) {
                         tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "a private folder for the boundary could not be created");
@@ -589,7 +627,7 @@ pub fn wrap_with(
                         Ok(exe) => exe,
                         Err(why) => return (Err(refusal_message(lane, &p.boundary.layer, &why)), Outcome::Refused(why), Some(p)),
                     };
-                    enter = super::sealed_net::enter(&exe).iter().map(|s| q(s)).collect();
+                    enter = super::sealed_net::enter(&exe, p.mounts.iter().any(|m| m.path.ends_with(".claude-settings.json"))).iter().map(|s| q(s)).collect();
                     let folder = super::sealed_net::folder(home, lane).to_string_lossy().into_owned();
                     p.mounts.push(Mount { kind: "ro", path: super::sealed_net::INSIDE.into(), source: "this worker's ways out: amux, its model, the proxy".into(), from: Some(folder) });
                     p.mounts.push(Mount { kind: "ro", path: exe.to_string_lossy().into_owned(), source: "amux's own program, which carries them".into(), from: None });
@@ -1261,6 +1299,21 @@ mod tests {
         _t: tempfile::TempDir,
         home: PathBuf,
         hd: PathBuf,
+    }
+
+    #[test]
+    fn a_worker_sees_the_files_attached_to_its_own_messages_and_no_others() {
+        let f = setup();
+        let (up, mine) = (f.home.join("uploads"), attachments(&f.home, "contoso"));
+        std::fs::create_dir_all(&up).unwrap();
+        for n in ["a1-plan.pdf", "b2-other.pdf", ".completed-1.json"] {
+            std::fs::write(up.join(n), n).unwrap();
+        }
+        let at = up.to_string_lossy();
+        copy_attachments(&f.home, "contoso", &format!("read @{at}/a1-plan.pdf, then {at}/../amux.db and {at}/.completed-1.json and {at}/gone.pdf"));
+        let got: Vec<_> = std::fs::read_dir(&mine).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(got, ["a1-plan.pdf"]);
+        assert_ne!(mine, attachments(&f.home, "fabrikam"));
     }
 
     fn setup() -> Fx {

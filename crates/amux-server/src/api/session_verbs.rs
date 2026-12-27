@@ -16062,6 +16062,7 @@ async fn send_text_inner_bound_body(
     delivery: Option<&str>,
     queue_id: &mut Option<String>,
 ) -> (bool, String) {
+    super::customer_isolation::share_attachments(&home(), name, text);
     let cleaned = pane_text(text);
     let text: &str = &cleaned;
     // Serialise per lane. Taken before any pane state is read, because the

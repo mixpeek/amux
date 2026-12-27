@@ -27,6 +27,7 @@ use std::sync::Mutex;
 pub const MODE_ENV: &str = "AMUX_SEALED_NETWORK";
 const ENTER: &str = "sealed-net";
 const FORWARD: &str = "sealed-net-forward";
+const NESTED: &str = "--nested";
 const PROXY_PORT: u16 = 3128;
 /// The proxy's other door (egress.sh): the same list without the model provider. A sealed worker has the relay for that, and
 /// could be talked into sending what it knows to the provider under somebody else's key (security, 2026-12-27).
@@ -66,9 +67,10 @@ pub(crate) fn folder(home: &Path, lane: &str) -> PathBuf {
 }
 
 /// What runs inside the sandbox instead of `sh -c inner`: the forwarder first, then the same shell.
-pub(crate) fn enter(exe: &Path) -> Vec<String> {
+/// `nested`: this worker's CLI makes a sandbox of its own (sealed_calls.rs).
+pub(crate) fn enter(exe: &Path, nested: bool) -> Vec<String> {
     let ports = doors().iter().map(|(n, p)| format!("{n}={p}")).collect::<Vec<_>>().join(",");
-    vec![exe.to_string_lossy().into_owned(), ENTER.into(), INSIDE.into(), ports, "--".into()]
+    vec![exe.to_string_lossy().into_owned(), ENTER.into(), INSIDE.into(), ports, if nested { NESTED } else { "--" }.into()]
 }
 
 // ── This server's end ──
@@ -103,7 +105,9 @@ fn serve_folder(dir: &Path, doors: &[(&'static str, u16)]) -> std::io::Result<()
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    for d in dir.parent().into_iter().chain([dir]) {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+    }
     let lane = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for (name, port) in doors {
         let at = dir.join(name);
@@ -162,7 +166,7 @@ fn start_inside(argv: &[String]) -> i32 {
         eprintln!("verdict=sealed_net_not_entered usage: {ENTER} FOLDER PORTS -- COMMAND");
         return 64;
     };
-    if dash != "--" || command.is_empty() {
+    if (dash != "--" && dash != NESTED) || command.is_empty() {
         eprintln!("verdict=sealed_net_not_entered no command");
         return 64;
     }
@@ -174,6 +178,11 @@ fn start_inside(argv: &[String]) -> i32 {
     });
     if !matches!(up, Ok(true)) {
         eprintln!("verdict=sealed_net_not_entered this worker's network did not come up, so it was not started");
+        return 70;
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(e) = super::sealed_calls::hold(dash == NESTED) {
+        eprintln!("verdict=sealed_net_not_entered the filter on system calls could not be put on ({e}), so it was not started");
         return 70;
     }
     let e = std::process::Command::new(&command[0]).args(&command[1..]).exec();
@@ -265,6 +274,7 @@ mod tests {
         serve_folder(&dir, &doors).unwrap();
         assert_eq!((ask(&dir.join("api")).await, ask(&dir.join("model")).await), ("amux:ping".into(), "model:ping".into()));
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(t.path()).unwrap().permissions().mode() & 0o777, 0o700, "the folder they are all in");
         let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
         let before = inode(&dir.join("api"));
         serve_folder(&dir, &doors).unwrap();
@@ -276,7 +286,8 @@ mod tests {
 
     #[test]
     fn a_worker_is_told_the_ports_it_already_knows() {
-        let e = enter(Path::new("/x/amux-server-rs"));
+        assert_eq!(enter(Path::new("/x/amux-server-rs"), true)[4], NESTED);
+        let e = enter(Path::new("/x/amux-server-rs"), false);
         assert_eq!((e[0].as_str(), e[1].as_str(), e[2].as_str(), e[4].as_str()), ("/x/amux-server-rs", ENTER, "/run/amux-net", "--"));
         assert!(e[3].starts_with("api=") && e[3].contains(",model=") && e[3].ends_with(",proxy=3128"), "{e:?}");
         assert_eq!(root_in(Path::new("/h"), Some("/run/user/1001")), Path::new("/run/user/1001/amux-net"));

@@ -238,6 +238,7 @@ pub(crate) mod opportunities;
 pub mod org;
 mod org_sessions;
 pub mod model_relay;
+pub mod sealed_calls;
 pub mod sealed_live;
 pub mod sealed_net;
 pub mod org_people;

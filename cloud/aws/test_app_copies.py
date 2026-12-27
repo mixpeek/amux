@@ -15,7 +15,7 @@ class Copies(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t)
         M.HOME, M.PAGES = self.t, self.t + "/.amux/pages"
         os.makedirs(M.PAGES)
-        M.LISTED, M.WAITING = self.t + "/app-databases", self.t + "/waiting"
+        M.LISTED, M.WAITING, M.TAKEN = self.t + "/app-databases", self.t + "/waiting", self.t + "/taken"
 
     def app(self, name, rows=1):
         os.makedirs(f"{M.PAGES}/{name}", exist_ok=True)
@@ -34,9 +34,41 @@ class Copies(unittest.TestCase):
         os.symlink("/etc", M.PAGES + "/linked")
         os.makedirs(M.PAGES + "/linked-db")
         os.symlink("/etc/passwd", M.PAGES + "/linked-db/page.db")
+        self.assertEqual(M.take([]), 0)
         c = json.loads(M.config("r", "b", "i-1"))
-        self.assertEqual([d["path"][len(self.t):] for d in c["dbs"]], ["/.amux/amux.db", "/.amux/pages/board/page.db", "/.amux/pages/desk/page.db"])
+        self.assertEqual([d["path"][len(self.t):] for d in c["dbs"]], ["/.amux/amux.db", "/taken/board.db", "/taken/desk.db"])
         self.assertEqual([d["replicas"][0]["path"] for d in c["dbs"]], ["db/i-1", "db/i-1.apps/board", "db/i-1.apps/desk"])
+
+    def rows(self, name):
+        c = sqlite3.connect(f"{M.TAKEN}/{name}.db")
+        try:
+            return c.execute("SELECT count(*) FROM v").fetchone()[0]
+        finally:
+            c.close()
+
+    def test_the_copy_follows_the_app_and_is_written_only_when_something_changed(self):
+        self.app("board", 3)
+        M.take([])
+        self.assertEqual(self.rows("board"), 3)
+        size = lambda: os.stat(M.TAKEN + "/board.db").st_mtime_ns
+        before = size()
+        M.take([])
+        self.assertEqual(size(), before)
+        self.app("board", 2)
+        M.take([])
+        self.assertEqual(self.rows("board"), 5)
+
+    def test_a_link_put_there_after_the_look_gives_root_nothing(self):
+        """What the reader's user cannot read stays unread, since root never opens the path."""
+        self.app("board", 1)
+        M.take([])
+        os.remove(M.PAGES + "/board/page.db")
+        with open(self.t + "/roots", "w") as f:
+            f.write("not for them")
+        os.symlink(self.t + "/roots", M.PAGES + "/board/page.db")
+        why = M.take_one("board", [])   # the name was looked at before the link was there
+        self.assertTrue(why.startswith("not read"), why)
+        self.assertEqual(self.rows("board"), 1)
 
     def test_an_app_that_keeps_its_own_data_is_copied_when_root_names_it(self):
         os.makedirs(self.t + "/shop")
@@ -46,8 +78,9 @@ class Copies(unittest.TestCase):
         with open(M.LISTED, "w") as f:
             f.write(f"# apps\nshop {self.t}/shop/shop.db\nlinked {self.t}/shop/link.db\ngone {self.t}/shop/none.db\n../x {self.t}/shop/shop.db\nup {self.t}/shop/../shop/shop.db\nrel shop.db\n\n")
         self.app("board")
+        M.take([])
         d = json.loads(M.config("r", "b", "i-1"))["dbs"]
-        self.assertEqual([(x["path"][len(self.t):], x["replicas"][0]["path"]) for x in d[1:]], [("/.amux/pages/board/page.db", "db/i-1.apps/board"), ("/shop/shop.db", "db/i-1.data/shop")])
+        self.assertEqual([(x["path"][len(self.t):], x["replicas"][0]["path"]) for x in d[1:]], [("/taken/board.db", "db/i-1.apps/board"), ("/shop/shop.db", "db/i-1.data/shop")])
 
     def test_its_data_waits_for_root_alone(self):
         os.makedirs(M.WAITING)
@@ -66,6 +99,7 @@ class Copies(unittest.TestCase):
         self.assertTrue(M.write_config(out, "r", "b", "i-1"))
         self.assertFalse(M.write_config(out, "r", "b", "i-1"))
         self.app("new-app")
+        M.take([])
         self.assertTrue(M.write_config(out, "r", "b", "i-1"))
 
     @unittest.skipUnless(os.environ.get("LITESTREAM"), "LITESTREAM names no binary")
@@ -73,13 +107,15 @@ class Copies(unittest.TestCase):
         ls = os.environ["LITESTREAM"]
         self.app("board", 500)
         self.app("desk", 3)
+        M.take([])
         def where(n):
             return {"type": "file", "path": f"{self.t}/copies/{n}"}
         with open(self.t + "/c.yml", "w") as f:
-            json.dump({"dbs": [{"path": f"{M.PAGES}/{n}/page.db", "replicas": [{**where(n), "sync-interval": "200ms"}]} for n in M.apps()]}, f)
+            json.dump({"dbs": [{"path": f"{M.TAKEN}/{n}.db", "replicas": [{**where(n), "sync-interval": "200ms"}]} for n in M.apps()]}, f)
         p = subprocess.Popen([ls, "replicate", "-config", self.t + "/c.yml"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(3)
         self.app("board", 250)      # written while the copy runs
+        M.take([])
         time.sleep(3)
         p.send_signal(signal.SIGINT)
         p.wait(20)

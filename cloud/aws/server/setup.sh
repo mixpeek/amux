@@ -13,6 +13,7 @@ STATE=/var/lib/amux-aws
 LIB=/usr/local/lib/amux-aws
 say() { echo "[amux-aws] $*"; }
 trap 'say "verdict=aws_setup_failed line=$LINENO"' ERR
+chmod 640 /var/log/amux-aws.log 2>/dev/null || true
 conf() { jq -r "$1 // empty" "$CONF"; }
 
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
@@ -122,6 +123,7 @@ IS=$(git -C "$HERE" rev-parse HEAD)
 echo "$INSTANCE" > "$STATE/instance"
 # An app keeps its data in a database of its own. The list is made again every minute, so a new app is in it before long.
 install -m 755 "$HERE/app_copies.py" "$LIB/app_copies.py"
+install -d -m 700 /var/lib/amux-aws/app-copies
 python3 -I "$LIB/app_copies.py" config /etc/amux/database-copy.yml "$REGION" "$BUCKET" "$INSTANCE" || [[ $? == 3 ]]
 cat > "$LIB/same-server" <<'EOF'
 #!/bin/sh
@@ -141,7 +143,7 @@ RestartSec=5
 # Root, because only root may use the server's AWS role. A worker owns the folder the database is in and could leave a link
 # there, so everything outside that folder is read-only to this process.
 ProtectSystem=strict
-ReadWritePaths=/home/amux/.amux
+ReadWritePaths=/home/amux/.amux /var/lib/amux-aws/app-copies
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
@@ -158,7 +160,7 @@ Description=amux: apps made since the last minute join the database copy
 [Service]
 Type=oneshot
 ExecCondition=$LIB/same-server
-ExecStart=/bin/sh -c '/usr/bin/python3 -I $LIB/app_copies.py config /etc/amux/database-copy.yml $REGION $BUCKET $INSTANCE; r=\$\$?; [ \$\$r = 3 ] && exit 0; [ \$\$r = 0 ] && exec systemctl restart amux-database-copy.service; exit \$\$r'
+ExecStart=/bin/sh -c '/usr/bin/python3 -I $LIB/app_copies.py take; /usr/bin/python3 -I $LIB/app_copies.py config /etc/amux/database-copy.yml $REGION $BUCKET $INSTANCE; r=\$\$?; [ \$\$r = 3 ] && exit 0; [ \$\$r = 0 ] && exec systemctl restart amux-database-copy.service; exit \$\$r'
 EOF
 cat > /etc/systemd/system/amux-app-copies.timer <<'EOF'
 [Unit]

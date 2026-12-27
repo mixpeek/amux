@@ -2,10 +2,13 @@
 """The apps' own databases, in the same continuous copy as amux's (setup.sh).
 
   app_copies.py config OUT REGION BUCKET INSTANCE     write Litestream's settings; exit 0 changed, 3 the same
+  app_copies.py take                                  the minute's copy of each app's database, for root alone
   app_copies.py restore REGION BUCKET FROM [AT]       bring every app's database back from server FROM
 
 Each app keeps its data in ~/.amux/pages/<app>/page.db. Runs as root, in a folder AI workers own, so a name is a
-plain word and a link is never followed: neither the app's folder nor its database.
+plain word and a link is never followed: neither the app's folder nor its database. Looking first and opening later would
+not do: a worker can put a link there in between. So the amux user reads each database, and hands root its contents
+through a pipe. Root keeps them in a folder of its own, and that is what goes to S3.
 
 An app with a user of its own keeps its data where no worker can go. Whoever installs it names it in
 /etc/amux/app-databases, which only root writes: one a line, "shop /var/lib/shop/data/shop.db". On a new server its
@@ -17,6 +20,8 @@ HOME = os.environ.get("AMUX_COPIES_HOME", "/home/amux")
 PAGES = HOME + "/.amux/pages"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 LISTED = os.environ.get("AMUX_COPIES_LIST", "/etc/amux/app-databases")
+TAKEN = os.environ.get("AMUX_COPIES_TAKEN", "/var/lib/amux-aws/app-copies")
+MOST = 2 << 30   # bytes of one app's database
 WAITING = os.environ.get("AMUX_COPIES_WAITING", "/var/lib/amux-aws/app-data")
 
 
@@ -32,6 +37,47 @@ def apps():
     if not own(PAGES, stat.S_ISDIR):
         return []
     return [n for n in sorted(os.listdir(PAGES)) if NAME.fullmatch(n) and own(f"{PAGES}/{n}", stat.S_ISDIR) and own(f"{PAGES}/{n}/page.db", stat.S_ISREG)]
+
+
+# As the amux user, who can read no more than the workers can: the whole database as it is this moment, to stdout.
+READ = """import os, sqlite3, sys
+c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=20)
+sys.stdout.buffer.write(c.serialize())"""
+
+
+def take_one(name, as_amux):
+    r = subprocess.run(as_amux + ["python3", "-I", "-c", READ, f"{PAGES}/{name}/page.db"], capture_output=True, timeout=120)
+    if r.returncode or not r.stdout or len(r.stdout) > MOST:
+        return "not read: " + (r.stderr.decode(errors="replace").strip().splitlines() or ["empty or too large"])[-1][:200]
+    new = sqlite3.connect(":memory:")
+    kept = sqlite3.connect(f"{TAKEN}/{name}.db", timeout=20)
+    try:
+        # Bytes 18 and 19 say that a log file stands beside the database. What was read holds the log's contents already.
+        new.deserialize(r.stdout[:18] + b"\x01\x01" + r.stdout[20:])
+        kept.execute("PRAGMA journal_mode=WAL")
+        if list(new.iterdump()) != list(kept.iterdump()):   # nothing new, nothing sent
+            new.backup(kept)
+    except (sqlite3.Error, UnicodeDecodeError) as e:
+        return "not kept: %s" % e
+    finally:
+        kept.close()
+        new.close()
+
+
+def take(as_amux=("runuser", "-u", "amux", "--", "env", "HOME=" + HOME)):
+    os.makedirs(TAKEN, mode=0o700, exist_ok=True)
+    bad = 0
+    for n in apps():
+        why = take_one(n, list(as_amux))
+        if why:
+            bad += 1
+            print(f"verdict=app_copy_not_taken app={n} why={why}", file=sys.stderr)
+    return bad
+
+
+def taken():
+    """The apps whose copy is in root's folder."""
+    return [n for n in apps() if own(f"{TAKEN}/{n}.db", stat.S_ISREG)]
 
 
 def listed():
@@ -65,7 +111,7 @@ def config(region, bucket, instance):
     keep = {"sync-interval": "60s", "snapshot-interval": "24h", "retention": "87600h"}
     dbs = [{"path": HOME + "/.amux/amux.db", "replicas": [{**replica(region, bucket, f"db/{instance}"), **keep}]}]
     # Beside amux's own copy and not under it, so counting one never counts the other.
-    dbs += [{"path": f"{PAGES}/{n}/page.db", "replicas": [{**replica(region, bucket, f"db/{instance}.apps/{n}"), **keep}]} for n in apps()]
+    dbs += [{"path": f"{TAKEN}/{n}.db", "replicas": [{**replica(region, bucket, f"db/{instance}.apps/{n}"), **keep}]} for n in taken()]
     dbs += [{"path": p, "replicas": [{**replica(region, bucket, f"db/{instance}.data/{n}"), **keep}]} for n, p in listed().items()]
     return json.dumps({"dbs": dbs}, indent=1) + "\n"
 
@@ -144,6 +190,8 @@ def restore(names, spec, at="", as_amux=("runuser", "-u", "amux", "--", "env", "
 
 
 def main(a):
+    if a[0] == "take":
+        return 1 if take() else 0
     if a[0] == "config":
         return 0 if write_config(*a[1:]) else 3
     region, bucket, source = a[1:4]
