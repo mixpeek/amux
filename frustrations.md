@@ -7265,3 +7265,14 @@ CARD: none (board access is off for this worker)
 SYMPTOM: a land that wired one new test into `.github/workflows/checks.yml` failed with `push hooks: push_hooks_unmeasured ... timed out after 1800s` (receipt 4af8f139f1d9). The leg averaged 0.13 cores for the whole 30 minutes. `_script_tests_for` in `scripts/git-hooks/pre-push` picks every wired test whose body names a changed file by its full path, and 17 wired tests name `.github/workflows/checks.yml`. It runs 12 of them (`_SCRIPT_TESTS_MAX`) at up to 300 s each (`_SCRIPT_TEST_TIMEOUT_S`), with a base-tree run and a rerun for any that fail. That can take far longer than `PUSH_HOOKS_TIMEOUT_S` (1800). Review and every other leg passed.
 COST: two land attempts and about an hour for a 3-file fix to a security monitor that was failing every 10 minutes. Any lane that wires a test into checks.yml hits the same wall, and the receipt names a timeout, not the 12 unrelated harness tests behind it.
 FIX: proposed. Either do not count checks.yml as a source for test selection (a test that names the workflow file is about wiring, not about the line being added), or make the push-hook budget at least `_SCRIPT_TESTS_MAX * _SCRIPT_TEST_TIMEOUT_S` plus margin, and print which tests used the budget when the leg times out. The `AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S` override got this land through.
+
+## An admin's answer says "you may answer it for the next 24 hours" and the answer is refused
+AREA: notices
+SEVERITY: slows
+STATUS: open
+DATE: 2026-12-27
+SESSION: come-plan-extend-v8y3
+CARD: none (this worker is isolated and has no board)
+SYMPTOM: the owner's @-mention let this worker ask an admin worker for a review. The admin's answer arrived with `[reply path: ... you may answer it for the next 24 hours]` (`admin_reply_path_stamped`, 09:18:57 UTC). The exact curl it gives returned 403 `worker_group_boundary` two minutes later. `reply-grants.json` holds only the admin's grant to answer this worker. The send path records no grant when the sender is itself answering on one (`crossed` needs `active_reply(..).is_none()`), and the stamp does not ask that.
+COST: a reviewer was not told that what they cleared had been rebased and changed, and the owner was asked twice to carry a message by hand.
+FIX: proposed. Stamp the line only when a grant was recorded for this message or is live, and name the way that does work: the owner @-mentions the worker. The refusal text could name it too: it says only "Owner input remains permitted", which reads as if no exception exists.
