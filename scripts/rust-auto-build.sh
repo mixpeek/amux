@@ -670,7 +670,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
   # A held build is passed over every 40 s or so, and each of those passes has synced: 196 s at
   # load 110 for nothing when its time came. Not twice within 10 minutes for the same one.
   _synced=""; _synced_at=0
-  read -r _synced _synced_at < "${STAMP}.synced" 2>/dev/null || true
+  { read -r _synced _synced_at < "${STAMP}.synced"; } 2>/dev/null || true
   case "$_synced_at" in ''|*[!0-9]*) _synced_at=0 ;; esac
   if [ -z "${AMUX_DEPLOY_ATTEMPT_FILE:-}" ] || [ "$_synced" != "$built_sha" ] || [ $(( $(date +%s) - _synced_at )) -ge 600 ]; then
     sync_bash_cli "$built_sha"
@@ -678,7 +678,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
     sync_observed_edits_hooks "$built_sha"
     sync_repo_git_hooks "$built_sha"
     sync_worker_hooks "$built_sha"
-    echo "$built_sha $(date +%s)" > "${STAMP}.synced" 2>/dev/null || true
+    { echo "$built_sha $(date +%s)" > "${STAMP}.synced"; } 2>/dev/null || true
   fi
   # ADOPTION COOLDOWN: batch rapid commits from multiple lanes into fewer
   # rebuilds. Each self-adoption kills all SSE connections (6-12s of
