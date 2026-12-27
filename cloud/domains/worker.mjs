@@ -58,7 +58,8 @@ const suffixOf = (s, host) => (s.names || []).includes(host) ? host : (s.suffixe
 /** What a person needs to know: is it live, and if not, whose move is it. */
 export function describe(h, server) {
   const managed = !!suffixOf(server, h.hostname), ssl = h.ssl || {};
-  const why = [...(h.verification_errors || []), ...(ssl.validation_errors || []).map(e => e.message || String(e))].join('; ');
+  const why = [...(h.verification_errors || []), ...(ssl.validation_errors || []).map(e => e.message || String(e))]
+    .map(e => /does not CNAME to this zone/i.test(e) ? 'The record has not been seen yet.' : e).join(' ');
   const live = h.status === 'active' && ssl.status === 'active';
   const failed = ['blocked', 'moved', 'deleted'].includes(h.status) || /timed_out|expired|deleted/.test(ssl.status || '');
   const status = live ? 'active' : failed ? 'error' : h.status === 'active' ? 'certificate' : managed ? 'setup' : 'dns';

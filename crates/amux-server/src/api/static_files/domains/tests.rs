@@ -163,3 +163,27 @@ fn a_site_hands_its_visitors_only_to_a_live_endpoint_and_only_from_its_own_pages
         assert_eq!(post(&[ep], "https://evil.example"), StatusCode::FORBIDDEN);
     }
 }
+
+/// A name that was only typed in may belong to anyone, so no sign-in goes there.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the AMUX_HOME guard must span the requests
+async fn a_sign_in_goes_only_to_a_domain_shown_to_be_the_apps() {
+    let dir = tempfile::tempdir().unwrap();
+    let _g = test_env::set_home(dir.path());
+    let mut l = link("app", "page", "shop");
+    l.domains = vec![on("live.example", "active", true), on("typo.example", "dns", false), on("since.example", "dns", false)];
+    save(dir.path(), &[l.clone()]);
+    assert!(proven(dir.path(), &l, "typo.example").await, "with no domain service the owner's web server decides");
+
+    let service = axum::Router::new().route("/v1/domains/{host}", axum::routing::get(|AxPath(h): AxPath<String>| async move {
+        Json(json!({ "host": h, "status": if h == "since.example" { "active" } else { "dns" } }))
+    }));
+    let at = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    std::fs::write(dir.path().join("server.env"), format!("{URL_KEY}=http://{}\n{TOKEN_KEY}=k\n", at.local_addr().unwrap())).unwrap();
+    let up = tokio::spawn(async move { axum::serve(at, service).await });
+    for (host, want) in [("live.example", true), ("typo.example", false), ("since.example", true), ("evil.example", false)] {
+        assert_eq!(proven(dir.path(), &l, host).await, want, "{host}");
+    }
+    up.abort();
+    assert!(!proven(dir.path(), &l, "typo.example").await, "nor when the service cannot be asked");
+}

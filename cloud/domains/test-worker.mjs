@@ -66,6 +66,8 @@ const tests = {
     await call('a', 'PUT', '/v1/domains/app.customer.test'); const get = async () => (await call('a', 'GET', '/v1/domains/app.customer.test'))[1].status;
     hosts[0].status = 'active'; assert.equal(await get(), 'certificate'); hosts[0].ssl.status = 'active'; assert.equal(await get(), 'active');
     hosts[0].status = 'moved'; assert.equal(await get(), 'error');
+    hosts[0].status = 'pending'; hosts[0].verification_errors = ['custom hostname does not CNAME to this zone.'];
+    assert.equal((await call('a', 'GET', '/v1/domains/app.customer.test'))[1].detail, 'The record has not been seen yet.');
   },
   async 'removing takes the hostname and only our own record'() {
     await call('a', 'PUT', '/v1/domains/demo.apps.example'); await call('a', 'DELETE', '/v1/domains/demo.apps.example');

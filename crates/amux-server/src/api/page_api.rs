@@ -694,7 +694,14 @@ pub(crate) async fn app_sign_in(
         None if host.is_empty() => format!("/pub/{}/", link.id),
         None => return public_links::not_found(),
     };
-    let here = format!("/app-signin/{}?state={}{}", link.id, sign_in_state(query), if host.is_empty() { host } else { format!("&host={host}") });
+    let here = format!("/app-signin/{}?state={}{}", link.id, sign_in_state(query), if host.is_empty() { String::new() } else { format!("&host={host}") });
+    // Asked for a signed-in person only: a stranger cannot use this to call the domain service.
+    if !host.is_empty() && matches!(super::org::signed_in_member(&state, &headers, &here).await, Ok(Some(_)))
+        && !super::static_files::domains::proven(&crate::config::amux_home(), &link, &host).await {
+        tracing::warn!(target: "amux::page_api", page = %link.path, host, measured = true, n_considered = 1, verdict = "app_sign_in_domain_unproven",
+            "a sign-in was not sent to a domain that is not live yet");
+        return problem(StatusCode::CONFLICT, "Conflict", "this domain is not live yet, so nobody can sign in through it; the app's owner sees what is missing under Domains");
+    }
     sign_in_with_amux(&state, &dir, &link.path, query, &headers, &base, &here).await
 }
 

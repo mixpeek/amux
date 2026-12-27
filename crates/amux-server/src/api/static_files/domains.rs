@@ -261,6 +261,15 @@ pub(crate) async fn rows(home: &Path, link: &Link) -> Vec<Value> {
     link.domains.iter().zip(&seen).map(|(d, v)| row(d, v)).collect()
 }
 
+/// Whether `host` is shown to be this app's, so a sign-in may be sent to it. A name only
+/// typed in may belong to anyone. A stored `active` is taken; anything else is asked again,
+/// since it may have gone live with nobody looking. Without a domain service there is
+/// nothing to ask, and the owner's own web server decides what reaches this app.
+pub(crate) async fn proven(home: &Path, link: &Link, host: &str) -> bool {
+    let Some(d) = link.domains.iter().find(|d| d.host == host) else { return false };
+    d.status == "active" || service(home).is_none() || rows(home, link).await.iter().any(|r| r["host"] == host && r["status"] == "active")
+}
+
 /// `GET /api/page-links/<id>/domains`: each hostname's state right now, and
 /// what is left to do for it.
 pub(crate) async fn list(State(_): State<AppState>, AxPath(id): AxPath<String>) -> Response {
