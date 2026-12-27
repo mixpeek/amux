@@ -77,9 +77,24 @@ pub(crate) fn signed_in_only_where_sealed(state: &AppState, sealed: bool, open: 
     if !sealed {
         return open;
     }
-    open.layer(axum::middleware::from_fn_with_state(state.clone(), gate))
+    open.layer(axum::middleware::from_fn(people_for_the_feed))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), gate))
         .layer(axum::middleware::from_fn(super::worker_identity::enforce))
         .layer(axum::middleware::from_fn_with_state(state.clone(), super::auth::require_bearer))
+}
+
+/// The sign-in lets the calendar feed by for everybody, since a calendar app cannot sign in (auth.rs). Where workers are
+/// sealed nothing outside can reach it without the door's sign-in anyway, so what is left asking is on this machine.
+async fn people_for_the_feed(req: Request, next: Next) -> Response {
+    if feed_refused(req.uri().path(), req.headers()) {
+        tracing::warn!(measured = true, n_considered = 1, verdict = "calendar_feed_refused", "the calendar feed was asked for by nobody who is signed in, on a server with sealed workers");
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "sign in to read this calendar", "code": "calendar_feed_signed_in_only" }))).into_response();
+    }
+    next.run(req).await
+}
+
+fn feed_refused(path: &str, headers: &HeaderMap) -> bool {
+    path == "/api/calendar.ics" && super::human_proof::proven(headers).is_none() && !super::org::is_verified_local_member(headers)
 }
 
 fn matches(pattern: &str, path: &str, me: &str) -> bool {
@@ -331,6 +346,16 @@ mod tests {
     }
 
     /// Each of these was a way out, by one call with the worker's own token.
+    #[tokio::test]
+    async fn where_workers_are_sealed_the_calendar_feed_answers_nobody_who_is_not_signed_in() {
+        use tower::ServiceExt;
+        let app = axum::Router::new().route("/api/calendar.ics", axum::routing::get(|| async { "events" })).route("/api/debug/x", axum::routing::get(|| async { "x" }))
+            .layer(axum::middleware::from_fn(people_for_the_feed));
+        let ask = |p: &str| app.clone().oneshot(axum::http::Request::builder().uri(p).body(axum::body::Body::empty()).unwrap());
+        assert_eq!(ask("/api/calendar.ics").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(ask("/api/debug/x").await.unwrap().status(), StatusCode::OK, "the other checks are for the rest");
+    }
+
     #[test]
     fn the_ways_out_are_not_on_the_list() {
         for (m, p) in [
