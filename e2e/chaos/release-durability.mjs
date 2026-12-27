@@ -18,7 +18,7 @@ const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail ?? null).slice(0, 900)}`); };
 const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: {
   RUST_LOG: 'info', AMUX_ISOLATED: '0', AMUX_RS_SCHEDULER: '0', AMUX_BOARD_DRIVE_SECS: '0', AMUX_AUTOFIX_SECS: '0', AMUX_MODEL_CATALOG_REFRESH_SECS: '0',
-  AMUX_STORAGE_SWEEP_SECS: '86400', FAKE_CLAUDE_FULL: '1', AMUX_RELEASE_KEEPER_EVERY_S: '8', AMUX_RELEASE_KEEPER_SETTLE_S: '10' } });
+  AMUX_STORAGE_SWEEP_SECS: '86400', FAKE_CLAUDE_FULL: '1', AMUX_RELEASE_KEEPER_EVERY_S: '8', AMUX_RELEASE_KEEPER_SETTLE_S: '10', AMUX_WORK_DONE_MINUTES: '0' } });
 const sleep = ms => new Promise(s => setTimeout(s, ms));
 const call = (m, p, b, h = {}) => amux.req(m, p, b, 60000, { Authorization: 'Bearer ' + fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim(), ...h });
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -57,13 +57,17 @@ const closeByHand = (msg, reason) => { const f = path.join(amux.home, 'requests-
 const pipeline = async msg => ((await call('GET', '/api/pipelines?parts=asked')).body?.asked?.rows || []).find(r => r.id === msg);
 
 try {
-  const left = await scratch('clean up the tabs'), landed = await scratch('fix the icons'), moving = await scratch('fix the footer');
+  const left = await scratch('clean up the tabs'), stays = await scratch('fix the header'), landed = await scratch('fix the icons'), moving = await scratch('fix the footer');
   const cancelled = await scratch('try a new header'), chore = await scratch('look into the logs'), asks = await scratch('pick a colour');
   left.sha = work(left, 'feat(tabs): one Host tab');
   fs.writeFileSync(path.join(left.wt, 'a'), 'an edit that was never committed');
   const logs = path.join(amux.home, 'logs', 'land'); fs.mkdirSync(logs, { recursive: true });
   fs.writeFileSync(path.join(logs, `20261225T204200Z-${left.n}-detached.log`), 'amux land: the gate failed: route completeness, /api/slow is not registered\n');
   work(landed, 'fix(icons): one icon per tab'); land(landed);
+  // Finished the same way, and set to the hour an owner's finished terminal stays up.
+  work(stays, 'fix(header): it stays'); land(stays);
+  const stayFor = m => fs.writeFileSync(path.join(amux.home, 'sessions', stays.n + '.env'), env(stays.n).replace(/^AMUX_WORK_DONE_MINUTES=.*\n?/m, '').trimEnd() + `\nAMUX_WORK_DONE_MINUTES=${m}\n`);
+  stayFor(60);
   moving.sha = work(moving, 'fix(footer): it stays');
   fs.mkdirSync(path.join(amux.home, 'land-pending'), { recursive: true });
   fs.writeFileSync(path.join(amux.home, 'land-pending', 'k-1-' + moving.n), [moving.wt, '', '/q', `001-${process.pid}`, 'origin', 'main', '1', moving.n].join('\n'));
@@ -106,6 +110,10 @@ try {
   const drop = spawnSync(path.join(import.meta.dirname, '../../amux'), ['unreleased', 'drop', other.sha.slice(0, 9), 'not', 'wanted'], { encoding: 'utf8', env: { ...process.env, CC_HOME: amux.home, AMUX_HOME: amux.home, AMUX_API: amux.base, AMUX_URL: amux.base, AMUX_SESSION: twice.n } });
   check('two checkouts: its worker can drop one, and the commit stays', drop.status === 0 && git(other.wt, 'rev-parse', 'HEAD') === other.sha, { out: drop.stdout, err: drop.stderr });
   check('landed: it completes by itself, and says on what proof', await within(() => asleep(landed.n), 120000) && JSON.parse(fs.readFileSync(path.join(amux.home, 'sessions', landed.n + '.meta.json'), 'utf8')).completed?.requests?.[0]?.[0] === landed.msg, env(landed.n));
+  await sleep(17000); // two more passes
+  check('landed, inside its hour: it stays up', !asleep(stays.n), env(stays.n));
+  stayFor(0);
+  check('landed, and its time is up: it completes', await within(() => asleep(stays.n), 60000), env(stays.n));
   check('landed: its agent is gone', await within(() => ![...pids(landed.n)].some(alive), 30000));
   check('cancelled: not told to go on, and it completes', await within(() => asleep(cancelled.n), 60000) && heard(cancelled.n, 'is not released').length === 0, env(cancelled.n));
 

@@ -81,7 +81,8 @@ to that.
 
 A scratch terminal ends when its work is proven done, never because it is idle: every request
 live, answered or closed, nothing unlanded, queued or landing, no question to the person and no
-step it said was next (`release_keeper::finish_scratch`). `AMUX_WORK_COMPLETE=0` keeps it open;
+step it said was next (`release_keeper::finish_scratch`). It stays up for
+`AMUX_WORK_DONE_MINUTES` (60) after its last turn ended; `AMUX_WORK_COMPLETE=0` keeps it open;
 an idle limit (`AMUX_WORK_IDLE_MINUTES`) stays opt-in. `e2e/chaos/release-durability.mjs` is
 the proof.
 

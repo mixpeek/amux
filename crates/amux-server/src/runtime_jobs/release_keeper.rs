@@ -33,7 +33,8 @@
 //! the request ledger: every request live, answered or closed, nothing unlanded, queued or
 //! being landed, no question to the person and no step it said was next. Then it is shut
 //! down as always (its conversation stays, a message wakes it), with the evidence kept in
-//! its record. One at rest with a request still open is told which, twice at most.
+//! its record. It stays up for an hour after its last turn ended, for a follow-up (owner,
+//! 2026-12-26; `AMUX_WORK_DONE_MINUTES`). One at rest with a request still open is told which, twice at most.
 //! `AMUX_WORK_COMPLETE=0` (worker, group or global) keeps finished ones open.
 //!
 //! `AMUX_RELEASE_KEEPER_EVERY_S=0` turns the pass off, `AMUX_AUTO_RESUME=0` (worker, group or
@@ -61,6 +62,9 @@ const TELL_MAX: u32 = 2;
 const PER_PASS: usize = 3;
 /// Off with 0: a scratch terminal whose work is proven done stays open.
 pub(crate) const COMPLETE_KEY: &str = "AMUX_WORK_COMPLETE";
+/// Minutes a finished one stays up after its last turn ended.
+pub(crate) const DONE_MINUTES_KEY: &str = "AMUX_WORK_DONE_MINUTES";
+const DONE_MINUTES: f64 = 60.0;
 /// Checkouts named in one message.
 const PER_MESSAGE: usize = 5;
 /// Nobody waits for this pass. On 2026-12-26 a busy disk made `git worktree list` take 37 s.
@@ -532,6 +536,13 @@ pub(crate) fn closed_since(closes: &serde_json::Value, how: &[(String, String)],
     })
 }
 
+/// Has a finished terminal been up long enough since its last turn ended? A value that is not
+/// a number of minutes is the default, so a typo never closes one early.
+pub(crate) fn stayed(set: Option<&str>, ended: f64, now: f64) -> bool {
+    let minutes = set.and_then(|v| v.trim().parse::<f64>().ok()).filter(|m| m.is_finite() && *m >= 0.0).unwrap_or(DONE_MINUTES);
+    now - ended >= minutes * 60.0
+}
+
 const TOLD_OPEN_KEY: &str = "told_open";
 
 /// Shut down the scratch terminals that are proven done, and tell those that stopped short.
@@ -576,6 +587,9 @@ async fn finish_scratch(state: &AppState, home: &Path, unlanded: &HashSet<String
                 let on = crate::environment::resolve(crate::environment::Scope::Lane(&name), COMPLETE_KEY)
                     .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
                 if !on || sv::env_flag_on(sv::parse_env(&name).get("CC_PINNED")) {
+                    continue;
+                }
+                if !stayed(crate::environment::resolve(crate::environment::Scope::Lane(&name), DONE_MINUTES_KEY).as_deref(), ended, now) {
                     continue;
                 }
                 sv::update_meta(&name, &[("completed", serde_json::json!({"at": now as i64, "requests": how}))]);
@@ -744,6 +758,17 @@ mod tests {
         }
         let w = open_words(&[], Some("Next I'll rerun the tests."));
         assert!(w.contains("Every request of yours is live") && w.contains("rerun the tests") && !w.contains("not finished"), "{w}");
+    }
+
+    #[test]
+    fn a_finished_terminal_stays_up_an_hour_after_its_last_turn() {
+        assert!(!stayed(None, 1000.0, 1000.0 + 3599.0));
+        assert!(stayed(None, 1000.0, 1000.0 + 3600.0));
+        assert!(stayed(Some("0"), 1000.0, 1000.0), "0 ends it at once");
+        assert!(!stayed(Some("90"), 1000.0, 1000.0 + 3600.0));
+        for bad in ["", "soon", "-5", "NaN"] {
+            assert!(!stayed(Some(bad), 1000.0, 1060.0), "{bad:?} is the default");
+        }
     }
 
     #[test]

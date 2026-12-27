@@ -259,6 +259,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_WORKTREE_CLEAN", PO, "what the worktree clean-up may do: off, dry_run (the default) or apply"),
     k("AMUX_WORKTREE_IDLE_DAYS", SF, "days a landed, clean worktree of this worker sits unused before it is removed"),
     k("AMUX_WORK_COMPLETE", SF, "0 keeps a Home Work terminal open after its work is proven done (every request live, answered or closed, nothing left behind); on by default"),
+    k("AMUX_WORK_DONE_MINUTES", SF, "minutes a Home Work terminal whose work is proven done stays up after its last turn ended, before it shuts down (default 60; 0: at once)"),
     k("AMUX_WORK_IDLE_MINUTES", SF, "minutes a Home Work terminal sits idle before it shuts down (unset or 0: never; one a worker starts carries 30 unless it asked for another)"),
     k("CC_AUTO_CONTINUE", SO, "legacy board continue switch"),
     k("CC_AUTO_PICKUP", SO, "pick up todo cards"),

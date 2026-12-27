@@ -1152,10 +1152,11 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::RELEASE_KEEPER,
         name: "Release keeper",
-        purpose: "Every 10 minutes reads git for commits a worker made that are not on main and that no land is carrying. A worker at rest with such work is told once what is left and what stopped its last land, and once more three hours later; then the blocker and the next action stay in Pipelines. A scratch terminal at rest whose requests are all live, answered or closed is shut down with that evidence, and one with a request still open is told which. It starts no land and edits no checkout.",
+        purpose: "Every 10 minutes reads git for commits a worker made that are not on main and that no land is carrying. A worker at rest with such work is told once what is left and what stopped its last land, and once more three hours later; then the blocker and the next action stay in Pipelines. A scratch terminal at rest whose requests are all live, answered or closed is shut down with that evidence an hour after its last turn ended, and one with a request still open is told which. It starts no land and edits no checkout.",
         env: &[
             EnvControl { var: "AMUX_RELEASE_KEEPER_EVERY_S", effect: "seconds between passes, default 600; 0 disables the keeper", off: Some("0") },
             EnvControl { var: "AMUX_WORK_COMPLETE", effect: "0 keeps a scratch terminal open after its work is proven done; scoped", off: Some("0") },
+            EnvControl { var: "AMUX_WORK_DONE_MINUTES", effect: "minutes a finished scratch terminal stays up after its last turn ended, default 60; scoped", off: None },
             EnvControl { var: "AMUX_RELEASE_KEEPER_SETTLE_S", effect: "seconds a commit may wait before it counts as left, default 1200", off: None },
         ],
         pref: None,
