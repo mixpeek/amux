@@ -1222,12 +1222,12 @@ pub fn send_back_text(card: &str, q: &str) -> String {
         "Sent back{r}: \"{q}\". This is yours to do; the owner's needs-input policy returns key, sign-in, grant \
          and rotation asks to the worker. Reach it yourself: the browser first (`amux browser route start` with \
          the profile `amux browser for <url>` names), then the computer (`amux browser route advance`, or \
-         `amux computer`). A sign-in code texted to the owner is \
-         `amux code <site> --wait`. A CAPTCHA, a password or any other 2-step prompt is the owner's. \
+         `amux computer`). {} \
          Mint keys in the UI you reach and store them where the ask says; never print a secret. Rotate by \
          replacement: create the new one, move every consumer, verify, then revoke the old. Stop and re-file \
          needsyou only if both fail, or the step spends money, reaches someone outside, or \
-         re-encrypts or migrates production data; say what each one did and why it failed. It will not be sent back twice."
+         re-encrypts or migrates production data; say what each one did and why it failed. It will not be sent back twice.",
+        super::browser_next::SIGN_IN_RULE
     )
 }
 

@@ -21,10 +21,19 @@ const READ_AGAIN: &str = "amux browser route state";
 const LOOP_AT: u32 = 3;
 const FORGET: Duration = Duration::from_secs(30 * 60);
 
+/// What a worker does at a sign-in and what only the owner does: the one place
+/// the server says it. A macro, so a `const` text can be built from it too.
+macro_rules! sign_in_rule {
+    () => {
+        "A sign-in code texted to the owner is yours to read: `amux code <site> --wait` prints it; enter it only on the site it names. A CAPTCHA, a password or any other 2-step prompt is the owner's."
+    };
+}
+pub(crate) use sign_in_rule;
+pub const SIGN_IN_RULE: &str = sign_in_rule!();
+
 /// What only the owner does, said the same way everywhere.
 pub fn owner_step(session: &str) -> String {
-    format!("A sign-in code texted to the owner is yours to read: amux code <site> --wait. A CAPTCHA, a password or any other \
-        2-step prompt is the owner's: do not try to solve it. Give the owner the dashboard link \
+    format!("{SIGN_IN_RULE} Do not try to solve what is the owner's: give the owner the dashboard link \
         #browser={session}, which opens this page live for them, say what it asks for, and go on with other work.")
 }
 

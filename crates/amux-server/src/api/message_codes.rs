@@ -9,9 +9,10 @@
 //!
 //! What it does not hand out:
 //! - Any message that carries no code: the rest of Messages never leaves here.
-//! - A code for another site: those are listed with the digits masked, so a
-//!   worker can see that an unnamed "123456 is your verification code" came
-//!   and ask again with `from`.
+//! - A code for another site: a miss lists only who sent a code and when, never
+//!   the words (A18), so a worker can ask again with `from`.
+//! - Anything sent as an iMessage. Services text codes over SMS or RCS; people
+//!   write iMessages, and "the door code is 4821" is not a sign-in.
 //! - A code that approves a payment or resets a password. Spending and account
 //!   recovery are the owner's; signing in is not.
 //!
@@ -156,11 +157,6 @@ fn sender(id: &str) -> String {
     id.split('(').next().unwrap_or("").trim().to_string()
 }
 
-fn masked(body: &str) -> String {
-    let s: String = body.chars().map(|c| if c.is_ascii_digit() { '•' } else { c }).collect();
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(140).collect()
-}
-
 /// Messages received since `since` (unix seconds) that carry a code, newest first.
 fn code_texts(db: &Path, since: f64) -> Result<Vec<Text>, String> {
     let p = patterns()?;
@@ -170,7 +166,7 @@ fn code_texts(db: &Path, since: f64) -> Result<Vec<Text>, String> {
     let mut st = c
         .prepare(
             "SELECT m.date, h.id, m.text, m.attributedBody FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id
-             WHERE m.is_from_me = 0 AND m.date > ?1 ORDER BY m.date DESC LIMIT 200",
+             WHERE m.is_from_me = 0 AND COALESCE(m.service, '') <> 'iMessage' AND m.date > ?1 ORDER BY m.date DESC LIMIT 200",
         )
         .map_err(|e| e.to_string())?;
     let rows = st
@@ -286,7 +282,7 @@ async fn read(headers: HeaderMap, Json(a): Json<Ask>) -> Response {
                 tracing::info!(caller = %who, site = %site, measured = true, n_considered = texts.len(), verdict = "message_code_none",
                     "no texted code for the site");
                 let others: Vec<Value> =
-                    texts.iter().take(5).map(|t| json!({"from": t.from, "age_s": age(t), "text": masked(&t.body)})).collect();
+                    texts.iter().take(5).map(|t| json!({"from": t.from, "age_s": age(t)})).collect();
                 let next = if others.is_empty() {
                     "Ask the site to send the code again, then amux code <site> --wait"
                 } else {
@@ -361,12 +357,11 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_code_needs_its_sender_and_is_listed_masked() {
+    fn an_unnamed_code_needs_its_sender() {
         let texts = [t("22400", "482913 is your verification code.")];
         let names = names_of("acme.com");
         assert!(matches!(pick(&texts, &names, ""), Found::Nothing));
         assert!(matches!(pick(&texts, &names, "22400"), Found::Code(t) if t.code == "482913"));
-        assert_eq!(masked(&texts[0].body), "•••••• is your verification code.");
     }
 
     #[test]
@@ -376,7 +371,7 @@ mod tests {
         let c = rusqlite::Connection::open(&db).unwrap();
         c.execute_batch(
             "CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
-             CREATE TABLE message (ROWID INTEGER PRIMARY KEY, handle_id INTEGER, is_from_me INTEGER, date INTEGER, text TEXT, attributedBody BLOB);
+             CREATE TABLE message (ROWID INTEGER PRIMARY KEY, handle_id INTEGER, is_from_me INTEGER, date INTEGER, text TEXT, attributedBody BLOB, service TEXT DEFAULT 'SMS');
              INSERT INTO handle VALUES (1, '22395(smsft)');",
         )
         .unwrap();
@@ -396,6 +391,8 @@ mod tests {
         add(0, 10.0, Some("dinner at 8?"), None);
         add(1, 5.0, Some("Your Shop code is 111111"), None);
         add(0, 900.0, Some("Your Shop code is 222222"), None);
+        c.execute("INSERT INTO message (handle_id, is_from_me, date, text, service) VALUES (1, 0, ?1, 'the door code is 4821', 'iMessage')",
+            [((now - 5.0 - APPLE_EPOCH) * 1e9) as i64]).unwrap();
         let got = code_texts(&db, now - 180.0).unwrap();
         assert_eq!(got.iter().map(|t| (t.from.as_str(), t.body.as_str())).collect::<Vec<_>>(), vec![("22395", words)]);
         assert!(code_texts(&dir.path().join("none.db"), 0.0).is_err(), "a missing database is an error, not an empty inbox");

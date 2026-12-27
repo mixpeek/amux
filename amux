@@ -8606,10 +8606,9 @@ takes x,y from route shot.
 A failed call carries "next", the command to run. "repeating" means the same
 call failed the same way three times: do what it says instead.
 A page that opens on a bot check moves to the computer by itself and says
-"moved". A sign-in code texted to the owner: amux code <site> --wait prints it.
-A CAPTCHA, a password or any other 2-step prompt is the owner's: give the owner the
-dashboard link #browser=<you>, then stay on the page instead of ending your turn:
-amux browser route wait-sign-in        returns when they are through (up to 105 s a call)
+"moved". At a sign-in or a check, stay on the page instead of ending your turn:
+amux browser route wait-sign-in        returns when it is passed (up to 105 s a call), or
+                                       says which step is yours and which is the owner's
 Verify the intended page effect after each action; ok means dispatch only.
 If the browser cannot accomplish the goal, move the page to the computer:
 amux browser route advance '{"reason":"describe the unmet goal"}'
@@ -16364,7 +16363,7 @@ if d.get("ok"):
     print("from %s, %s s ago%s" % (d["from"], d["age_s"], "" if d["named_site"] else "; the text does not name the site"), file=sys.stderr)
     sys.exit(0)
 print("amux code: %s" % d.get("error", d), file=sys.stderr)
-for o in d.get("others") or []: print("  from %s, %s s ago: %s" % (o["from"], o["age_s"], o["text"]), file=sys.stderr)
+for o in d.get("others") or []: print("  another code came from %s, %s s ago" % (o["from"], o["age_s"]), file=sys.stderr)
 if d.get("next"): print("next: %s" % d["next"], file=sys.stderr)
 sys.exit(1)'
 }

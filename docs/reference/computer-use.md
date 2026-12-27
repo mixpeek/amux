@@ -5,7 +5,7 @@ There are two surfaces (AMUX-5300; owner, 2026-12-24: "just computer and browser
 1. **The browser**: `amux browser route`, on a saved profile, for any web page.
 2. **The computer**: a disposable Linux desktop with a real browser window, driven by screenshots, clicks and keystrokes. For what the browser cannot do: a bot check, a page that needs a real window, a native file dialog.
 
-`amux browser route advance '{"reason":"..."}'` moves the page the browser has open to the computer. A page that opens on a bot check moves by itself, once, if the computer is already running and nothing was typed or clicked yet; the reply says `moved`, or `bot_check.not_moved` with the reason. A sign-in code texted to the owner is `amux code <site> --wait`. A CAPTCHA, a password or any other 2-step prompt stays the owner's on both.
+`amux browser route advance '{"reason":"..."}'` moves the page the browser has open to the computer. A page that opens on a bot check moves by itself, once, if the computer is already running and nothing was typed or clicked yet; the reply says `moved`, or `bot_check.not_moved` with the reason. What is a worker's at a sign-in and what is the owner's is the same on both: `SIGN_IN_RULE` in `crates/amux-server/src/api/browser_next.rs`.
 
 An app on the owner's Mac is `amux computer mac`, for the apps the owner allows.
 
