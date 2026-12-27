@@ -151,3 +151,16 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await cleanup('delete the worker', async () => { await request.delete('/api/sessions/' + encodeURIComponent(w), { headers: auth }); }, info);
   }
 });
+
+test('a person limited to one group is not kept on an empty page or told of a sync error', async ({ page }) => {
+  await ownView(page);
+  let asked = 0;
+  await page.route('**/api/intent/home', r => { asked++; return r.fulfill({ status: 403, json: { error: 'outside local member access scope' } }); });
+  await page.route('**/api/sync?*', r => r.fulfill({ status: 403, json: { error: 'outside local member access scope', scope_level: 'group', scope_name: 'ops' } }));
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => (window as any)._homeChoiceSettled === true), { timeout: 20_000 }).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.classList.contains('boot-home-pending'))).toBe(false);
+  expect(asked, 'a refusal is not asked again').toBe(1);
+  await page.evaluate(() => (window as any)._runDeltaSync());
+  await expect(page.locator('#conn-status')).not.toHaveText('Sync error');
+});

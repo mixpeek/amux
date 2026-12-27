@@ -17624,7 +17624,8 @@ async function _homeBootChoice() {
   // used to leave a new person on the fleet with the first-run tour over it.
   const prefsAsked = _homeJson('/api/prefs?keys=view_home,view_dark_mode');   // beside it, not after: the first screen waits on both
   let r = await _homeJson('/api/intent/home');
-  for (let i = 0; i < 6 && !r.ok; i++) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); r = await _homeJson('/api/intent/home'); }
+  // A refusal is an answer: asked again it only keeps the page empty (21 s for a limited member, 2026-12-26).
+  for (let i = 0; i < 6 && !r.ok && !(r.status >= 400 && r.status < 500); i++) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); r = await _homeJson('/api/intent/home'); }
   if (r.ok && r.v.home) { choice = r.v.home; try { localStorage.setItem('amux_home_choice', choice); } catch (e) { console.warn('[home] storage unwritable', e); } }
   _homeSimple(choice === 'intent');
   const pv = await prefsAsked;
@@ -74535,6 +74536,14 @@ async function _runDeltaSync() {
   try {
     const since = (await _idb.get('last_sync_ts')) || 0;
     const r = await fetch(API + '/api/sync?since=' + since);
+    // Changes since last time are the whole server's, so a person limited to one group is refused
+    // them and reads their own board instead. That is no failure to show them (2026-12-26).
+    if (r.status === 403 && (await r.clone().json().catch(() => ({}))).scope_level) {
+      _syncReadError = '';
+      _clearDeltaSyncRetry();
+      await fetchBoard();
+      return updateConnectionStatus();
+    }
     if (!r.ok) throw new Error(await _apiErrText(r));
     const data = await r.json();
     _syncReadError = '';

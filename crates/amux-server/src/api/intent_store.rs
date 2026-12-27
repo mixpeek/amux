@@ -695,7 +695,9 @@ async fn home(State(state): State<AppState>, headers: axum::http::HeaderMap) -> 
     // Helpers amux made for her requests do not make her "someone already
     // running a fleet": counted, her fifth request flipped her into the full
     // app (uc1, second load).
-    let (n, n_all) = own_workers(&crate::config::amux_home());
+    // A member limited to some workers gets the simple tabs, and no count of the others.
+    let limited = super::org::local_member_scope(&headers).is_some_and(|s| !s.is_global());
+    let (n, n_all) = if limited { (0, 0) } else { own_workers(&crate::config::amux_home()) };
     let env_default = std::env::var("AMUX_HOME_DEFAULT").ok();
     let (home, source) = home_choice(pref.as_deref(), env_default.as_deref(), n);
     Json(json!({"home": home, "source": source, "workers_counted": n, "helpers_from_chat": n_all - n,

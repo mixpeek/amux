@@ -438,8 +438,10 @@ pub(crate) fn authorize_local_member_request(
         let ok = *method == Method::POST && super::static_files::public_links::member_app(&scope, id).is_some();
         return (!ok).then(|| forbidden(&scope, "an app your workers did not build"));
     }
-    // How the screen is laid out. prefs.rs answers a member with those keys and no other.
-    if path == "/api/prefs" && *method == Method::GET {
+    // How the screen is laid out: prefs.rs answers a member with those keys and no other, and
+    // intent/home names the screen that opens first. Refused, the page stayed empty for 21 seconds
+    // and then opened as the owner's full console (practice AWS server, 2026-12-26).
+    if matches!(path, "/api/prefs" | "/api/intent/home") && *method == Method::GET {
         return None;
     }
     if path == "/api/sessions" {
@@ -3146,6 +3148,11 @@ mod tests {
         assert_eq!(denied, StatusCode::FORBIDDEN, "no owner token must not mean no member scope: {denied_body}");
         let (admin, _, _) = raw_send(&app, "GET", "/api/org/members", "", &[("cookie", &cookie)]).await;
         assert_eq!(admin, StatusCode::FORBIDDEN);
+        // Which screen opens first, and nothing about workers outside their grant.
+        let (home, _, body) = raw_send(&app, "GET", "/api/intent/home", "", &[("cookie", &cookie)]).await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((home, &v["home"], &v["workers_counted"], &v["helpers_from_chat"]), (StatusCode::OK, &json!("intent"), &json!(0), &json!(0)), "{body}");
+        assert_eq!(raw_send(&app, "GET", "/api/intent/outcomes", "", &[("cookie", &cookie)]).await.0, StatusCode::FORBIDDEN);
 
         // Removed while a live stream is open (2026-12-19): the cookie stopped naming a member, the
         // request fell through to local trust, and the person just removed was the host owner until
