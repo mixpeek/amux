@@ -115,5 +115,10 @@
   // An address only this network can open: a tailnet, a LAN, this machine.
   const isPrivate = url => { try { const n = new URL(url, location.href).hostname; return /(^|\.)(localhost|local|internal)$|\.ts\.net$|^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(n) || !n.includes('.'); } catch (e) { console.warn('[craft-kit] address not read', e); return false; } };
   const copy = (text, said) => window._copyTextWithToast(text, said || 'Copied');
-  window.AmuxKit = { h, icon, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy, isPrivate };
+  const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '0%';
+  // Rounded once, first: rounding only the seconds would show 119.7 as 1m 60s.
+  const mins = s => { const n = Math.round(s); return Math.floor(n / 60) + 'm ' + n % 60 + 's'; };
+  // One number on a card, with what to know about it underneath.
+  const stat = (title, value, note) => h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, title), h('b', {}, value), note && h('span', { class: 'craft-dim' }, note));
+  window.AmuxKit = { h, icon, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, pct, mins, stat, copy, isPrivate };
 })();

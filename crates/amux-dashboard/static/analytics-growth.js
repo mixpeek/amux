@@ -3,9 +3,8 @@
 // (recordings, errors, speed, surveys). analytics.js mounts these and hands them `x`.
 (function () {
   'use strict';
-  const { h, btn, press, dialog, field, input, select, check, empty, table, num, copy, call } = window.AmuxKit;
-  const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '0%', secs = s => Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's';
-  const money = n => n ? num(Math.round(n * 100) / 100) : '', stat = (t, v, sub) => h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, t), h('b', {}, v), sub && h('span', { class: 'craft-dim' }, sub));
+  const { h, btn, press, dialog, field, input, select, check, empty, table, num, pct, mins, stat, copy, call } = window.AmuxKit;
+  const money = n => n ? num(Math.round(n * 100) / 100) : '';
   const link = (text, onclick) => h('button', { type: 'button', class: 'ck-link', onclick }, text);
   const meter = (n, top, inside) => h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + (top ? 100 * n / top : 0) + '%' }), inside);
   const copyOf = v => JSON.parse(JSON.stringify(v));
@@ -84,7 +83,7 @@
   function replays(box, x, rec) {
     if (rec) return watch(box, x, rec);
     const out = h('div', { class: 'ck-list' }), ask = () => x.fill(out, () => x.api('/replays?with=' + withWhat), r => [!r.percent && h('div', { class: 'ck-card ck-row' }, h('span', { class: 'ck-grow' }, 'Recording is off for this project. What people type is never recorded.'), btn('Turn it on', press(async () => { await call('/api/analytics/' + x.p().id, 'PATCH', { replay: 100 }); ask(); }), { cls: 'primary' })),
-      r.recordings.length ? h('div', { class: 'ck-card' }, table(['Visit', 'Person', 'Length', 'Pages', 'Clicks', 'Errors', 'Angry'], r.recordings.map(v => [link(x.stamp(v.first), () => x.go('recordings', v.session)), link(v.person.slice(0, 24), () => x.go('people', v.person)), secs((v.last - v.first) / 1000), num(v.views), num(v.clicks), v.errors ? num(v.errors) : '', v.angry ? num(v.angry) : '']), { num: [2, 3, 4, 5, 6] })) : empty('No recordings', r.percent ? 'One shows up a few seconds after a visit starts.' : 'Turn recording on to watch how people use your site.')]);
+      r.recordings.length ? h('div', { class: 'ck-card' }, table(['Visit', 'Person', 'Length', 'Pages', 'Clicks', 'Errors', 'Angry'], r.recordings.map(v => [link(x.stamp(v.first), () => x.go('recordings', v.session)), link(v.person.slice(0, 24), () => x.go('people', v.person)), mins((v.last - v.first) / 1000), num(v.views), num(v.clicks), v.errors ? num(v.errors) : '', v.angry ? num(v.angry) : '']), { num: [2, 3, 4, 5, 6] })) : empty('No recordings', r.percent ? 'One shows up a few seconds after a visit starts.' : 'Turn recording on to watch how people use your site.')]);
     box.append(h('div', { class: 'ck-row ck-tools' }, h('div', {}, select(withWhat, [['', 'All visits'], ['errors', 'With an error'], ['angry', 'With angry clicks']], { 'aria-label': 'Which visits', onchange: e => { withWhat = e.target.value; ask(); } }))), out); ask(); x.live(ask);
   }
   function watch(box, x, session) {

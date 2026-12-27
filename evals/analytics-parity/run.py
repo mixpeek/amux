@@ -141,7 +141,8 @@ def from_google(a, s, tz):
 
 
 def score(ours, ref, limits):
-    """One row per number: ours, theirs, the gap, and pass, fail or few."""
+    """One row per number: ours, theirs, the gap, and pass, fail or few. A list the
+    reference had nothing to judge in gets one `unmeasured` row, never silence."""
     out = []
 
     def row(name, a, b, limit, few, points=False):
@@ -152,18 +153,21 @@ def score(ours, ref, limits):
     for k in ("people", "views", "visits", "seconds"):
         row(k, ours[k], ref[k], limits[k], ref[k] < FEW if k != "seconds" else thin)
     row("bounce", ours["bounce"], ref["bounce"], limits["bounce"], thin, True)
-    for k, theirs in ref["lists"].items():
-        for name, n in theirs.items():
-            if n >= FEW_LIST:
-                row("%s: %s" % (k, name), ours["lists"].get(k, {}).get(name, 0), n, limits["list"], False)
+    for k in LISTS:
+        judged = {name: n for name, n in ref["lists"].get(k, {}).items() if n >= FEW_LIST}
+        for name, n in judged.items():
+            row("%s: %s" % (k, name), ours["lists"].get(k, {}).get(name, 0), n, limits["list"], False)
+        if not judged:
+            out.append({"name": k, "measured": False, "n_considered": 0, "verdict": "unmeasured",
+                        "why": "the reference returned %d rows, none with %d views" % (len(ref["lists"].get(k, {})), FEW_LIST)})
     return out
 
 
 def verdict(results):
     if any(r["verdict"] == "fail" for c in results for r in c["rows"]):
         return 1
-    judged = [r for c in results for r in c["rows"] if r["verdict"] == "pass"]
-    return 2 if not judged or any(c.get("missing") or not any(r["verdict"] == "pass" for r in c["rows"]) for c in results) else 0
+    whole = lambda c: not c.get("missing") and any(r["verdict"] == "pass" for r in c["rows"]) and not any(r["verdict"] == "unmeasured" for r in c["rows"])
+    return 0 if results and all(whole(c) for c in results) else 2
 
 
 def compare(a, s, tz):
@@ -188,23 +192,29 @@ def show(c, every):
     n = {v: sum(r["verdict"] == v for r in c["rows"]) for v in ("pass", "fail", "few")}
     print("\n%s against %s: %d of %d inside the limit, %d too small to judge" % (c["site"], c["ref"], n["pass"], n["pass"] + n["fail"], n["few"]))
     for r in c["rows"]:
-        if every or ":" not in r["name"] or r["verdict"] == "fail":
+        if r["verdict"] == "unmeasured":
+            print("  %-34s NOT COMPARED, %s" % (r["name"], r["why"]))
+        elif every or ":" not in r["name"] or r["verdict"] == "fail":
             num = (lambda x: "%.1f%%" % (100 * x)) if r["points"] else (lambda x: "%.1f" % x if x % 1 else "%d" % x)
             print("  %-34s %10s %10s  %+7.1f%s  limit %g  %s" % (r["name"][:34], num(r["amux"]), num(r["ref"]), 100 * r["gap"], " pts" if r["points"] else "%", 100 * r["limit"], r["verdict"]))
 
 
 def check():
     lim = LIMITS[("maths", "posthog")]
-    ref = {"people": 1000, "views": 2000, "visits": 1100, "seconds": 60.0, "bounce": .5, "lists": {"pages": {"/": 900, "/rare": 3}}}
+    ref = {"people": 1000, "views": 2000, "visits": 1100, "seconds": 60.0, "bounce": .5, "lists": {"pages": {"/": 900, "/rare": 3}, "countries": {"us": 800}, "devices": {"mobile": 700}, "browsers": {"chrome": 600}}}
     same = score(ref, ref, lim)
-    assert all(r["verdict"] == "pass" for r in same) and len(same) == 6, same     # /rare is left out
+    assert all(r["verdict"] == "pass" for r in same) and len(same) == 9, same     # /rare is left out
     off = score({**ref, "people": 1020}, ref, lim)
     assert [r["name"] for r in off if r["verdict"] == "fail"] == ["people"]
     assert score({**ref, "people": 980}, ref, lim)[0]["verdict"] == "fail"        # counting too few fails too
     assert score({**ref, "bounce": .54}, ref, lim)[4]["verdict"] == "fail"
     assert score({**ref, "lists": {}}, ref, lim)[5]["verdict"] == "fail"          # a page amux never saw
     empty = {"people": 0, "views": 0, "visits": 0, "seconds": 0, "bounce": 0, "lists": {}}
-    assert all(r["verdict"] == "few" for r in score(empty, empty, lim))
+    assert [r["verdict"] for r in score(empty, empty, lim)] == ["few"] * 5 + ["unmeasured"] * len(LISTS)
+    for gone in ({}, {"us": 3}):                                                  # no rows, or none big enough
+        part = score(ref, {**ref, "lists": {**ref["lists"], "countries": gone}}, lim)
+        assert [(r["name"], r["n_considered"]) for r in part if r["verdict"] == "unmeasured"] == [("countries", 0)]
+        assert verdict([{"rows": part}]) == 2 and verdict([{"rows": part}, {"rows": off}]) == 1
     good, none = {"rows": same}, {"rows": [], "missing": "no key"}
     assert verdict([good]) == 0 and verdict([good, none]) == 2 and verdict([]) == 2
     assert verdict([good, {"rows": off}, none]) == 1 and verdict([good, {"rows": score(empty, empty, lim)}]) == 2

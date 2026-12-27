@@ -2,7 +2,7 @@
 // docs/design/analytics.md). Mounted by app.js (_analyticsEnter).
 (function () {
   'use strict';
-  const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy, isPrivate } = window.AmuxKit;
+  const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, pct, mins, stat, copy, isPrivate } = window.AmuxKit;
   const A = '/api/analytics';
   // Groups of sections: two rows of tabs, and one picker on a phone.
   const GROUPS = [['Web', [['', 'Overview']]], ['Acquisition', [['channels', 'Channels'], ['reach', 'Outreach and posts'], ['links', 'Links'], ['goals', 'Goals']]], ['Product', [['insights', 'Insights'], ['dashboards', 'Dashboards'], ['sql', 'SQL']]], ['People', [['people', 'Everyone'], ['groups', 'Groups'], ['activity', 'Activity']]],
@@ -17,7 +17,6 @@
   const api = (path, m, b) => call(A + '/' + p.id + path, m, b), label = e => NAMES[e] || e || 'Any event';
   const stamp = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const mark = (t, by) => new Date(t).toLocaleString(undefined, Object.assign({ timeZone: p.tz }, by === 'hour' ? { month: 'short', day: 'numeric', hour: 'numeric' } : by === 'month' ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }));
-  const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '0%';
   const go = (s, r) => { at = s; rec = r || ''; nav(s + (rec ? '/' + encodeURIComponent(rec) : '')); draw(); };
 
   async function load() {
@@ -64,11 +63,11 @@
   function web(box) {
     const out = h('div', { class: 'ck-list' });
     const ask = () => { chips.replaceChildren(...webFilters.map(f => btn(f.key.replace('$', '') + ' is ' + f.value, () => { webFilters = webFilters.filter(x => x !== f); ask(); }, { icon: 'x', name: 'Remove filter' }))); return fill(out, async () => { const [r, n] = await Promise.all([api('/web', 'POST', { days, filters: webFilters, interval: days <= 2 ? 'hour' : days > 120 ? 'week' : 'day' }), api('/saved?kind=note')]); r.notes = n.saved; return r; }, paint); };
-    const chips = h('div', { class: 'ck-row' }), stat = (t, v, now, was, down) => { const c = was ? Math.round(100 * (now - was) / was) : null; return h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, t), h('b', {}, v), h('span', { class: 'craft-dim' }, c == null ? 'Nothing before to compare' : (c > 0 ? '▲ ' : c < 0 ? '▼ ' : '') + Math.abs(c) + '% ' + (c === 0 ? 'change' : (c > 0) !== !!down ? 'better' : 'worse'))); };
+    const chips = h('div', { class: 'ck-row' }), moved = (now, was, down) => { const c = was ? Math.round(100 * (now - was) / was) : null; return c == null ? 'Nothing before to compare' : (c > 0 ? '▲ ' : c < 0 ? '▼ ' : '') + Math.abs(c) + '% ' + (c === 0 ? 'change' : (c > 0) !== !!down ? 'better' : 'worse'); };
     const paint = r => {
-      const n = r.now, b = r.before, L = r.chart.at.map(t => mark(t, r.chart.interval)), secs = Math.round(n.seconds);
+      const n = r.now, b = r.before, L = r.chart.at.map(t => mark(t, r.chart.interval));
       const list = (title, k, key) => (r.lists[k] || []).length ? h('div', { class: 'ck-card' }, h('h2', {}, title), table(k === 'pages' ? ['', 'People', 'Views', 'Bounce'] : ['', 'People', 'Views'], r.lists[k].slice(0, 10).map(x => [h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + 100 * x.people / r.lists[k][0].people + '%' }), h('button', { type: 'button', class: 'ck-link', title: 'Show only this', onclick: () => { webFilters.push({ key, op: 'is', value: x.name === 'Direct' ? '$direct' : x.name }); ask(); } }, x.name)), num(x.people), num(x.views), ...(k === 'pages' ? [x.bounce == null ? '' : pct(x.bounce, 1)] : [])]), { num: [1, 2, 3] })) : null;
-      return [partial(r), h('div', { class: 'ck-stats' }, stat('Visitors', num(n.people), n.people, b.people), stat('Page views', num(n.views), n.views, b.views), stat('Visits', num(n.visits), n.visits, b.visits), stat('Visit length', Math.floor(secs / 60) + 'm ' + secs % 60 + 's', n.seconds, b.seconds), stat('Bounce rate', pct(n.bounce, 1), n.bounce, b.bounce, true)),
+      return [partial(r), h('div', { class: 'ck-stats' }, stat('Visitors', num(n.people), moved(n.people, b.people)), stat('Page views', num(n.views), moved(n.views, b.views)), stat('Visits', num(n.visits), moved(n.visits, b.visits)), stat('Visit length', mins(n.seconds), moved(n.seconds, b.seconds)), stat('Bounce rate', pct(n.bounce, 1), moved(n.bounce, b.bounce, true))),
         h('div', { class: 'ck-card' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'Visitors'), h('span', { class: 'craft-dim' }, r.online + ' here now'), btn('Note', addNote, { icon: 'plus', cls: 'btn-sm' })), chart([Object.assign({}, r.chart.series[0], { slot: 0 }), Object.assign({}, r.chart_before[0], { faint: true, slot: 0, name: 'The ' + (days === 1 ? 'day' : days + ' days') + ' before', data: L.map((_, i) => r.chart_before[0].data[i] || 0) })], L, { label: 'Visitors', open: true, marks: marksOf(r) })),
         h('div', { class: 'ck-grid' }, list('Channels', 'channels', '$channel'), list('First pages', 'landings', '$pathname'), list('Pages', 'pages', '$pathname'), list('Sources', 'sources', '$referring_domain'), list('Devices', 'devices', '$device_type'), list('Browsers', 'browsers', '$browser'), list('Campaigns', 'campaigns', 'utm_campaign'), list('Countries', 'countries', '$geoip_country_code'))];
     };
@@ -217,7 +216,7 @@
     const fit = () => { const w = Math.min(wrap.clientWidth, W); if (!w) return; stage.style.width = w + 'px'; stage.style.height = H * w / W + 'px'; if (frame) frame.style.transform = 'scale(' + w / W + ')'; };
     new ResizeObserver(fit).observe(wrap);
     const rage = r.cells.reduce((a, c) => a + c[3], 0);
-    return [partial(r), h('div', { class: 'ck-stats' }, ...[['Views', num(r.views)], ['Clicks', num(r.clicks)], ['Angry clicks', num(rage)], ['Saw the bottom', pct(r.depth[9], 1)]].map(([t, v]) => h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, t), h('b', {}, v)))),
+    return [partial(r), h('div', { class: 'ck-stats' }, stat('Views', num(r.views)), stat('Clicks', num(r.clicks)), stat('Angry clicks', num(rage)), stat('Saw the bottom', pct(r.depth[9], 1))),
       h('p', { class: 'craft-dim' }, 'Red is where most clicks landed. Angry clicks are three quick ones on one spot. If the page is blank here, the site does not let other pages show it; the clicks are still right.'), wrap,
       h('div', { class: 'ck-card' }, h('h2', {}, 'How far people scroll'), table(['Down the page', 'People who got there'], r.depth.map((v, i) => [(i + 1) * 10 + '%', h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + 100 * v + '%' }), h('span', {}, pct(v, 1)))])))];
   }
