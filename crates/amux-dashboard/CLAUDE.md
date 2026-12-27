@@ -62,17 +62,41 @@ moves markup. Before calling it done:
   that has some, and `e2e/peek-intent-tab.spec.ts` pins it on the tab row.
 - Say in the commit message which widths you checked and what you saw.
 
-## CSS and the phone
+## The phone layout model (A7, A8)
 
-- New UI fits the existing `@media (max-width: 600px)` breakpoints. Touch targets are at least
-  44x44 on mobile. `env(safe-area-inset-*)` for anything at a screen edge (iOS PWA notch); the
-  viewport uses `viewport-fit=cover`, so fixed overlays extend to the physical edges. Flex
-  containers must not overflow a 375px screen.
-- **One row of controls above the content and one below, on a phone** (owner, 2026-10-21). A
-  new control joins that row: it scrolls sideways (`flex-wrap:nowrap; overflow-x:auto`) or goes
-  behind a `⋯` menu. Never a second row, never a new bar. `e2e/messages-mobile-one-row.spec.ts`
-  is the pattern for pinning it. Screenshot at 375px and count the rows before calling a UI
-  change done.
+One model for every screen at phone width, so each screen reads like the others (owner,
+2026-12-26: "Make sure that we use a standard model for all things mobile as well. That way
+it's easy to be consistent."). Code: the `THE PHONE LAYOUT MODEL` block at the end of
+`static/app.css`. Proof: `e2e/mobile-app-bar.spec.ts`. Where a screen breaks a rule below, fix
+the screen.
+
+- **One breakpoint.** `@media (max-width: 600px)` in CSS and `_isPhone()` (`PHONE_MAX_PX`) in
+  JS. A media query cannot read a variable, so the number is written once in each language and
+  nowhere else decides phone layout.
+- **The app bar.** One row of 44px targets: ‹ Back (only when there is somewhere to go back
+  to), the page's name, then search (only on a page with no search field of its own near its
+  top, `_pageOwnSearchSync`), notifications, New with its word, settings. Every control has an
+  accessible name. A status takes a place in the bar only while it needs attention, and then
+  with its words: the connection light says "Offline" or "3 pending" and is absent while all
+  is well. Anything else lives in the page or behind the shared ⋯ menu.
+- **Page actions live in the page: one row of controls above the content and one below**
+  (owner, 2026-10-21). A new control joins that row: it scrolls sideways
+  (`flex-wrap:nowrap; overflow-x:auto`) or goes behind a `⋯` menu. Never a second row, never a
+  new bar. A page's search may fold to its icon until used (Workers does, sharing its row with
+  the group pills). `e2e/messages-mobile-one-row.spec.ts` is the pattern for pinning a row.
+  Screenshot at 375px and count the rows before calling a UI change done.
+- **Tap targets** are at least 44x44, measured on the element a finger hits.
+- **Safe areas.** `env(safe-area-inset-*)` for anything at a screen edge; the viewport uses
+  `viewport-fit=cover`, so fixed overlays reach the physical edges. The iOS app (`AmuxApp` in
+  the user agent) is no Safari tab: it pads only clear of the status bar and home indicator
+  (`e2e/iphone-app-edge-bands.spec.ts`).
+- **Layers and dialogs.** A worker view, the file viewer or an open record is a layer pushed
+  over the page: it covers the window, its ‹ (from `_navSubs`, above) is the way out, and its
+  name is its title. In a layer's header the ‹ shows its chevron only and keeps its label as its
+  accessible name, so the name gets the width. A dialog is `.modal-overlay > .modal` and closes
+  with Back, Escape, a tap outside or its own close. Nothing floats over a composer or the first
+  line of content.
+- Flex rows fit a 375px screen with no sideways page scroll.
 - Use the component contract in `docs/ui-style-guide.md` and Settings → Style guide: `.btn`,
   `.input`, the shared dialog helpers, and theme and spacing tokens (no raw px, `var(--font-ui)`
   with no fallback). Fix a recurring pattern in the shared class. Keep the owner's toolbar
