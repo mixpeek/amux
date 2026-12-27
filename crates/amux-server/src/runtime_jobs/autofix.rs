@@ -6433,6 +6433,30 @@ mod closed_predecessor_tests {
         assert!(!super::covered_by_closed_predecessor(1_793_334_175.0, 0), "an unknown close time: files as before");
     }
 
+    /// It ran for each fault and read every card (2026-12-27). A fault whose name starts with this one's is another.
+    #[test]
+    fn the_predecessor_is_looked_up_by_index_and_by_its_whole_name() {
+        let conn = crate::db::migrate::test_memdb();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", super::released_predecessor_sql()))
+            .unwrap()
+            .query_map(rusqlite::params!["a|", "a}"], |r| r.get(3))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        assert!(plan.iter().any(|s| s.starts_with("SEARCH") && s.contains("idx_issues_source_ref")), "{plan:?}");
+        let sig = "latency|outlier|GET|/api/a_b|1788121035";
+        let ident = super::fault_identity(sig).unwrap();
+        let add = |id: &str, source_ref: String| {
+            conn.execute("INSERT INTO issues (id, title, source_ref, status, updated, created) VALUES (?1, 't', ?2, 'done', 5, 5)", rusqlite::params![id, source_ref]).unwrap();
+        };
+        add("A-1", format!("autofix:{ident}c|1"));
+        add("A-2", format!("autofix:{}|1", ident.replace('_', "x")));
+        assert!(super::released_predecessor(&conn, sig).is_none(), "another fault's card");
+        add("A-3", format!("autofix:{ident}|1"));
+        assert_eq!(super::released_predecessor(&conn, sig).unwrap().0, "A-3");
+    }
+
     /// AF-1038: the predecessor is the card closed MOST RECENTLY, not the one
     /// whose id sorts last as a string ("AMUX-6539" > "AF-1035").
     #[test]
@@ -8484,21 +8508,28 @@ fn open_card_for_fault(conn: &Connection, signature: &str) -> Option<String> {
 fn released_predecessor(conn: &Connection, signature: &str) -> Option<(String, String, i64)> {
     let ident = fault_identity(signature)?;
     conn.query_row(
-        // The COMPLEMENT of the four "still open" sites, from the same source,
-        // so the two directions cannot drift apart (AMUX-4801).
-        &format!(
-            "SELECT id, CASE WHEN archived = 1 THEN 'archived' ELSE status END, COALESCE(updated, 0) \
-               FROM issues \
-              WHERE source_ref LIKE ?1 \
-                AND deleted IS NULL \
-                AND (archived = 1 OR status NOT IN ({live})) \
-              ORDER BY COALESCE(updated, 0) DESC, rowid DESC LIMIT 1",
-            live = crate::db::board_store::live_work_status_list()
-        ),
-        rusqlite::params![format!("autofix:{ident}|%")],
+        &released_predecessor_sql(),
+        // `}` is the character after `|`, so this is every source_ref that starts with "autofix:{ident}|".
+        rusqlite::params![format!("autofix:{ident}|"), format!("autofix:{ident}}}")],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
     )
     .ok()
+}
+
+/// A range, not `LIKE 'prefix%'`: SQLite's LIKE ignores case, so it cannot use idx_issues_source_ref and
+/// read all 40,680 cards, 156 MB and 1.9 s a fault, 22% of what the server read on 2026-12-27.
+fn released_predecessor_sql() -> String {
+    // The COMPLEMENT of the four "still open" sites, from the same source,
+    // so the two directions cannot drift apart (AMUX-4801).
+    format!(
+        "SELECT id, CASE WHEN archived = 1 THEN 'archived' ELSE status END, COALESCE(updated, 0) \
+           FROM issues \
+          WHERE source_ref >= ?1 AND source_ref < ?2 \
+            AND deleted IS NULL \
+            AND (archived = 1 OR status NOT IN ({live})) \
+          ORDER BY COALESCE(updated, 0) DESC, rowid DESC LIMIT 1",
+        live = crate::db::board_store::live_work_status_list()
+    )
 }
 
 /// The predecessor already covered this occurrence: it was closed (or last
