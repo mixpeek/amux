@@ -277,11 +277,23 @@ fn meet(c: &rusqlite::Connection, now: i64, net: &str, gateway: &str, mine: &str
 fn tailnet() -> Result<Vec<Value>, String> {
     let t = sense::run("tailscale", &["status", "--json"], 8).or_else(|_| sense::run("/Applications/Tailscale.app/Contents/MacOS/Tailscale", &["status", "--json"], 8)).map_err(|_| "Tailscale is not installed or did not answer.".to_string())?;
     let v: Value = serde_json::from_str(&t).map_err(|_| "Tailscale is not signed in.".to_string())?;
+    Ok(peers(&v))
+}
+
+/// The machines in `tailscale status --json`. Tailscale's own relays for shared links are among
+/// them: they are marked and still counted, so nothing can hide by wearing their tag.
+fn peers(v: &Value) -> Vec<Value> {
     let me = &v["Self"]["UserID"];
-    Ok(v["Peer"].as_object().into_iter().flatten().map(|(_, p)| json!({
-        "name": sense::clean(p["HostName"].as_str().unwrap_or("")), "os": sense::clean(p["OS"].as_str().unwrap_or("")), "online": p["Online"] == true,
+    let name = |p: &Value| {
+        let host = p["HostName"].as_str().unwrap_or("");
+        // Phones call themselves localhost. The name Tailscale gave them says more.
+        sense::clean(if host == "localhost" { p["DNSName"].as_str().and_then(|d| d.split('.').next()).filter(|d| !d.is_empty()).unwrap_or(host) } else { host })
+    };
+    v["Peer"].as_object().into_iter().flatten().map(|(_, p)| json!({
+        "relay": p["ShareeNode"] == true && p["Tags"].as_array().is_some_and(|t| t.iter().any(|x| x == "tag:ingress")),
+        "name": name(p), "os": sense::clean(p["OS"].as_str().unwrap_or("")), "online": p["Online"] == true,
         "ip": p["TailscaleIPs"][0], "yours": &p["UserID"] == me, "shared": p["ShareeNode"] == true,
-    })).collect())
+    })).collect()
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────

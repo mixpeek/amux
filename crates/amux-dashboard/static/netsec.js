@@ -126,10 +126,13 @@
     if (d.events.length) box.append(card(h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'What changed'), btn('See all', () => go('changes'))), events(d.events.slice(0, 5), d)));
   }
 
+  // Tailscale's own relays for shared links are said as a number, so a person's machines are not lost among them.
+  const relays = d => { const n = (d.tailnet || []).filter(x => x.relay).length; return n > 0 && dim('Also ' + n + ' of Tailscale’s own relays, which carry links shared to the internet.'); };
+
   function map(box, d) {
     const q = find.toLowerCase(), hit = x => !q || [x.name, x.host, x.ip, x.mac, kindOf(x)[1]].join(' ').toLowerCase().includes(q);
     if (!d.devices.length) { box.append(empty('No devices yet', source(d, 'devices').said || 'The first look takes about a minute.')); return; }
-    const router = d.devices.find(x => x.kind === 'router'), rest = d.devices.filter(x => x !== router && hit(x)), tail = (d.tailnet || []).filter(x => !q || (x.name + ' ' + x.ip).toLowerCase().includes(q));
+    const router = d.devices.find(x => x.kind === 'router'), rest = d.devices.filter(x => x !== router && hit(x)), tail = (d.tailnet || []).filter(x => !x.relay && (!q || (x.name + ' ' + x.ip).toLowerCase().includes(q)));
     const node = x => h('button', { type: 'button', class: 'ns-node' + (x.online ? '' : ' ns-off'), 'data-device': x.id, onclick: () => device(x) }, icon(kindOf(x)[0]),
       h('span', { class: 'ck-grow' }, h('b', {}, nameOf(x)), dim(x.online ? x.ip : 'Left ' + ago(x.last))), x.trust === 'new' && h('span', { class: 'ns-tag' }, 'Review'));
     const far = x => h('div', { class: 'ns-node' + (x.online ? '' : ' ns-off') }, icon('monitor'), h('span', { class: 'ck-grow' }, h('b', {}, x.name || x.ip), dim(x.online ? x.ip : 'Offline')), !x.yours && h('span', { class: 'ns-tag' }, 'Someone else’s'));
@@ -140,6 +143,7 @@
       h('div', { class: 'ns-map' },
         h('div', { class: 'ns-trunk' }, h('div', { class: 'ns-node' }, icon('globe'), h('span', {}, h('b', {}, 'Internet'), dim(ms(d.now && d.now.net_ms)))), router && node(router)),
         h('div', { class: 'ns-branches' }, groups.map(([k, l]) => branch(k[0], k[1], l.map(node))), tail.length > 0 && branch('lock', 'Over Tailscale', tail.map(far)))),
+      relays(d) || '',
       rest.length || tail.length ? '' : empty('Nothing matches', 'Try part of a name or an address.'),
       h('p', { class: 'craft-dim' }, 'These devices share your network. Whether each one is on Wi-Fi, a cable or an extender cannot be seen from this machine.'));
   }
@@ -279,10 +283,10 @@
   }
 
   function access(box, d) {
-    const t = d.tailnet, out = h('div', {}, dim('Loading…'));
+    const t = d.tailnet && d.tailnet.filter(x => !x.relay), out = h('div', {}, dim('Loading…'));
     box.append(
       card(h('h2', {}, 'How people and programs sign in to amux'), out),
-      card(h('h2', {}, 'Machines that can reach this one over Tailscale'), t && t.length ? table(['Machine', 'System', 'Whose', 'State'], t.map(x => [h('b', {}, x.name || x.ip), x.os, x.shared ? 'Shared with you' : x.yours ? 'Yours' : 'Someone else’s', x.online ? 'Online' : 'Offline'])) : dim(t ? 'None.' : source(d, 'tailnet').said || 'Not read yet.')),
+      card(h('h2', {}, 'Machines that can reach this one over Tailscale'), t && t.length ? table(['Machine', 'System', 'Whose', 'State'], t.map(x => [h('b', {}, x.name || x.ip), x.os, x.shared ? 'Shared with you' : x.yours ? 'Yours' : 'Someone else’s', x.online ? 'Online' : 'Offline'])) : dim(t ? 'None.' : source(d, 'tailnet').said || 'Not read yet.'), relays(d)),
       card(h('h2', {}, 'What workers may do'), dim('Limits on payments, email, credentials and tools are set in Policies.'), h('div', {}, btn('Open Policies', () => window.switchView('policies'), { icon: 'lock' }))));
     call('/api/security/posture').then(p => out.replaceChildren(...posture(p)), e => { console.warn('[netsec] verdict=posture_not_read', e); out.replaceChildren(dim('Could not be read: ' + e.message)); });
   }

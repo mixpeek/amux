@@ -226,3 +226,13 @@ fn a_flaw_checked_against_this_system_is_said_before_one_that_was_not() {
     let g = vulns::group(&json!({"findings": [f("kev:CVE-1", "CVE-1 a phone", "Apply"), f("kev:CVE-2", "CVE-2 vague", "Apply"), f("kev-os:CVE-2", "CVE-2 this system", "Affected: fixed in 2.0")]}));
     assert_eq!(g["exploited"], json!(["CVE-2 this system", "CVE-1 a phone"]));
 }
+
+#[test]
+fn tailscale_relays_are_marked_and_still_counted() {
+    let p = peers(&json!({"Self": {"UserID": 1}, "Peer": {
+        "a": {"HostName": "funnel-ingress-node", "UserID": 9, "ShareeNode": true, "Tags": ["tag:ingress"]},
+        "b": {"HostName": "funnel-ingress-node", "UserID": 9, "ShareeNode": true},
+        "c": {"HostName": "localhost", "DNSName": "dana-phone.example.ts.net.", "UserID": 1, "Online": true}}}));
+    assert_eq!(p.iter().map(|x| (x["name"].as_str().unwrap(), x["relay"] == true, x["yours"] == true)).collect::<Vec<_>>(),
+        [("funnel-ingress-node", true, false), ("funnel-ingress-node", false, false), ("dana-phone", false, true)]);
+}
