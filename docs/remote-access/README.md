@@ -5,6 +5,10 @@ it from a phone, a tablet or another computer, pick one of the paths below. Each
 reach the server and how you sign in, because a remote browser never gets the owner's access just
 for reaching the address.
 
+**First, let other devices in.** A new install answers on its own computer only. Run `amux lan on`
+in a terminal there. (`amux lan off` closes it again. Cloudflare Tunnel connects from the same
+computer, so it does not need this.)
+
 | | [Tailscale](tailscale.md) | [Cloudflare Tunnel + Access](cloudflare.md) | Owner token |
 |---|---|---|---|
 | **Best for** | Most people | A public address with no app on each device | A backup, the CLI and scripts |

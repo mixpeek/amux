@@ -9325,6 +9325,7 @@ ${BOLD}Coordination:${RESET}
   amux contribute [--title T] [--then-pull] [--check]
                                  Send this checkout's local amux work upstream as a PR
                                  (--then-pull: match remote main once the PR is open)
+  amux lan on|off|status         Let your phone and other devices reach this server, or only this computer
   amux github login|status       Connect this machine's GitHub account for contribute
   amux ci wait <run-id> [--repo O/R] [--timeout S]
                                  Wait for a GitHub Actions run; exit 0 success, 1 other,
@@ -11457,6 +11458,38 @@ if d.get('error'):
     sys.exit(msg)
 print(d.get('message','ok') + (' (was %s generations deep)' % d['generations'] if d.get('generations') is not None else ''))
 "
+}
+
+# `amux lan on|off|status`: may other devices reach this server? It is AMUX_RS_BIND in
+# server.env, which install.sh sets to 127.0.0.1 on a new install.
+cmd_lan() {
+  local f="${AMUX_HOME:-$HOME/.amux}/server.env" want="" now tmp
+  [ -r "$f" ] && now="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?AMUX_RS_BIND="?([^"]*)"?[[:space:]]*$/\2/p' "$f" | tail -1)"
+  case "${1:-status}" in
+    status)
+      case "${now:-}" in
+        127.*|::1) echo "off: only this computer can reach amux (AMUX_RS_BIND=$now)" ;;
+        ""|0.0.0.0|::) echo "on: devices on your networks can reach amux; each one has to sign in" ;;
+        *) echo "on: amux answers on $now only (AMUX_RS_BIND in $f)" ;;
+      esac
+      return 0 ;;
+    on) want=0.0.0.0 ;;
+    off) want=127.0.0.1 ;;
+    *) echo "usage: amux lan on|off|status" >&2; return 2 ;;
+  esac
+  [ -z "${AMUX_SESSION:-}" ] || die "amux lan: a worker cannot open or close this server to the network; run it in your own terminal"
+  mkdir -p "$(dirname "$f")"
+  tmp="$(umask 077; mktemp "$f.XXXXXX")" || die "amux lan: cannot write beside $f"
+  { [ ! -e "$f" ] || grep -vE '^[[:space:]]*(export[[:space:]]+)?AMUX_RS_BIND=' "$f" || true; echo "AMUX_RS_BIND=$want"; } > "$tmp"
+  mv -f "$tmp" "$f"
+  if [ "$(uname -s)" = Darwin ] && launchctl kickstart -k "gui/$(id -u)/com.amux.server-rs" 2>/dev/null; then :
+  elif command -v systemctl >/dev/null 2>&1 && systemctl --user restart amux-server 2>/dev/null; then :
+  else echo "Saved. Restart the amux server for it to take effect."; return 0; fi
+  if [ "$want" = 0.0.0.0 ]; then
+    echo "Devices on your networks can reach amux now. Each one has to sign in: https://amux.io/guides/remote-access-tailscale/"
+  else
+    echo "Only this computer can reach amux now."
+  fi
 }
 
 cmd_url() {
@@ -15555,6 +15588,8 @@ cmd_contribute() {
     echo
     if [ "$ahead" != 0 ]; then echo "Commits:"; echo; git -C "$top" log --format='- %h %s' "$upr..HEAD" | head -50; echo; fi
     echo "Files:"; echo; echo '```'; git -C "$top" diff --stat "$upr" "$snap" | tail -40; echo '```'
+    echo
+    echo "- [ ] I agree to the amux [Contributor License Agreement](https://github.com/$up/blob/main/CLA.md), version 1.0"
   } > "$body"
   local url
   url="$("$gh" pr create --repo "$up" --base main --head "$headref" --title "$title" --body-file "$body" 2>&1 | grep -Eo 'https://github\.com/[^ ]+/pull/[0-9]+' | tail -1)"
@@ -15568,6 +15603,7 @@ cmd_contribute() {
     _ct_done 1 pr_unverified "pr_url=$url"; return
   fi
   echo "  Pull request: $url"
+  echo "  Before it can be merged, open it and tick the contributor agreement box."
   if [ "$then_pull" = 1 ]; then
     (cd "$top" && _sync_checkout_override origin main 0) || { _ct_done 1 pull_failed "pr_url=$url"; return; }
   fi
@@ -22075,6 +22111,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     restore)          shift; cmd_restore "$@" ;;
     replay)           shift; cmd_replay "$@" ;;
     contribute)       shift; cmd_contribute "$@" ;;
+    lan)              shift; cmd_lan "$@" ;;
     github)           shift; cmd_github "$@" ;;
     directive)        shift; cmd_directive "$@" ;;
     requests)         shift; cmd_requests "$@" ;;

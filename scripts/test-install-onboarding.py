@@ -177,6 +177,35 @@ with tempfile.TemporaryDirectory() as td:
     linux = INSTALL[INSTALL.index("render_unit amux-server.service.template"):INSTALL.index("mkdir -p \"$PLIST_DIR\"")]
     check("restart amux-server" in linux and "wait_healthy" in linux, "Linux starts the server and waits for it")
 
+    # ---- a new install starts closed; an existing one is left as it is ----
+    def closed(name, first, before=None, db=False):
+        h = t / name; h.mkdir()
+        if before is not None: (h / "server.env").write_text(before)
+        if db: (h / "amux.db").write_text("x")
+        subprocess.run(["bash", "-c", f"set -euo pipefail; say() {{ :; }}; log_line() {{ :; }}; FIRST_INSTALL={first}; AMUX_HOME='{h}'\n{fn('secure_new_install')}\nsecure_new_install \"$AMUX_HOME/server.env\"; secure_new_install \"$AMUX_HOME/server.env\""], check=True, env=base)
+        return (h / "server.env").read_text() if (h / "server.env").exists() else ""
+    both = "AMUX_RS_BIND=127.0.0.1\nAMUX_LOOPBACK_TRUST=enforce\n"
+    got = closed("new", 1, "AMUX_REPO_DIR=/x\n")
+    check(got == "AMUX_REPO_DIR=/x\n" + both, "a new install answers on this computer only and asks for a credential, set once", got)
+    got = closed("chosen", 1, "export AMUX_RS_BIND=0.0.0.0\n")
+    check(got == "export AMUX_RS_BIND=0.0.0.0\nAMUX_LOOPBACK_TRUST=enforce\n", "a network choice already made is kept", got)
+    check(closed("upgrade", 0, "A=1\n") == "A=1\n", "an upgrade changes neither setting")
+    check(closed("moved", 1, "A=1\n", db=True) == "A=1\n", "a reinstall over existing data changes neither setting")
+
+    # ---- amux lan ----
+    lan = t / "lan"; (lan / "bin").mkdir(parents=True); (lan / "server.env").write_text("KEY=secret\nexport AMUX_RS_BIND=127.0.0.1\n")
+    for n in ("launchctl", "systemctl"):
+        (lan / "bin" / n).write_text(f'#!/bin/sh\necho {n} "$@" >> "{lan}/calls"\n'); (lan / "bin" / n).chmod(0o755)
+    def run_lan(*a, **e):
+        r = subprocess.run(["bash", str(ROOT / "amux"), "lan", *a], capture_output=True, text=True, timeout=60, env=base | {"AMUX_HOME": str(lan), "CC_HOME": str(lan), "PATH": f"{lan}/bin:{base['PATH']}"} | e)
+        return r.returncode, r.stdout + r.stderr
+    check(run_lan("status")[1].startswith("off:"), "amux lan status reads a closed server", run_lan("status"))
+    rc, out = run_lan("on"); text = (lan / "server.env").read_text()
+    check(rc == 0 and text == "KEY=secret\nAMUX_RS_BIND=0.0.0.0\n" and (lan / "server.env").stat().st_mode & 0o77 == 0, "amux lan on opens it, keeps every other setting and stays private", out + text)
+    check(" amux-server" in (lan / "calls").read_text() or "com.amux.server-rs" in (lan / "calls").read_text(), "amux lan on restarts the server")
+    run_lan("off"); check((lan / "server.env").read_text() == "KEY=secret\nAMUX_RS_BIND=127.0.0.1\n", "amux lan off closes it")
+    rc, out = run_lan("on", AMUX_SESSION="w"); check(rc != 0 and "127.0.0.1" in (lan / "server.env").read_text(), "a worker cannot open the server to the network", out)
+
     # ---- uninstall.sh ----
     ubin = t / "home/.local/bin"; (ubin / "scripts").mkdir(parents=True, exist_ok=True)
     for n in ("amux-server-rs", "amux-rs", "amux", "amux-remote", "scripts/amux-grid.sh", "not-ours"):

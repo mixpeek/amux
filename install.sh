@@ -22,7 +22,8 @@
 # IDEMPOTENT: re-running rebuilds and upgrades the binaries + agents in
 # place. It NEVER writes into existing ~/.amux data (DB, sessions, tokens).
 # The one setting it adds is AMUX_REPO_DIR in ~/.amux/server.env, and only
-# when server.env does not already set it.
+# when server.env does not already set it. A new install also gets AMUX_RS_BIND and
+# AMUX_LOOPBACK_TRUST there, so it starts closed to the network.
 # It also merges amux's five Claude lifecycle hooks into ~/.claude/settings.json,
 # preserving unrelated settings and hooks, so status reporting is actually
 # connected rather than merely copied to disk.
@@ -430,6 +431,21 @@ record_repo_dir() { # <server.env> <checkout>
 }
 record_repo_dir "$AMUX_HOME/server.env" "$SCRIPT_DIR"
 
+# A NEW INSTALL STARTS CLOSED: this computer only, and a program on it has to show a
+# credential (the dashboard, the CLI, the hooks and workers all send one). The server's own
+# defaults stay as they were, so an update never cuts off the phone or script of someone who
+# already runs amux. `amux lan on` lets other devices in; see docs/remote-access.
+secure_new_install() { # <server.env>
+  local f="$1" kv
+  [[ "$FIRST_INSTALL" == 1 && ! -e "$AMUX_HOME/amux.db" ]] || return 0
+  for kv in AMUX_RS_BIND=127.0.0.1 AMUX_LOOPBACK_TRUST=enforce; do
+    grep -qE "^[[:space:]]*(export[[:space:]]+)?${kv%%=*}=" "$f" 2>/dev/null || printf '%s\n' "$kv" >> "$f"
+  done
+  say "amux answers on this computer only (to add your phone: amux lan on)"
+  log_line "verdict=install_defaults_closed"
+}
+secure_new_install "$AMUX_HOME/server.env"
+
 # Worker templates are CODE, not data: they ship with the checkout and an
 # upgrade should carry new ones. They used to be found beside the installed
 # amux-server.py, which was deleted with the Python server — after which
@@ -780,7 +796,7 @@ finish_screen() {
   echo "  Data       $AMUX_HOME"
   echo "  Uninstall  $SCRIPT_DIR/uninstall.sh (keeps your data)"
   echo "  Guide      https://amux.io/guides/getting-started/"
-  echo "  Phone      https://github.com/mixpeek/amux/tree/main/docs/remote-access"
+  echo "  Phone      amux lan on, then https://amux.io/guides/remote-access-tailscale/"
   echo "  24/7       amux Cloud runs it for you: https://amux.io/start/ (amux export moves this install)${RESET}"
   # Only on a first install, and only when a person is there to see it.
   if [[ "$OS" == Darwin && "$FIRST_INSTALL" == 1 && "$LABEL" == com.amux.server-rs && "${AMUX_YES:-}" != 1 ]] && can_ask; then

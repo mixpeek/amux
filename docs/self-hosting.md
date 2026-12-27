@@ -132,7 +132,7 @@ Server configuration lives in `~/.amux/server.env` (plain `KEY=value`; process e
 | Variable | What |
 |---|---|
 | `AMUX_RS_PORT` | server port (installer sets 8824) |
-| `AMUX_RS_BIND` | IP address the listeners bind (default `0.0.0.0`, every IPv4 interface; `127.0.0.1` for loopback only). A value that is not an IP is logged as `bind_value_rejected` and the default is used |
+| `AMUX_RS_BIND` | IP address the listeners bind (a new install sets `127.0.0.1`; `amux lan on` and `off` change it. Unset means `0.0.0.0`, every IPv4 interface; `127.0.0.1` for loopback only). A value that is not an IP is logged as `bind_value_rejected` and the default is used |
 | `AMUX_HOME` | data dir (default `~/.amux`) |
 | `AMUX_DB` | SQLite path (default `$AMUX_HOME/amux.db`) |
 | `AMUX_HERDR_SESSION` | herdr session hosting amux workspaces (enables the herdr backend) |
@@ -238,7 +238,7 @@ A **worker** is one agent lane. A **group** is a label shared by several workers
 
 ## Security
 
-Local-first. Auth is a bearer token minted at `~/.amux/auth_token` (localhost callers are exempt). **Never expose port 8824 to the internet**. Use [Tailscale](https://amux.io/guides/remote-access-tailscale/) for phone/remote access, and the Apps tab to share a local app (inside amux on its own origin, or publicly by link). Report vulnerabilities privately per [SECURITY.md](../SECURITY.md).
+Local-first. Auth is a bearer token minted at `~/.amux/auth_token` (a new install asks callers on this machine for a credential too, `AMUX_LOOPBACK_TRUST=enforce`; older installs trust them). **Never expose port 8824 to the internet**. Use [Tailscale](https://amux.io/guides/remote-access-tailscale/) for phone/remote access, and the Apps tab to share a local app (inside amux on its own origin, or publicly by link). Report vulnerabilities privately per [SECURITY.md](../SECURITY.md).
 
 ---
 

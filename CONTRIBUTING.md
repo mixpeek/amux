@@ -113,4 +113,6 @@ Open an issue with what you did, what you expected, and what happened. Screensho
 
 ## License
 
-By contributing, you agree your contributions are licensed under the repository's [LICENSE](LICENSE) (MIT + Commons Clause).
+amux is published under [MIT + Commons Clause](LICENSE). Before we merge your first pull request, read the [Contributor License Agreement](CLA.md) and tick its box in the pull request description. You keep your copyright; Mixpeek may use the contribution in amux and in its other products under any license, including commercial and closed-source ones. The `cla` check fails until the box is ticked. If you contribute as part of your job, make sure your employer allows it.
+
+Maintainers: do not merge or re-commit an outside change whose author has not agreed.

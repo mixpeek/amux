@@ -14,6 +14,7 @@ Closes #<!-- issue number -->
 - [ ] **Client change?** (`crates/amux-dashboard/static/`) `node --check` passes and `npm run build:state` was run (no version bump: the server derives it from content)
 - [ ] **Tested end-to-end** — I drove the actual UI/endpoint, not just verified it compiles
 - [ ] Rebased on latest `main`
+- [ ] I agree to the amux [Contributor License Agreement](https://github.com/mixpeek/amux/blob/main/CLA.md), version 1.0
 
 ## How I tested
 

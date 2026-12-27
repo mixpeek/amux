@@ -37,7 +37,8 @@ request or renew the Tailscale certificate for you.
 
    The file name must be exactly the name you will open. Keep one Tailscale pair in the folder.
    On Linux, if this says access is denied, run `sudo tailscale set --operator=$USER` once.
-4. **Restart amux** so it reads the certificate:
+4. **Let other devices in and restart** so amux reads the certificate: run `amux lan on`, which
+   does both. To only restart later:
    `launchctl kickstart -k gui/$(id -u)/com.amux.server-rs` (macOS) or
    `systemctl --user restart amux-server` (Linux).
 5. **Open `https://<host>.<tailnet>.ts.net:8824`** on a device with Tailscale connected. The
@@ -52,7 +53,8 @@ request or renew the Tailscale certificate for you.
 
    ```bash
    H=<host>.<tailnet>.ts.net
-   curl -sk -X POST -H 'Content-Type: application/json' https://localhost:8824/api/schedules -d "{
+   curl -sk -X POST -H "Authorization: Bearer $(cat ~/.amux/auth_token)" -H 'Content-Type: application/json' \
+     https://localhost:8824/api/schedules -d "{
      \"title\": \"Renew Tailscale cert\", \"kind\": \"shell\", \"schedule_expr\": \"monthly on 1 at 4am\",
      \"command\": \"tailscale cert --cert-file ~/.amux/tls/$H.crt --key-file ~/.amux/tls/$H.key $H && launchctl kickstart -k gui/\$(id -u)/com.amux.server-rs\"
    }"

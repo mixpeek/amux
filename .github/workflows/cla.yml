@@ -1,0 +1,30 @@
+name: cla
+# A pull request needs its author's agreement to CLA.md: the ticked box in
+# .github/PULL_REQUEST_TEMPLATE.md. Without it Mixpeek has no clear right to sell or relicense
+# the change (CONTRIBUTING.md, License). Being in the organization is not enough: a member can
+# have an employer with a claim on their work. The logins below have a signed invention
+# assignment to Mixpeek. It reads the pull request's own text and checks nothing
+# out, so it is safe on a fork.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  cla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: The author agreed to the contributor agreement
+        env:
+          WHO: ${{ github.event.pull_request.user.login }}
+          KIND: ${{ github.event.pull_request.user.type }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          case "$WHO/$KIND" in
+            esteininger/*|*/Bot) echo "verdict=cla_not_needed author is $WHO"; exit 0 ;;
+          esac
+          if printf '%s\n' "$BODY" | tr -d '\r' | grep -qiE '^[[:space:]]*[-*] \[x\] .*agree to .*Contributor License Agreement.*version 1\.0'; then
+            echo "verdict=cla_agreed"; exit 0
+          fi
+          echo '::error::verdict=cla_missing Please read CLA.md. If you agree, edit the pull request description and tick (or add) this line: - [x] I agree to the amux Contributor License Agreement, version 1.0 (CLA.md)'
+          exit 1

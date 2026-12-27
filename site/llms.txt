@@ -45,7 +45,7 @@ MIT + Commons Clause (https://github.com/mixpeek/amux/blob/main/LICENSE). You ma
 
 ## Security and remote access
 
-- API and dashboard access needs a bearer token minted at `~/.amux/auth_token`; localhost callers are exempt. Cross-site requests are refused.
+- API and dashboard access needs a bearer token minted at `~/.amux/auth_token`; new installs ask localhost callers for a credential too. Cross-site requests are refused.
 - Never expose port 8824 to the public internet. Use Tailscale for remote access: no public ports and no SSH exposure needed.
 - Tailscale setup: install Tailscale on the server and your devices (same tailnet); run `tailscale cert` for the server's ts.net name with the cert and key written to `~/.amux/tls/` (enable HTTPS certificates in the Tailscale admin console); restart amux; open `https://<host>.<tailnet>.ts.net:8824` or add that URL in the iOS or Mac app. amux serves that certificate for the ts.net name and keeps its self-signed certificate for localhost. Re-run `tailscale cert` before the 90-day expiry.
 - Optional: `AMUX_TRUST_TAILNET_OWNER=1` signs in the owner's own tailnet devices automatically; `AMUX_TAILNET_MEMBER_AUTH=1` lets invited tailnet members sign in by Tailscale login, and removal from the tailnet revokes access within a minute.
