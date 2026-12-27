@@ -97,6 +97,8 @@ pub enum CapabilityEffect {
 #[serde(rename_all = "snake_case")]
 pub enum Principal {
     Owner,
+    /// A teammate the server knows by their own sign-in. Never the owner, whatever their role.
+    Member,
     Worker,
     App,
     /// No identity the server could verify. The default, so a context that

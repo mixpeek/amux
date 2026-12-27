@@ -239,9 +239,12 @@ fn principal_of(headers: &HeaderMap, actor_name: &str) -> Principal {
     if actor_name.starts_with("app:") {
         Principal::App
     } else if actor_name == "api-anonymous" {
-        match super::human_proof::check(headers, "policy_principal") {
-            super::human_proof::Verdict::Refused => Principal::Anonymous,
-            _ => Principal::Owner,
+        use super::human_proof::{check, Proven, Verdict};
+        match check(headers, "policy_principal") {
+            Verdict::Proven(Proven::Member(_)) => Principal::Member,
+            Verdict::Refused => Principal::Anonymous,
+            // The owner, a policy the owner set, or a server with nothing to prove the owner by.
+            Verdict::Proven(Proven::Owner | Proven::Policy(_)) | Verdict::Unproven => Principal::Owner,
         }
     } else {
         Principal::Worker
@@ -774,10 +777,17 @@ fn expand_rule_paths(policy: &mut CapabilityPolicy) {
     }
 }
 
+/// Whether the owner sent this: proven so, or on a server that has nothing to prove the owner by. Asked as a
+/// decision a person makes, so it is enforced where background checks only report.
+fn owner_decides(headers: &HeaderMap) -> bool {
+    use super::human_proof::{check, Proven, Verdict};
+    actor(headers) == "api-anonymous" && matches!(check(headers, "change_rules"), Verdict::Proven(Proven::Owner) | Verdict::Unproven)
+}
+
 async fn put_policy(headers: HeaderMap, Json(mut policy): Json<CapabilityPolicy>) -> Response {
     expand_rule_paths(&mut policy);
-    let who = actor(&headers);
-    if principal_of(&headers, &who) != Principal::Owner {
+    let who = super::human_proof::proven(&headers).map_or_else(|| actor(&headers), |p| p.actor());
+    if !owner_decides(&headers) {
         tracing::warn!(actor = %who, verdict = "policy_write_refused", measured = true, n_considered = 1,
             "a non-owner tried to replace the capability policy");
         return (StatusCode::FORBIDDEN, Json(json!({"error": "only the owner can change the policy"}))).into_response();
@@ -808,7 +818,7 @@ async fn put_policy(headers: HeaderMap, Json(mut policy): Json<CapabilityPolicy>
     })();
     match saved {
         Ok(backup) => {
-            tracing::info!(rules = policy.rules.len(), enabled = policy.rules.iter().filter(|r| r.enabled).count(),
+            tracing::info!(by = %who, rules = policy.rules.len(), enabled = policy.rules.iter().filter(|r| r.enabled).count(),
                 default = effect_token(policy.default_effect), verdict = "policy_saved", measured = true,
                 n_considered = policy.rules.len(), "the owner saved the capability policy");
             Json(json!({"policy": policy, "path": path, "previous": backup})).into_response()
@@ -1078,6 +1088,51 @@ mod tests {
     }
 
     use super::*;
+
+    /// Through the gate and the route, as each arrives.
+    #[tokio::test]
+    async fn a_teammate_is_a_teammate_to_every_rule_and_never_changes_one() {
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let _home = super::super::settings::test_env::set_home(&home);
+        let _proof = super::super::human_proof::test_override::set(super::super::human_proof::Mode::Enforce, true);
+        let state = super::super::conversations::tests::test_state(dir.path());
+        let app = Router::new().nest("/api/policy", routes()).route("/api/board", axum::routing::post(|| async { "made" }))
+            .layer(axum::middleware::from_fn_with_state(state.clone(), enforce)).with_state(state);
+        let send = |who: &'static str, method: &'static str, uri: &'static str, body: serde_json::Value| {
+            let app = app.clone();
+            async move {
+                let b = axum::http::Request::builder().method(method).uri(uri).header("content-type", "application/json");
+                let b = match who {
+                    "owner" => b.header("x-amux-internal-owner-proof", "1"),
+                    "nobody" => b,
+                    "worker" => b.header("x-amux-session", "mia"),
+                    email => b.header("x-amux-local-member-verified", "1").header("x-amux-local-member-actor", email),
+                };
+                let r = app.oneshot(b.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+                let s = r.status().as_u16();
+                (s, String::from_utf8_lossy(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).to_string())
+            }
+        };
+        let rules = json!({ "version": "t-1", "rules": [
+            { "id": "teammates-no-board", "effect": "deny", "principals": ["member"], "primitives": ["board"], "rationale": "teammates leave the board alone" }] });
+        for who in ["sam@shop.test", "worker", "nobody"] {
+            assert_eq!(send(who, "PUT", "/api/policy", rules.clone()).await.0, 403, "{who}");
+            assert!(!policy_path().exists(), "{who} left something behind");
+        }
+        let (s, body) = send("owner", "PUT", "/api/policy", rules).await;
+        assert_eq!(s, 200, "{body}");
+        let (s, body) = send("sam@shop.test", "POST", "/api/board", json!({})).await;
+        assert!(s == 403 && body.contains("teammates-no-board"), "{s} {body}");
+        assert_eq!(send("owner", "POST", "/api/board", json!({})).await.0, 200, "a rule about teammates is not about the owner");
+        // The handler asks for itself too, so this does not rest on the gate in front of it.
+        let mut sam = HeaderMap::new();
+        sam.insert("x-amux-local-member-verified", "1".parse().unwrap());
+        sam.insert("x-amux-local-member-actor", "sam@shop.test".parse().unwrap());
+        assert_eq!(put_policy(sam, Json(CapabilityPolicy::default())).await.status(), StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn every_mutating_route_has_an_action_class() {
