@@ -9,7 +9,7 @@ asked on 2026-12-24 for PostHog's job done inside amux.
   pages, sources, devices, browsers and campaigns. A row filters the page.
 - **Insights:** trends, funnels, retention, paths, stickiness and lifecycle. Save them, put them on
   dashboards, export CSV.
-- **Activity, People and SQL:** single events, everything one person did, and read-only SQL.
+- **Activity, People and SQL:** single events, everything one person did, and read-only SQL. Its tables hold the chosen site; `main.events` is every site.
 - **Heatmaps:** where people click on a page, per screen size, over the live page; angry clicks
   (three quick ones on one spot) and how far people scroll.
 - **Channels:** which channel, source, campaign or landing page brings the people who reach a goal,

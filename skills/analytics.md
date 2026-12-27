@@ -22,7 +22,7 @@ answer. The Analytics tab shows the same numbers. How it works: `docs/design/ana
 | Where people drop out | `echo '{"kind":"funnel","days":30,"steps":[{"event":"$pageview"},{"event":"signed_up"}]}' \| amux analytics query SITE` |
 | Why a page does badly | `errors`, `speed`, `replays SITE with=angry`, then `replay SITE SESSION` |
 | Which version won | `amux analytics test SITE KEY` |
-| Anything else | `amux analytics sql SITE "SELECT ..."` (a property: `json_extract(props,'$.plan')`) |
+| Anything else | `amux analytics sql SITE "SELECT ..."` (only that site's rows; a property: `json_extract(props,'$.plan')`) |
 
 ## Rules
 

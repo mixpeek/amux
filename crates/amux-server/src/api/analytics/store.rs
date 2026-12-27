@@ -75,6 +75,18 @@ impl Db {
         c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
         Ok(c)
     }
+
+    /// The same, where each table's plain name holds one project's rows, for a person's
+    /// own SQL: a question asked of one site must not count another. `main.events` is
+    /// every project, for whoever means that.
+    pub fn read_one(&self, project: &str) -> rusqlite::Result<Connection> {
+        let c = self.read()?;
+        let id = project.replace('\'', "''");   // a view takes no parameters
+        for (table, key) in [("events", "project"), ("people", "project"), ("aliases", "project"), ("saved", "project"), ("replays", "project"), ("replay_parts", "project"), ("projects", "id")] {
+            c.execute_batch(&format!("CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} WHERE {key}='{id}'"))?;
+        }
+        Ok(c)
+    }
 }
 
 pub fn project_by_key(c: &Connection, key: &str) -> rusqlite::Result<Option<String>> {

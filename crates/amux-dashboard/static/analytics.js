@@ -181,11 +181,11 @@
   }
 
   function sql(box) {
-    const text = h('textarea', { class: 'input', rows: 6, spellcheck: false, 'aria-label': 'SQL', value: "SELECT event, COUNT(*) AS n, COUNT(DISTINCT person) AS people\nFROM events\nWHERE project = '" + p.id + "'\nGROUP BY event\nORDER BY n DESC" }), out = h('div', { class: 'ck-card' });
+    const text = h('textarea', { class: 'input', rows: 6, spellcheck: false, 'aria-label': 'SQL', value: "SELECT event, COUNT(*) AS n, COUNT(DISTINCT person) AS people\nFROM events\nGROUP BY event\nORDER BY n DESC" }), out = h('div', { class: 'ck-card' });
     text.style.fontFamily = 'var(--font-mono)';
     const run = () => fill(out, () => api('/sql', 'POST', { sql: text.value }), r => [table(r.columns, r.rows.map(x => x.map(c => c == null ? '' : String(c)))), h('p', { class: 'craft-dim' }, (r.more ? 'First 1,000 rows' : r.rows.length + (r.rows.length === 1 ? ' row' : ' rows')))]);
     text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
-    box.append(text, h('div', { class: 'ck-row' }, btn('Run', run, { cls: 'primary' }), h('span', { class: 'craft-dim' }, 'Read only. Tables: events, people, aliases. A property: json_extract(props, \'$.plan\').')), out); run();
+    box.append(text, h('div', { class: 'ck-row' }, btn('Run', run, { cls: 'primary' }), h('span', { class: 'craft-dim' }, 'Read only, and only this site. Tables: events, people, aliases. A property: json_extract(props, \'$.plan\').')), out); run();
   }
 
   // ── Heatmaps: the page itself, with where people clicked on top ──

@@ -638,10 +638,10 @@ struct SqlIn {
     sql: String,
 }
 /// Any question SQLite can answer. The file is opened read-only, so SQLite refuses a
-/// write whatever the text says. A worker may ask too: it can already read every project.
-async fn sql(Extension(db): Extension<Db>, AxPath(_p): AxPath<String>, Json(q): Json<SqlIn>) -> Res<Json<Value>> {
+/// write whatever the text says. The tables hold the site in the address (`read_one`).
+async fn sql(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<SqlIn>) -> Res<Json<Value>> {
     blocking(move || {
-        let c = db.read()?;
+        let c = db.read_one(&p)?;
         let stop = c.get_interrupt_handle();
         let (done, wait) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {

@@ -20,6 +20,16 @@ fn with(list: &[(&str, &str, i64, Value)]) -> (tempfile::TempDir, Db) {
     db.write(|c| { c.execute("INSERT INTO projects VALUES('p','k','{\"tz\":\"America/New_York\"}')", [])?; add(c, "p", &all) }).unwrap();
     (dir, db)
 }
+#[test]
+fn sql_asked_of_one_site_reads_that_site() {
+    let (_d, db) = with(&[("ada", "$pageview", 1, json!({}))]);
+    db.write(|c| { c.execute("INSERT INTO projects VALUES('it''s','k2','{}')", [])?; add(c, "it's", &[ev(8, "bob", "$pageview", 2, json!({})), ev(9, "cy", "$pageview", 3, json!({}))]) }).unwrap();
+    let n = |p: &str, sql: &str| db.read_one(p).unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!((n("p", "SELECT COUNT(*) FROM events"), n("it's", "SELECT COUNT(*) FROM events")), (1, 2));
+    assert_eq!((n("p", "SELECT COUNT(*) FROM people"), n("p", "SELECT COUNT(*) FROM projects")), (1, 1));
+    assert_eq!(n("p", "SELECT COUNT(*) FROM main.events"), 3, "every site, when that is what was asked");
+    assert!(db.read_one("p").unwrap().execute("DELETE FROM main.events", []).is_err());
+}
 fn step(event: &str, math: &str) -> Step {
     Step { event: event.into(), math: math.into(), ..Default::default() }
 }
