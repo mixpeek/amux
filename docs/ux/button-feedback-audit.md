@@ -2303,7 +2303,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Close | `closeDevtools` | onclick |
 | index.html | Cancel | `closeEdit` | onclick |
 | index.html | edit-overlay | `closeEdit` | onclick |
-| app.js | Cancel | `closeEventModal` | onclick |
+| app.js | ${_memberLimited() ? Close : Cancel} | `closeEventModal` | onclick |
 | app.js | × | `closeEventModal` | onclick |
 | index.html | Close | `closeFiltersModal` | onclick |
 | index.html | Done | `closeFiltersModal` | onclick |

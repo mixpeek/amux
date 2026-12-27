@@ -155,7 +155,7 @@
     const why = !c.accounts.length ? 'This amux has no email account yet, so you would copy each link and give each signer a passcode.'
       : c.reach === 'none' ? 'Signatures doesn’t know the web address signers should open.'
       : c.reach === 'private' ? `Signing links use ${c.url.replace(/^https?:\/\//, '')}, which only your own network can open. People outside it need a public address.` : '';
-    return why ? el('div', { class: 'sig-alert sig-info' }, icon('info'), el('span', {}, why), btn('Set up', '', () => settings())) : null;
+    return why ? el('div', { class: 'sig-alert sig-info' }, icon('info'), el('span', {}, why), btn('Set up', '', () => settings(), 'owner-only')) : null;
   }
 
   // ── Starting a document ──────────────────────────────────────────────────────

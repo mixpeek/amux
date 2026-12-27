@@ -68,6 +68,17 @@ test('a group member sees and opens their group\'s approved app, and the app kno
     await expect(guest.locator('#pages-view .ui-error')).toHaveCount(0);
     await testInfo.attach('apps as a group member', { body: await guest.screenshot(), contentType: 'image/png' });
 
+    await guest.evaluate(id => (window as any)._pubOpenInternal(id), ours);
+    await expect(guest.locator('#pages-title')).toHaveText(`Turnover ${tag}`);
+    await expect(guest.locator('#pages-status')).not.toContainText('null');
+    // They read the calendar: nothing there offers a change the server would refuse.
+    await guest.evaluate(() => (window as any).switchView('calendar'));
+    await expect(guest.locator('.fc-toolbar').first()).toBeVisible({ timeout: 20000 });
+    for (const c of ['.cal-create', '.cal-accounts', '.fc-addEvent-button', '.fc-subscribe-button']) await expect(guest.locator(c).filter({ visible: true }), c).toHaveCount(0);
+    await guest.evaluate(() => (window as any)._calEditorOpen({}));
+    await expect(guest.locator('.modal-overlay.active')).toHaveCount(0);
+    await testInfo.attach('calendar as a group member', { body: await guest.screenshot(), contentType: 'image/png' });
+
     // What the server says, whatever the page draws.
     const as = (method: string, path: string, data?: unknown) => guest.evaluate(async ([m, p, d]) => {
       const r = await (window as any).eval('_origFetch')(p, { method: m, headers: { 'Content-Type': 'application/json' }, body: d ? JSON.stringify(d) : undefined });

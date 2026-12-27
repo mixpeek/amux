@@ -70452,8 +70452,8 @@ function _calPanelHtml() {
   }
   const bad = (_gcalAccounts || []).filter(a => !a.ok);
   for (const a of bad) h += '<div class="cal-warn">' + esc(a.account) + ': ' + esc(a.status || 'unavailable') + '</div>';
-  if (!byAcct.size && !bad.length) h += '<div class="cal-warn">No Google account connected.</div>';
-  h += '<button class="btn cal-accounts" data-test="calendar-connector" onclick="_calPanelClose();_connGoto(\'google-calendar\')">Google accounts in Connectors</button>';
+  if (!byAcct.size && !bad.length) h += '<div class="cal-warn owner-only">No Google account connected.</div>';
+  h += '<button class="btn cal-accounts owner-only" data-test="calendar-connector" onclick="_calPanelClose();_connGoto(\'google-calendar\')">Google accounts in Connectors</button>';
   return h;
 }
 function _calPanelToggle() {
@@ -70526,7 +70526,7 @@ function _calSideRender() {
     amuxSearch('cal', { placeholder: 'Search events', ariaLabel: 'Search events', onQuery() {} });
   }
   const calSb = _amuxSearchBars['cal'];
-  side.innerHTML = '<button class="btn primary cal-create" onclick="_calEditorOpen({})">+ Create</button>'
+  side.innerHTML = '<button class="btn primary cal-create owner-only" onclick="_calEditorOpen({})">+ Create</button>'
     + _calMiniHtml()
     + '<div id="cal-search-slot">' + calSb.renderBar() + '</div>'
     + (_calSearchHits ? _calSearchHtml() : '<div class="cal-side-list">' + _calPanelHtml() + '</div>');
@@ -70720,10 +70720,10 @@ function _fcInit() {
     navLinks: true,
     // Drag to move and drag the edge to resize, written through to Google
     // (or amux's own event) at once; Google refusing puts it back.
-    editable: true,
+    editable: !_memberLimited(),
     eventDrop: _calTimeChanged,
     eventResize: _calTimeChanged,
-    selectable: true,
+    selectable: !_memberLimited(),
     selectMirror: true,
     dayMaxEvents: true,
     eventMaxStack: 3,   // timeGrid: >3 concurrent events collapse to "+N more" instead of unreadable slivers
@@ -70892,7 +70892,7 @@ function openEventModal(editId, startStr, endStr, allDay) {
   overlay.innerHTML = `
     <div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
       <div class="modal-header">
-        <h3 style="margin:0">${ev ? 'Edit event' : 'New event'}</h3>
+        <h3 style="margin:0">${_memberLimited() ? 'Event' : ev ? 'Edit event' : 'New event'}</h3>
         <button class="modal-close" onclick="closeEventModal()">×</button>
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:var(--space-2-5)">
@@ -70914,15 +70914,16 @@ function openEventModal(editId, startStr, endStr, allDay) {
         <textarea id="ev-desc" class="input" placeholder="Description (optional)" rows="2">${ev && ev.description ? esc(ev.description) : ''}</textarea>
       </div>
       <div class="modal-footer" style="display:flex;justify-content:space-between;gap:var(--space-2)">
-        <div>${ev ? `<button class="btn danger" onclick="deleteEvent('${ev.id}')">Delete</button>` : ''}</div>
+        <div>${ev ? `<button class="btn danger owner-only" onclick="deleteEvent('${ev.id}')">Delete</button>` : ''}</div>
         <div style="display:flex;gap:var(--space-2)">
-          <button class="btn" onclick="closeEventModal()">Cancel</button>
-          <button class="btn primary" onclick="saveEvent('${ev ? ev.id : ''}')">Save</button>
+          <button class="btn" onclick="closeEventModal()">${_memberLimited() ? 'Close' : 'Cancel'}</button>
+          <button class="btn primary owner-only" onclick="saveEvent('${ev ? ev.id : ''}')">Save</button>
         </div>
       </div>
     </div>`;
   overlay.onclick = closeEventModal;
   document.body.appendChild(overlay);
+  if (_memberLimited()) overlay.querySelectorAll('input, textarea').forEach(f => { f.disabled = true; });
   setTimeout(() => { const t = document.getElementById('ev-title'); if (t) t.focus(); }, 30);
 }
 function _evToggleAllDay() {
@@ -71048,6 +71049,7 @@ function _calDefaultTarget() {
   return prim ? _gcalKey(prim) : 'local';
 }
 function _calEditorOpen(opts) {
+  if (_memberLimited()) return;   // they read this calendar; the server refuses their changes
   opts = opts || {};
   closeGcalEventModal();
   const fc = opts.fc || null, p = fc ? fc.extendedProps : {};
@@ -85037,6 +85039,7 @@ function _memberLimited() { return !!_localMemberScope && _localMemberScope.leve
 // What only the owner can do is not drawn for them. Opened straight at the Apps tab, its list was asked for before this was known.
 function _applyMemberLimit() {
   document.body.classList.toggle('member-limited', _memberLimited());
+  if (_fcInstance) for (const k of ['editable', 'selectable']) _fcInstance.setOption(k, !_memberLimited());
   if (_memberLimited() && activeView === 'pages') { _pubList(); _pagesList(); }
 }
 let _pubLinks = [];
@@ -85543,7 +85546,7 @@ async function _pubOpenInternal(id, at) {
   document.getElementById('pages-open').style.display = 'flex';
   document.getElementById('pages-page-actions').style.display = 'none';
   document.getElementById('pages-title').textContent = _pubName(l);
-  const where = l.file ? l.file : 'port ' + l.port;
+  const where = l.file || (l.port ? 'port ' + l.port : '');   // a member is not told the port
   const status = document.getElementById('pages-status');
   const back = document.getElementById('pages-app-back');
   // Pages the app went through, so Back shows only when there is a page to go back to.
