@@ -50,9 +50,14 @@ fn only_services_others_can_reach_are_listed() {
         tcp4 0 0 *.22 *.* LISTEN 0 0 131072 131072 launchd:1 00180 00000006\ntcp6 0 0 *.22 *.* LISTEN 0 0 131072 131072 launchd:1 00180 00000006\n\
         tcp4 0 0 127.0.0.1.5432 *.* LISTEN 0 0 131072 131072 postgres:2 00180 00000006\ntcp6 0 0 ::1.5432 *.* LISTEN 0 0 131072 131072 postgres:2 00180 00000006\n\
         tcp4 0 0 10.0.0.2.9000 *.* LISTEN 0 0 131072 131072 Google Chrome He:3 00180 00000006\ntcp4 0 0 10.0.0.2.50000 10.0.0.9.443 ESTABLISHED 1 1 131072 131072 curl:4 00102 00000000\n");
-    assert_eq!(l, [(1, "launchd".to_string(), 22), (3, "Google Chrome He".to_string(), 9000)]);
+    assert_eq!(l, (vec![(1, "launchd".to_string(), 22), (3, "Google Chrome He".to_string(), 9000)], 5, 0));
     let l = sense::parse_listeners("LISTEN 0 511 0.0.0.0:6379 0.0.0.0:* users:((\"redis-server\",pid=77,fd=6))\nLISTEN 0 511 127.0.0.1:80 0.0.0.0:*\n");
-    assert_eq!(l, [(77, "redis-server".to_string(), 6379)]);
+    assert_eq!(l, (vec![(77, "redis-server".to_string(), 6379)], 2, 0));
+    // Columns that moved are counted, so a list with holes in it says so.
+    let l = sense::parse_listeners("tcp4 0 0 *.22 *.* LISTEN 0 0 131072 131072 launchd 1\ntcp4 0 0 0 *.445 *.* LISTEN 0 0 1 1 launchd:1\ntcp4 0 0 *:5900 *.* LISTEN 0 0 1 1 launchd:1\n\
+        LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(nginx,7)\nLISTEN 0 511 0.0.0.0:81 0.0.0.0:*\n");
+    assert_eq!((l.1, l.2), (5, 4));
+    assert_eq!(sense::parse_listeners("tcp4 0 0 *.22 *.* ESCUCHA\n"), (vec![], 0, 0));
 }
 
 #[test]

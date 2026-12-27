@@ -8,6 +8,7 @@
 use super::rules::Listener;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub const MAC: bool = cfg!(target_os = "macos");
@@ -155,37 +156,57 @@ pub fn moved(before: &HashMap<u32, (u64, u64)>, now: &HashMap<u32, (u64, u64)>) 
 
 /// Listening sockets other machines can reach: `netstat -anvW -p tcp` or `ss -ltnpH`. On a Mac
 /// lsof shows a person only their own sockets, which leaves out SSH, file and screen sharing.
-pub fn parse_listeners(t: &str) -> Vec<(u32, String, u16)> {
-    let mut out = BTreeSet::new();
-    let wide = |a: &str, sep: char| -> Option<u16> {
+///
+/// Also how many LISTEN lines there were, and how many had an address or owner that did not read.
+pub fn parse_listeners(t: &str) -> (Vec<(u32, String, u16)>, usize, usize) {
+    let (mut out, mut lines, mut unread) = (BTreeSet::new(), 0, 0);
+    // None: not an address. Some(None): only this machine can reach it.
+    let wide = |a: &str, sep: char| -> Option<Option<u16>> {
         let (h, p) = a.rsplit_once(sep)?;
         let h = h.trim_matches(|c| c == '[' || c == ']').split('%').next().unwrap_or("");
-        if h.starts_with("127.") || h == "::1" || h == "localhost" { None } else { p.parse().ok() }
+        if h.starts_with("127.") || h == "::1" || h == "localhost" { Some(None) } else { p.parse().ok().map(Some) }
     };
     for l in t.lines() {
         let w: Vec<&str> = l.split_whitespace().collect();
+        if !w.contains(&"LISTEN") { continue }
+        lines += 1;
         if l.starts_with("LISTEN") {
-            let Some(port) = w.get(3).and_then(|a| wide(a, ':')) else { continue };
+            let Some(at) = w.get(3).and_then(|a| wide(a, ':')) else { unread += 1; continue };
+            let Some(port) = at else { continue };
             let who = l.split("((\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("");
             let id = l.split("pid=").nth(1).and_then(|x| x.split(',').next()?.parse().ok()).unwrap_or(0);
+            // ss leaves the owner out when it is someone else's; one that is there must read.
+            if l.contains("users:") && (id == 0 || who.is_empty()) { unread += 1; }
             out.insert((id, clean(who), port));
         } else if w.first().is_some_and(|x| x.starts_with("tcp")) && w.get(5) == Some(&"LISTEN") {
-            let Some(port) = wide(w[3], '.') else { continue };
+            let Some(at) = wide(w[3], '.') else { unread += 1; continue };
+            let Some(port) = at else { continue };
             // Four counters, then `name:pid`, and a name can hold spaces.
             let rest = w.get(10..).unwrap_or_default();
             let end = rest.iter().position(|x| x.rsplit_once(':').is_some_and(|(_, n)| n.parse::<u32>().is_ok()));
+            if end.is_none() { unread += 1; }
             let who = end.map(|e| rest[..=e].join(" ")).unwrap_or_default();
             let (name, id) = who.rsplit_once(':').unwrap_or(("", "0"));
             out.insert((id.parse().unwrap_or(0), clean(name), port));
+        } else {
+            unread += 1;
         }
     }
-    out.into_iter().collect()
+    (out.into_iter().collect(), lines, unread)
 }
 
 pub fn listeners(owners: &HashMap<u32, (String, String)>) -> Result<Vec<Listener>, String> {
     let t = if MAC { run("netstat", &["-anvW", "-p", "tcp"], 10)? } else { run("ss", &["-ltnpH"], 10)? };
+    let (rows, lines, unread) = parse_listeners(&t);
+    // Every look asks this, so it is said when it changes. 0: all read. MAX: no LISTEN line at all.
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let now = if lines == 0 { usize::MAX } else { unread };
+    if LAST.swap(now, Ordering::Relaxed) != now && now != 0 {
+        tracing::warn!(unread, verdict = "network_listeners_unread", measured = lines > 0, n_considered = lines, "some listening services could not be read, so Exposure may be missing them or their names");
+    }
+    if rows.is_empty() && unread == lines { return Err("the list of listening services could not be read".into()); }
     let mut by: BTreeMap<(String, u16), String> = BTreeMap::new();
-    for (pid, name, port) in parse_listeners(&t) {
+    for (pid, name, port) in rows {
         let (full, worker) = owners.get(&pid).cloned().unwrap_or_default();
         // launchd holds the door for the system's own services, so its name says nothing.
         let name = if pid == 1 && MAC { "macOS".to_string() } else if full.is_empty() { name } else { full };

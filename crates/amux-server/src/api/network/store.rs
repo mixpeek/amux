@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, kind
 CREATE INDEX IF NOT EXISTS ck ON checks(ts);
 CREATE TABLE IF NOT EXISTS sources(name TEXT PRIMARY KEY, measured INTEGER NOT NULL, n INTEGER NOT NULL, said TEXT NOT NULL, tried INTEGER NOT NULL, ok INTEGER);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+-- The first version kept a failed name lookup as a name.
+UPDATE devices SET host='' WHERE lower(host)='none';
 ";
 
 /// How long each kind of row is kept. At one sample a minute and 25 programs a sample this
