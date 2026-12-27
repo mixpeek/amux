@@ -241,3 +241,12 @@ fn tailscale_relays_are_marked_and_still_counted() {
     assert_eq!(p.iter().map(|x| (x["name"].as_str().unwrap(), x["relay"] == true, x["yours"] == true)).collect::<Vec<_>>(),
         [("funnel-ingress-node", true, false), ("funnel-ingress-node", false, false), ("dana-phone", false, true)]);
 }
+
+#[test]
+fn a_network_that_answers_no_ping_is_not_a_network_that_loses_packets() {
+    assert_eq!(real_loss(Some(100.0), Some(100.0), true), (None, None), "a cloud server: names work, no ping does");
+    assert_eq!(real_loss(Some(100.0), Some(100.0), false), (Some(100.0), Some(100.0)), "cut off");
+    assert_eq!(real_loss(Some(100.0), Some(0.0), true), (None, Some(0.0)), "a router that keeps quiet");
+    assert_eq!(real_loss(Some(40.0), Some(45.0), true), (Some(40.0), Some(45.0)), "real loss is still said");
+    assert_eq!(real_loss(Some(100.0), None, true), (Some(100.0), None), "the internet was not measured");
+}

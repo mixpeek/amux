@@ -202,7 +202,7 @@ fn tick(db: &Db) -> rusqlite::Result<()> {
         let new_devices = if net.is_empty() { Vec::new() } else { meet(c, now, &net, &gateway, &mine, found.as_deref().unwrap_or_default(), &asked, first_look)? };
 
         let good: HashSet<&str> = sources.iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect();
-        let loss = c.prepare("SELECT gw_loss,net_loss FROM samples WHERE ts > ?1 ORDER BY ts DESC LIMIT 3")?.query_map([now - 600], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        let loss = c.prepare("SELECT gw_loss,net_loss,dns_ms IS NOT NULL FROM samples WHERE ts > ?1 ORDER BY ts DESC LIMIT 3")?.query_map([now - 600], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
         let seen = rules::Seen {
             new_devices,
             unreviewed: c.query_row("SELECT COUNT(*) FROM devices WHERE net=?1 AND trust='new' AND kind NOT IN ('router','this') AND online=1", [&net], |r| r.get::<_, i64>(0))? as usize,
@@ -211,8 +211,7 @@ fn tick(db: &Db) -> rusqlite::Result<()> {
             gateway: gateway.clone(),
             gateway_ports: store::kv(c, "router")?.and_then(|v| serde_json::from_value(v["ports"].clone()).ok()),
             exploited: store::kv(c, "vulns")?.and_then(|v| serde_json::from_value(v["exploited"].clone()).ok()),
-            // Many routers never answer a ping. All lost there while the internet answers is not loss.
-            loss: loss.into_iter().map(|(g, n): (Option<f64>, Option<f64>)| (g.filter(|g| *g < 100.0 || n.is_none_or(|n| n >= 100.0)), n)).collect(),
+            loss: loss.into_iter().map(|(g, n, named)| real_loss(g, n, named)).collect(),
         };
         let fresh = rules::record(c, now, &rules::judge(&seen), &good)?;
         store::prune(c, now)?;
@@ -222,6 +221,18 @@ fn tick(db: &Db) -> rusqlite::Result<()> {
         tracing::info!(verdict = "network_findings_new", measured = true, n_considered = fresh, "the network rules found something new");
     }
     Ok(())
+}
+
+/// What a sample says about loss, to the router and beyond it. Many routers never answer a ping: all lost there while the
+/// internet answers is not loss. A cloud network drops every ping, so all lost in both places while a name was looked up in
+/// the same check is a network without pings, and every AWS server said "Packets are being lost" (2026-12-27).
+fn real_loss(router: Option<f64>, internet: Option<f64>, named: bool) -> (Option<f64>, Option<f64>) {
+    let all = |x: Option<f64>| x.is_some_and(|x| x >= 100.0);
+    match (all(router), all(internet)) {
+        (true, true) if named => (None, None),
+        (true, false) if internet.is_some() => (None, internet),
+        _ => (router, internet),
+    }
 }
 
 /// Update the devices of this network and say who is new. The first look at a network meets
