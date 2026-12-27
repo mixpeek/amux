@@ -678,7 +678,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
     sync_observed_edits_hooks "$built_sha"
     sync_repo_git_hooks "$built_sha"
     sync_worker_hooks "$built_sha"
-    { echo "$built_sha $(date +%s)" > "${STAMP}.synced"; } 2>/dev/null || true
+    { echo "$built_sha $(date +%s)" > "${STAMP}.synced"; } 2>/dev/null || echo "== WARN ${STAMP}.synced could not be written; each pass syncs again sha=$built_sha verdict=sync_stamp_write_failed" >> "$LOG"
   fi
   # ADOPTION COOLDOWN: batch rapid commits from multiple lanes into fewer
   # rebuilds. Each self-adoption kills all SSE connections (6-12s of
@@ -716,7 +716,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
       if [ -z "$_urgent" ]; then
         echo "== $(date '+%F %T') COOLDOWN $built_sha — last adoption ${elapsed}s ago, waiting ${remaining}s more (cooldown=${COOLDOWN_S}s, $_hold_why) verdict=deploy_held_to_batch" >> "$LOG"
         # Meanwhile, beside this and at low priority: its check, unpacking and signing.
-        if [ -f "$REPO/scripts/deploy_ready.py" ]; then
+        if [ "${AMUX_DEPLOY_READY:-1}" = 1 ] && [ -f "$REPO/scripts/deploy_ready.py" ]; then
           sed 1d "${STAMP}.includes" > "${STAMP}.ready_includes" 2>/dev/null || : > "${STAMP}.ready_includes"
           _live=$(sed -n 's/.*"sha": *"\([0-9a-f]\{40\}\)".*/\1/p' "${INSTALL}.identity.json" 2>/dev/null | head -1 || true)
           perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' nice -n 10 python3 -B "$REPO/scripts/deploy_ready.py" prepare \
@@ -1123,8 +1123,9 @@ fi
   # Falls back to a throwaway worktree if the stable one cannot be prepared.
   # GOT READY WHILE IT WAITED (deploy_ready.py): checked, unpacked and signed already. Taken once;
   # whatever does not match exactly is deleted there and everything below runs as ever.
+  # AMUX_DEPLOY_READY=0 in server.env turns off both this and the getting ready.
   READY_SHA256=""; READY_SIGNED=""; READY_BIN="${AMUX_DEPLOY_TARGET_DIR:-$HOME/.amux/rust-build-target}/hosted/ready"
-  if [ -f "$REPO/scripts/deploy_ready.py" ]; then
+  if [ "${AMUX_DEPLOY_READY:-1}" = 1 ] && [ -f "$REPO/scripts/deploy_ready.py" ]; then
     _r=$(python3 -B "$REPO/scripts/deploy_ready.py" take --sha "$built_sha" --out "$READY_BIN" 2>&1) || { [ -z "$_r" ] || echo "$_r"; _r=""; }
     read -r READY_SHA256 READY_SIGNED _built <<< "$_r" || true
     [[ "$READY_SHA256" =~ ^[0-9a-f]{64}$ ]] || { READY_SHA256=""; READY_SIGNED=""; }
@@ -1301,7 +1302,7 @@ fi
     _rc=0
     (cd "$WORK" && CARGO_TARGET_DIR="$DEPLOY_TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$DEPLOY_JOBS" \
       python3 "$REPO/scripts/deploy_hosted.py" race --repo "$REPO" --sha "$built_sha" --includes "$_inc" \
-        --head-start "$HOSTED_HEAD_START" --out "$DEPLOY_TARGET/hosted/amux-server" -- \
+        --head-start "$HOSTED_HEAD_START" --out "$DEPLOY_TARGET/hosted/amux-server" --done "$HOME/.amux/prebuild-done" -- \
         env AMUX_CARGO_DEPLOY_TURN=1 nice -n "$DEPLOY_NICE" "$REPO/scripts/safe-cargo.sh" build --profile deploy -p amux-server) > "$BUILD_OUT" 2>&1 || _rc=$?
     rm -f "$_inc"
     case "$_rc" in
@@ -1311,9 +1312,7 @@ fi
     grep -aE '^== .*verdict=deploy_|^== deploy hosted detail' "$BUILD_OUT" || true
     if [ "$_rc" = 11 ]; then
       # Not a failure of this commit: no retry stamp, no cooldown. The newer one is a finished
-      # build from here on, so while it waits for its time nothing newer is compiled either.
-      sed -n 's/.*verdict=deploy_superseded to=\([0-9a-f]\{40\}\) file=\([0-9a-f]\{40\}\).*/\1 \2/p' "$BUILD_OUT" | tail -1 > "$HOME/.amux/prebuild-done.hosted"
-      cut -d' ' -f1 "$HOME/.amux/prebuild-done.hosted" > "$HOME/.amux/prebuild-done"
+      # build from here on (deploy_hosted.py recorded it), so while it waits nothing newer is compiled either.
       echo "== $(date '+%F %T') SUPERSEDED $built_sha: a newer commit's hosted build is ready verdict=deploy_build_superseded"
       exit 0
     fi
@@ -1412,32 +1411,12 @@ fi
     #   Keychain Access ▸ Certificate Assistant ▸ Create a Certificate…
     #     name: amux-dev   type: Self Signed Root   Code Signing
     # then it is picked up here automatically on the next build.
-    if [ -n "$READY_SIGNED" ] && [ "$READY_SIGNED" = "${AMUX_CODESIGN_IDENTITY:-amux-dev}" ]; then
+    # The command itself is scripts/deploy-sign.sh, which a build got ready while it waited uses too.
+    if [ -n "$READY_SIGNED" ] && [ "$READY_SIGNED" = "$(bash "$REPO/scripts/deploy-sign.sh" how)" ]; then
       echo "== signed as '$READY_SIGNED' while it waited"
     elif [ "$(uname -s)" = "Darwin" ]; then
       READY_SHA256=""   # signed here, so its bytes are new ones
-      CS_ID="${AMUX_CODESIGN_IDENTITY:-amux-dev}"
-      if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$CS_ID"; then
-        # --identifier IS LOAD-BEARING, and leaving it out silently defeats the
-        # whole fix. Measured: signing two copies of the same binary produced
-        # `amux-server-rs-55554944c0c5…` for one and `amux_server-f10e2da7…` for
-        # the other — codesign derives the identifier from the file when it has
-        # no better source, so it drifts with the filename and with whatever
-        # rustc last embedded. TCC matches on identifier AND certificate, so a
-        # drifting identifier re-prompts exactly like a drifting cdhash, and the
-        # signing would look like it was working. Pinned, both copies came back
-        # `com.amux.server-rs` regardless of filename or content.
-        if codesign --force --sign "$CS_ID" --identifier com.amux.server-rs \
-                    --timestamp=none "$INSTALL_TMP" 2>&1; then
-          echo "== signed as '$CS_ID' — TCC approvals survive this rebuild"
-        else
-          echo "== WARN codesign as '$CS_ID' FAILED; binary stays adhoc and macOS will re-prompt"
-        fi
-      else
-        echo "== WARN binary is ADHOC-signed (no '$CS_ID' codesigning identity): macOS treats" \
-             "every rebuild as a new program, so TCC re-prompts and 'Allow' cannot stick." \
-             "Create the identity (see AMUX-3527) or set AMUX_CODESIGN_IDENTITY."
-      fi
+      bash "$REPO/scripts/deploy-sign.sh" sign "$INSTALL_TMP" || true   # never stops an install; it says what it did
     fi
     _t_receipt=$(date +%s)
     PROV_JSON=$(python3 - "$INSTALL_TMP" "$PROV_JSON" "$head" "$READY_SHA256" <<'PYIDENTITY'

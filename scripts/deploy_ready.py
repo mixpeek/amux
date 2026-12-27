@@ -62,16 +62,13 @@ def say(msg):
 
 
 def sign(path):
-    """As the builder signs it (rust-auto-build.sh); '-' when this host has no such identity, and
-    the builder then does its own step."""
-    who = os.environ.get("AMUX_CODESIGN_IDENTITY") or "amux-dev"
+    """With the builder's own step, scripts/deploy-sign.sh. Returns how it was signed, or '-' when it was
+    not, and the builder then does that step itself."""
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy-sign.sh")
     try:
-        have = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True, timeout=60)
-        if who not in have.stdout:
+        if subprocess.run(["bash", tool, "sign", path], capture_output=True, text=True, timeout=660).returncode:
             return "-"
-        r = subprocess.run(["codesign", "--force", "--sign", who, "--identifier", "com.amux.server-rs", "--timestamp=none", path],
-                           capture_output=True, text=True, timeout=600)
-        return who if r.returncode == 0 else "-"
+        return subprocess.run(["bash", tool, "how"], capture_output=True, text=True, timeout=60).stdout.strip() or "-"
     except (OSError, subprocess.SubprocessError):
         return "-"
 

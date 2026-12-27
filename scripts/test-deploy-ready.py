@@ -76,7 +76,7 @@ class Ready(unittest.TestCase):
         rc, out = self.take()
         self.assertEqual(rc, 0, out)
         self.assertEqual(open(self.got, "rb").read(), T.SERVER + b"signed")
-        self.assertEqual(out.split(), [D.digest(self.got), "amux-dev", A])
+        self.assertEqual(out.split(), [D.digest(self.got), "amux-dev/com.amux.server-rs", A])
         self.assertTrue(os.access(self.got, os.X_OK))
         self.assertEqual(self.take(), (1, ""), "it can be used twice")
         args = open(self.d + "/gh.args").read()
@@ -117,6 +117,15 @@ class Ready(unittest.TestCase):
         os.chmod(self.ready, 0o755)
         self.assertIn("verdict=deploy_ready_folder_refused", self.prepare()[1])
         self.assertEqual(os.listdir(self.ready), [])
+
+    def test_it_is_signed_by_the_builders_own_step(self):
+        how = lambda: subprocess.run(["bash", os.path.join(HERE, "deploy-sign.sh"), "how"], capture_output=True, text=True).stdout.strip()
+        self.prepare()
+        self.assertEqual(self.take()[1].split()[1], how())
+        self.assertEqual(how(), "amux-dev/com.amux.server-rs")
+        for f in ("rust-auto-build.sh", "deploy_ready.py"):
+            with open(os.path.join(HERE, f)) as s:
+                self.assertNotRegex(s.read(), r'codesign"?,? ?"?--force', f + " signs by itself")
 
     def test_no_signing_identity_says_so(self):
         self.tool("security", "echo '0 valid identities found'")

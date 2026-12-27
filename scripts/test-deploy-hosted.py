@@ -330,7 +330,7 @@ class GivesWay(unittest.TestCase):
         h, n = H.Hosted([sha], self.out, self.cache, gh), H.Newer(self.repo, sha, [], self.cache, gh, self.d + "/gate", 0.3)
         buf, t = io.StringIO(), time.time()
         with redirect_stdout(buf):
-            rc = H.race(h, ["/bin/sh", "-c", local], head_start, sha, n)
+            rc = H.race(h, ["/bin/sh", "-c", local], head_start, sha, n, self.d + "/done")
         return rc, buf.getvalue(), time.time() - t
 
     def test_a_newer_verified_build_ends_this_compile(self):
@@ -340,6 +340,8 @@ class GivesWay(unittest.TestCase):
         self.assertLess(took, 60)
         self.assertRegex(log, "verdict=deploy_superseded to=%s file=%s\n" % (self.new, self.new))
         self.assertIn("source=superseded", log)
+        self.assertEqual(open(self.d + "/done").read(), self.new + "\n", "the finished build that waits now")
+        self.assertEqual(open(self.d + "/done.hosted").read(), "%s %s\n" % (self.new, self.new))
         self.assertFalse(os.path.exists(self.out), "something was put in place")
         self.assertEqual(os.listdir(self.cache), [self.new], "the newer file is not there for the next pass")
         if os.path.exists(pidf):
@@ -349,6 +351,7 @@ class GivesWay(unittest.TestCase):
         rc, log, _ = self.go(runs, "sleep 4", **k)
         self.assertEqual(rc, 0, log)
         self.assertNotIn("deploy_superseded", log)
+        self.assertFalse(os.path.exists(self.d + "/done"))
 
     def test_what_does_not_end_it(self):
         ready = {self.old: "failure", self.new: "success"}
@@ -427,6 +430,7 @@ class GivesWay(unittest.TestCase):
             s = open(os.path.join(HERE, f)).read()
             i = s.index(word)
             self.assertIn('rc" = 11', s[max(0, i - 1200):i])
+            self.assertRegex(s, 'deploy_hosted.py" race (.|\n)*?--done ', "nobody records the build that took over")
 
 
 class WhichCommit(unittest.TestCase):

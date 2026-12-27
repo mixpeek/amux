@@ -623,7 +623,17 @@ def alive(pid):
         return False
 
 
-def race(hosted, command, head_start, sha, newer=None):
+def record_finished(done, commit, built):
+    """The finished build that waits for its deploy: <done> names the commit and <done>.hosted that and the
+    commit GitHub built. rust-auto-build-authority.sh reads both; this is the one place that writes them
+    for a build that took over."""
+    for path, text in ((done + ".hosted", "%s %s\n" % (commit, built)), (done, commit + "\n")):
+        with open(path + ".new", "w") as f:
+            f.write(text)
+        os.replace(path + ".new", path)
+
+
+def race(hosted, command, head_start, sha, newer=None, done=""):
     t0, local, local_t0, rc, over_at = time.time(), None, None, None, None
     hosted.start()
     if newer:
@@ -654,6 +664,8 @@ def race(hosted, command, head_start, sha, newer=None):
             # `file` names the commit GitHub built, which may be an earlier one of the same program.
             say("deploy of %s gives way: a newer commit is green and its hosted file is here and verified "
                 "verdict=deploy_superseded to=%s file=%s" % (sha, newer.commit, newer.target))
+            if done:
+                record_finished(done, newer.commit, newer.target)
             return report(hosted, "superseded", 11, local_t0, t0, sha)
         if local is None:
             # From the push when that is known: a head start already used up is not given twice.
@@ -712,6 +724,7 @@ def main(argv):
     r.add_argument("--out", required=True)
     r.add_argument("--includes", default="")
     r.add_argument("--head-start", type=float, default=0)
+    r.add_argument("--done", default="")   # where a newer build that takes over is recorded
     r.add_argument("command", nargs=argparse.REMAINDER)
     w = sub.add_parser("newest")
     for o in ("--repo", "--sha", "--target"):
@@ -738,7 +751,7 @@ def main(argv):
     cache = os.environ.get("AMUX_DEPLOY_HOSTED_DIR") or os.path.expanduser("~/.amux/hosted-server")
     os.makedirs(cache, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    return race(Hosted(shas, a.out, cache), command, a.head_start, a.sha, Newer(a.repo, a.sha, inc, cache))
+    return race(Hosted(shas, a.out, cache), command, a.head_start, a.sha, Newer(a.repo, a.sha, inc, cache), a.done)
 
 
 if __name__ == "__main__":

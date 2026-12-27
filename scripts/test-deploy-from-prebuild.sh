@@ -16,7 +16,7 @@ export HOME="$TMP/home"; REPO="$TMP/repo"; INSTALL="$TMP/bin/server"
 mkdir -p "$HOME/.cargo/bin" "$HOME/.amux" "$TMP/bin" "$REPO/crates" "$REPO/scripts"
 printf '#!/bin/sh\nexit 1\n' > "$HOME/.cargo/bin/security"; chmod +x "$HOME/.cargo/bin/security"
 git init -q -b main "$REPO"
-cp "$ROOT"/scripts/{rust-auto-build.sh,rust-prebuild.sh,deploy-hosted-setting.sh,deploy_urgent.py,release_priority.py,worker_priority.py} "$REPO/scripts/"
+cp "$ROOT"/scripts/{rust-auto-build.sh,rust-prebuild.sh,deploy-hosted-setting.sh,deploy-sign.sh,deploy_urgent.py,release_priority.py,worker_priority.py} "$REPO/scripts/"
 cat > "$REPO/scripts/safe-cargo.sh" <<'EOF'
 #!/bin/bash
 d="$CARGO_TARGET_DIR/deploy"; mkdir -p "$d"; src=$(cat crates/*.rs)
@@ -50,7 +50,7 @@ if a[1] == "prepare": print("== PREPARE %s live %s" % (get("--sha"), get("--live
 if not (f and os.path.exists(f) and open(f).read().strip() == get("--sha")): sys.exit(1)
 b = b"#!/bin/sh\necho ready\n"; os.makedirs(os.path.dirname(get("--out")), exist_ok=True); os.unlink(f)
 open(get("--out"), "wb").write(b + (b"#\n" if os.environ.get("READY_CHANGES") else b"")); os.chmod(get("--out"), 0o755)
-print(hashlib.sha256(b).hexdigest(), "amux-dev", get("--sha"))
+print(hashlib.sha256(b).hexdigest(), "amux-dev/com.amux.server-rs", get("--sha"))
 EOF
 export READY_FOR="$TMP/ready-for"
 chmod +x "$REPO"/scripts/*.sh; printf '[workspace]\n' > "$REPO/Cargo.toml"
@@ -171,12 +171,17 @@ CLI=(AMUX_CLI_INSTALL="$TMP/cli/amux" AMUX_CLI_INSTALL_SYSTEM="$TMP/none/amux");
 A=$(commit crates/a.rs "// thirty"); prebuild "$A"; B=$(commit crates/a.rs "// thirty-one"); was=$(live)
 : > "$COMPILES"; : > "$TMP/log"; restarted 60; hold "${CLI[@]}"; sleep 1
 grep -q "== PREPARE $A live $was" "$TMP/log" && ok "a held pass gets the build ready" || bad "nothing was got ready"
+: > "$TMP/log"; hold "${CLI[@]}" AMUX_DEPLOY_READY=0; sleep 1
+grep -q "== PREPARE" "$TMP/log" && bad "got ready although AMUX_DEPLOY_READY=0" || ok "AMUX_DEPLOY_READY=0: a held pass gets nothing ready"
 echo "$A" > "$READY_FOR"; git -C "$TMP/src" rev-parse HEAD > "$TMP/src.was"; cp "$INSTALL" "$TMP/installed.was"
 restarted 2000; hold READY_CHANGES=1
 cmp -s "$INSTALL" "$TMP/installed.was" && grep -q "verdict=deploy_ready_changed" "$TMP/log" && [ "$(live)" = "$was" ] && ok "bytes that changed before the swap are not installed" || bad "changed bytes: live $(live)"
 [ "$(cat "$HOME/.amux/prebuild-done.deployed" 2>/dev/null)" != "$A" ] && ok "and that was no try" || bad "marked as tried"
 echo "$A" > "$READY_FOR"; : > "$TMP/log"; restarted 2000; echo "true # an older one" > "$TMP/cli/amux"; hold "${CLI[@]}"
 [ "$(healthy)" = "$A " ] && [ "$("$INSTALL")" = ready ] && grep -q "verdict=deploy_ready_used" "$TMP/log" && ok "the ready copy goes live" || bad "ready copy: $(healthy)"
+A2=$(commit crates/a.rs "// thirty-two"); prebuild "$A2"; commit crates/a.rs "// thirty-three" > /dev/null; echo "$A2" > "$READY_FOR"; cp "$TMP/log" "$TMP/log.ready"; : > "$TMP/log"; restarted 2000; hold "${CLI[@]}" AMUX_DEPLOY_READY=0
+grep -q "ACTIVATION HEALTHY sha=$A2" "$TMP/log" && [ -f "$READY_FOR" ] && ! grep -q "deploy_ready" "$TMP/log" && ok "AMUX_DEPLOY_READY=0: a copy that is ready is left alone and every step runs" || bad "off switch: $(healthy)"
+rm -f "$READY_FOR"; cp "$TMP/log.ready" "$TMP/log"
 [ "$(grep -c "CLI SYNCED sha=$A\|RESTAMP NOT APPLICABLE sha=$A" "$TMP/log")" = 0 ] && grep -q "CLI SYNCED sha=$B" "$TMP/log" && ok "without another sync or restamp check" || bad "did them again"
 [ "$fails" = 0 ] && echo "test-deploy-from-prebuild: passed"
 exit "$fails"

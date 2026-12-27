@@ -101,7 +101,7 @@ fi
 if HEAD_START=$(deploy_hosted_head_start "${STRAINED:-0}") && [ -f "$STABLE/scripts/deploy_hosted.py" ]; then
   sed 1d "${AMUX_RS_BUILD_STAMP:-$HOME/.amux/rust-build-stamp}.includes" > "$OUT.includes" 2>/dev/null || : > "$OUT.includes"
   RACE=(python3 "$STABLE/scripts/deploy_hosted.py" race --repo "$STABLE" --sha "$SHA" --includes "$OUT.includes"
-        --head-start "$HEAD_START" --out "$TARGET/hosted/prebuild" --)
+        --head-start "$HEAD_START" --out "$TARGET/hosted/prebuild" --done "$DONE" --)
 fi
 rc=0
 (cd "$STABLE" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$JOBS" ${RACE[@]+"${RACE[@]}"} nice -n "$NICE" "$CARGO" build --profile deploy -p amux-server) > "$OUT" 2>&1 || rc=$?
@@ -113,9 +113,9 @@ if [ "$rc" = 10 ] && [ "${#RACE[@]}" -gt 0 ]; then
   say "done elapsed_s=$(( $(date +%s) - t0 )) source=hosted verdict=prebuild_done"
 elif [ "$rc" = 11 ] && [ "${#RACE[@]}" -gt 0 ]; then
   # A newer green commit's hosted file is here: nothing was built, and nothing failed. That one is
-  # the finished build now, so while it waits for its time nothing newer is compiled either.
-  sed -n 's/.*verdict=deploy_superseded to=\([0-9a-f]\{40\}\) file=\([0-9a-f]\{40\}\).*/\1 \2/p' "$OUT" | tail -1 > "$DONE.hosted"
-  cut -d' ' -f1 "$DONE.hosted" > "$DONE"; rm -f "$FAILED"
+  # the finished build now (deploy_hosted.py wrote $DONE), so while it waits for its time nothing newer is
+  # compiled either.
+  rm -f "$FAILED"
   say "given up elapsed_s=$(( $(date +%s) - t0 )) for a newer hosted build verdict=prebuild_superseded"
 elif [ "$rc" = 0 ]; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
