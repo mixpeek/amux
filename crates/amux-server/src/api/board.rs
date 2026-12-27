@@ -1144,7 +1144,17 @@ async fn bulk_migrate(
     // sweeps its own lane only: it names no other lane, and explicit ids are
     // kept only when they are its own cards. One call used to discard the
     // owner's whole needsyou queue, or every lane's todo, by a free-text name.
-    let own_lane_only = !crate::api::standing_approvals::is_owner_request(&headers);
+    //
+    // A signed-in person is not a worker. The server stamps their requests
+    // `x-amux-session: member:<email>`, and reading that as a lane swept the
+    // cards of a worker nobody has: "Moved 0 of 0" over eight cards (owner on
+    // the sandbox, 2026-12-23). A member with global access can already move
+    // any card one at a time, so they sweep the column too; a scoped one is
+    // refused before this (org.rs). The name must be the one the server gave
+    // them: a worker holding a person's cookie still sweeps its own lane.
+    let is_person = super::org::local_member_scope(&headers).is_some_and(|s| s.is_global())
+        && super::org::local_member_actor(&headers) == Some(crate::api::groups::hdr_worker(&headers).as_str());
+    let own_lane_only = !is_person && !crate::api::standing_approvals::is_owner_request(&headers);
     if own_lane_only {
         let caller = crate::api::groups::hdr_worker(&headers);
         if caller.is_empty() {
