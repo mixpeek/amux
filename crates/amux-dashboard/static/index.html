@@ -330,7 +330,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="active-dropdown" id="active-dropdown"></div>
     </div>
     <div class="header-add-wrap">
-      <button class="header-add-btn" id="add-btn" onclick="event.stopPropagation();toggleAddMenu()" aria-label="Create or connect" title="Create or connect">+</button>
+      <button class="header-add-btn" id="add-btn" onclick="event.stopPropagation();toggleAddMenu()" aria-label="New worker, message or connection" title="New worker, message or connection" aria-haspopup="menu" aria-controls="add-menu"><span class="header-add-plus" aria-hidden="true">+</span><span class="header-add-lbl" aria-hidden="true">New</span></button>
       <div class="header-add-menu" id="add-menu">
         <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openNewWorker()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span> New worker</div>
         <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();_cvNewMessage()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></span> New message</div>
@@ -949,8 +949,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 <div id="session-view">
-<div style="padding:0 var(--space-3);margin-top:var(--space-1);display:flex;align-items:center;gap:var(--space-2);">
-  <div class="search-wrap" id="search-wrap" style="flex:1;">
+<!-- The Workers controls. On a phone they share one row with the group pills and the search
+     folds to its icon until used (crates/amux-dashboard/CLAUDE.md, "The phone layout model"). -->
+<div class="session-controls">
+  <div class="search-wrap" id="search-wrap">
+    <label class="search-ico" for="search-input" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></label>
     <input class="search-input" id="search-input" type="text" placeholder="Search name, description, task..." aria-label="Search workers by name, description or active task" autocomplete="off" autocorrect="off"
       oninput="searchQuery=this.value;document.getElementById('search-wrap').classList.toggle('has-value',!!this.value);onSearchInput()">
     <button class="search-clear" onclick="event.stopPropagation();clearSearch()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>

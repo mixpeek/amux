@@ -14985,3 +14985,86 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #server-going { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + var(--space-3)); transform: translateX(-50%); z-index: 10000; padding: var(--space-2) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--card); color: var(--text); font-size: var(--fs-md); box-shadow: 0 6px 24px color-mix(in srgb, var(--shade) 24%, transparent); }
 .ws-key { margin-left: auto; padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--dim); font: inherit; font-size: var(--fs-2xs); }
 @media (pointer: coarse) { .ws-key { display: none; } }
+
+/* ── THE PHONE LAYOUT MODEL ──────────────────────────────────────────────────
+   Rules: crates/amux-dashboard/CLAUDE.md, "The phone layout model". 600px is
+   the one phone breakpoint (PHONE_MAX_PX and _isPhone() in app.js).
+
+   1. The app bar (owner, 2026-12-26: "fix this real estate on mobile ... It
+   doesn't make sense to somebody that's first logging in"). One row: Back when
+   there is somewhere to go back to, the page's name, then the actions every
+   phone app has, in this order: search (only on a page without its own search
+   field), notifications, New (with its word), settings. The connection light
+   is gone while all is well and comes back with its words ("Offline",
+   "3 pending") when it is not; an alert pill sits beside it. */
+.session-controls { padding: 0 var(--space-3); margin-top: var(--space-1); display: flex; align-items: center; gap: var(--space-2); }
+.search-ico { display: none; }
+.header-add-lbl { display: none; }
+@media (max-width: 600px) {
+  .header-row { gap: var(--space-1); justify-content: flex-start; }
+  .header-row > .header-brand > .nav-back-btn { order: 0; flex: 0 0 auto; }
+  .header-row .page-title { display: block; order: 0; flex: 1 1 auto; min-width: 0; padding-left: var(--space-1-5);
+    font-size: var(--fs-xl); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A deeper layer: the ‹ names where it goes, the bar names where you are. */
+  .header-row .page-title.has-trail > :not(.nav-crumb-cur) { display: none; }
+  .header-row #conn-status { order: 1; }
+  .header-row #conn-status.conn-quiet { display: none !important; }
+  .header-row #conn-status:not(.conn-quiet) { flex: 0 1 auto; width: auto; min-width: 44px; max-width: 34vw; padding: 0 var(--space-2);
+    font-size: var(--fs-sm); gap: var(--space-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: var(--radius-pill); }
+  .header-row #conn-status:not(.conn-quiet)::before { width: 8px; height: 8px; flex-shrink: 0; }
+  .header-row #header-alerts { order: 2; }
+  .header-row .header-search-btn { order: 3; }
+  body.page-own-search .header-row .header-search-btn { display: none; }
+  .header-row > .header-brand > div:has(> #notif-btn) { order: 4; flex: 0 0 auto; }
+  .header-row .header-add-wrap { order: 5; }
+  .header-row .settings-wrap { order: 6; }
+  .header-row :is(#notif-btn, .settings-btn, #cmdk-btn) { border-color: transparent; background: transparent; }
+  .header-row .header-add-btn { flex: 0 0 auto; width: auto; padding: 0 var(--space-3) 0 var(--space-2-5); gap: var(--space-1); font-size: var(--fs-lg); border-radius: var(--radius-pill); }
+  .header-row .header-add-plus { font-size: var(--fs-3xl); line-height: 1; font-weight: 500; }
+  .header-row .header-add-lbl { display: inline; font-weight: 600; }
+  /* The word goes before a control would: under 360px with an alert showing
+     there is room for six 44px targets and no more. */
+  @media (max-width: 359px) {
+    .header-row .header-add-btn { width: 44px; padding: 0; }
+    .header-row .header-add-lbl { display: none; }
+  }
+  /* The alert pills keep their words for a screen reader: hidden text is no
+     accessible name, so the count alone was a nameless button. */
+  .header-row :is(#rate-limit-pill-text, #telemetry-pill-text, #host-pressure-pill-text, #needs-input-pill-text) {
+    display: inline !important; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* 2. One row of controls above a page's content. Workers: the group pills
+     and the controls share the row; the search folds to its icon until it is
+     used, then takes the row while it holds a query. */
+  #session-view { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  #session-view > * { grid-column: 1 / -1; min-width: 0; }
+  #session-view > #tag-filters { grid-column: 1; grid-row: 1; margin: var(--space-1) 0 0; padding-left: var(--space-3); }
+  #session-view > .session-controls { grid-column: 2; grid-row: 1; padding-left: var(--space-2); gap: var(--space-1); }
+  .session-controls :is(.tile-btn, .filters-btn) { width: 44px; height: 44px; min-width: 44px; }
+  .session-controls > .search-wrap { flex: 0 0 44px; width: 44px; }
+  .session-controls > .search-wrap > .search-ico { display: flex; position: absolute; inset: 0; align-items: center; justify-content: center; color: var(--dim); pointer-events: none; }
+  .session-controls > .search-wrap > .search-input { width: 44px; height: 44px; padding: 0; color: transparent; caret-color: transparent; cursor: pointer; }
+  .session-controls > .search-wrap > .search-input::placeholder { color: transparent; }
+  #session-view:has(> #tag-filters:empty) > .session-controls,
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) > .session-controls { grid-column: 1 / -1; padding-left: var(--space-3); gap: var(--space-2); }
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) > #tag-filters { display: none; }
+  #session-view:has(> #tag-filters:empty) .session-controls > .search-wrap,
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) .session-controls > .search-wrap { flex: 1 1 auto; width: auto; }
+  #session-view:has(> #tag-filters:empty) .session-controls > .search-wrap > .search-ico,
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) .session-controls > .search-wrap > .search-ico { display: none; }
+  #session-view:has(> #tag-filters:empty) .session-controls > .search-wrap > .search-input,
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) .session-controls > .search-wrap > .search-input {
+    width: 100%; padding: var(--space-2) var(--space-6) var(--space-2) var(--space-3); color: var(--text); caret-color: auto; cursor: text; }
+  #session-view:has(> #tag-filters:empty) .session-controls > .search-wrap > .search-input::placeholder,
+  #session-view:has(#search-wrap:is(:focus-within, .has-value)) .session-controls > .search-wrap > .search-input::placeholder { color: var(--dim); }
+  /* 3. The worker view is a pushed layer: its ‹ is the way out and its name is
+     the title. The ‹ keeps its 44px target and its words for a screen reader
+     ("Back to Workers") and gives the name the width its label took: the
+     owner's phone, 2026-12-26, read "‹ W…  amux-frustra…  Working  claude-o…". */
+  #peek-title-row > .nav-back-btn .nav-back-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The name gives up width last: the model chip yields first, then the
+     status, and a long name stops at 62% so the status keeps its word. */
+  #peek-overlay #peek-title { flex: 0 0 auto !important; min-width: 0 !important; max-width: 62%; }
+  #peek-overlay #peek-session-status { flex: 0 10 auto !important; min-width: 0; overflow: hidden; }
+  #peek-overlay #peek-model-badge { flex: 0 100 auto !important; min-width: 0; max-width: none !important; }
+}

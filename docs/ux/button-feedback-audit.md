@@ -2409,7 +2409,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `state` | onclick |
 | app.js | latest | `stop` | addEventListener |
 | index.html | active-btn | `toggleActiveDropdown` | onclick |
-| index.html | Create or connect | `toggleAddMenu` | onclick |
+| index.html | New worker, message or connection | `toggleAddMenu` | onclick |
 | index.html | + Add | `toggleAddServer` | onclick |
 | index.html | Cancel | `toggleAddServer` | onclick |
 | app.js | … | `toggleGridPane` | onclick |

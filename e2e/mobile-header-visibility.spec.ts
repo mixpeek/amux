@@ -10,23 +10,26 @@ test('loaded fleet header controls stay visible and operable at phone widths',as
   await page.goto('/');
   await expect(page.locator('#active-count')).toHaveText('52');
   await expect(page.locator('#active-btn')).toBeHidden();
+  // A page without a search field of its own, so the bar's 🔍 shows (e2e/mobile-app-bar.spec.ts).
+  await page.evaluate(()=>(window as any).switchView('calendar'));
   for(const width of [320,375,402,480,481,600]){
     await page.setViewportSize({width,height:800});
     await expect(page.locator('#rate-limit-pill-count')).toHaveText('18');
     await expect(page.locator('#rate-limit-pill-count')).toBeVisible();
     expect(await page.locator('#brand-name-header').evaluate(e=>getComputedStyle(e,'::after').content)).toBe('"a"');
-    expect(await page.locator('#conn-status').evaluate(e=>getComputedStyle(e).fontSize)).toBe('0px');
+    // The light is absent while all is well (e2e/mobile-app-bar.spec.ts covers the words it shows otherwise).
+    await expect(page.locator('#conn-status')).toBeHidden();
     await expect.poll(()=>page.evaluate(()=>(window as any)._headerLayoutCheck())).toEqual([]);
     // The brand's slot holds the search button on phones (2026-12-11): same 44px target, same count.
     await expect(page.locator('#brand-header')).toBeHidden();
-    for(const id of ['cmdk-btn','conn-status','notif-btn','rate-limit-pill','add-btn','settings-btn']){
+    for(const id of ['cmdk-btn','notif-btn','rate-limit-pill','add-btn','settings-btn']){
       const box=await page.locator('#'+id).boundingBox();
       expect(box).not.toBeNull();expect(box!.width).toBeGreaterThanOrEqual(44);expect(box!.height).toBeGreaterThanOrEqual(44);
       expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(width);
       expect(await page.locator('#'+id).evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
     }
     expect(await page.locator('.header-row').evaluate(e=>e.getBoundingClientRect().height)).toBeLessThanOrEqual(57);
-    const tops=await page.locator('#cmdk-btn,#conn-status,#notif-btn,#rate-limit-pill,#add-btn,#settings-btn').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
+    const tops=await page.locator('#cmdk-btn,#notif-btn,#rate-limit-pill,#add-btn,#settings-btn').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
     expect(Math.max(...tops)-Math.min(...tops)).toBeLessThanOrEqual(1);
     await page.locator('#settings-btn').click();await expect(page.locator('#settings-menu')).toBeVisible();
     expect(await page.locator('#settings-menu').evaluate(e=>e.getBoundingClientRect().width)).toBe(width);
@@ -86,5 +89,6 @@ test('wrapped mobile header self-announces in client diagnostics',async({page})=
  const beacon=page.waitForRequest(r=>r.url().endsWith('/api/client-debug')&&r.postDataJSON()?.clipped?.includes('header-row-wrapped'));
  await page.locator('.header-row').evaluate(e=>{e.style.width='200px';e.style.flexWrap='wrap';});
  const data=(await beacon).postDataJSON();
- expect(data.measured).toBe(true);expect(data.n_considered).toBeGreaterThanOrEqual(5);expect(data.surface).toBe('mobile');
+ // Bell, New and settings at least: the light and the 🔍 show only when they have something to say.
+ expect(data.measured).toBe(true);expect(data.n_considered).toBeGreaterThanOrEqual(3);expect(data.surface).toBe('mobile');
 });

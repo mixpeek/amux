@@ -5385,6 +5385,9 @@ function updateConnectionStatus() {
     }
     // A marker, not more words: the text stays the connection state.
     el.classList.toggle('no-offline', !!_swOfflineNotice);
+    // All is well: the phone app bar hides the light (an unlabelled dot meant
+    // nothing to a newcomer) and shows it with its words otherwise.
+    el.classList.toggle('conn-quiet', el.classList.contains('online') || el.textContent === 'Polling');
     const offNote = (_swOfflineNotice ? ' · offline mode off' : '') + _workersAsOfNote();
     el.setAttribute('aria-label', el.textContent + offNote + ' — connection details');
     if (el.id === 'conn-status') el.title = el.textContent + offNote + ' — connection details';
@@ -58561,6 +58564,21 @@ function _tabOfView(view) { return { draw: 'craft', artifacts: 'files', factorie
 function _pageTitleSync(view) {
   const el = document.getElementById('page-title'), tab = document.querySelector('#tab-' + view + ' .tab-lbl');
   if (el) el.textContent = tab ? tab.textContent.trim() : _tabOfView(view) !== view ? _navTabLabel(view) : '';
+  // A page's own search field may draw after its data arrives.
+  requestAnimationFrame(_pageOwnSearchSync);
+  setTimeout(_pageOwnSearchSync, 700);
+}
+// The one phone breakpoint (crates/amux-dashboard/CLAUDE.md, "The phone layout
+// model"). CSS writes it as @media (max-width: 600px); a query cannot read a variable.
+const PHONE_MAX_PX = 600;
+function _isPhone() { return !!(window.matchMedia && matchMedia('(max-width: ' + PHONE_MAX_PX + 'px)').matches); }
+// The phone app bar shows its search only on a page that has no search field of
+// its own near its top: two search controls in one screen read as two searches.
+function _pageOwnSearchSync() {
+  const own = [...document.querySelectorAll('input[type="search"], input.search-input, input[id$="-search"]')].some(i =>
+    i.getClientRects().length && !i.closest('.header-row, .overlay, .modal-overlay, .amux-dialog-viewport, #cmdk-overlay, #settings-menu')
+    && i.getBoundingClientRect().top < innerHeight / 2);
+  document.body.classList.toggle('page-own-search', own);
 }
 (function navSideWatch() {
   const go = () => { _pageTitleSync(activeView); _navSideSync(); addEventListener('resize', _navSideSync); new MutationObserver(_navSideSync).observe(document.body, { attributes: true, attributeFilter: ['class'] }); };

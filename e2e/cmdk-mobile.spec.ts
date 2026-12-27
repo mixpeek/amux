@@ -40,6 +40,10 @@ test('phone: the 🔍 sits in the one top row and opens a full-screen sheet, sea
   const vp = page.viewportSize()!;
   test.skip(vp.width > 600, 'phone layout');
   await boot(page);
+  // The bar's 🔍 shows on a page without a search field of its own
+  // (e2e/mobile-app-bar.spec.ts); Calendar has none.
+  await page.evaluate("switchView('calendar')");
+  await expect(page.locator('#cmdk-btn')).toBeVisible();
   const bar = (await box(page, '.header-row'))!;
   expect(bar.height, 'the top bar is still one row').toBeLessThanOrEqual(64);
   const btn = (await box(page, '#cmdk-btn'))!;
