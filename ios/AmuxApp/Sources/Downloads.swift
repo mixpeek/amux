@@ -3,7 +3,7 @@ import WebKit
 import os
 
 /// Downloads from the dashboard land in the app's Documents folder, which the
-/// Files app shows as On My iPhone > amux (UIFileSharingEnabled and
+/// Files app shows as On My iPhone > Amux (UIFileSharingEnabled and
 /// LSSupportsOpeningDocumentsInPlace in project.yml).
 ///
 /// Why (owner, 2026-12-05: "iOS downloads should work in iPhone I should be

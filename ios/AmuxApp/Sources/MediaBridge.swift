@@ -98,11 +98,11 @@ final class MediaBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     private func save(_ url: URL, id: String, replyHandler: @escaping (Any?, String?) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
+            guard PermissionKind.photos.allowed(), status == .authorized || status == .limited else {
                 try? FileManager.default.removeItem(at: url)
                 logger.error("Take \(id) not saved: Photos access is \(String(describing: status.rawValue))")
                 DispatchQueue.main.async {
-                    replyHandler(nil, "Photos access is off for amux. Allow it in Settings > amux > Photos")
+                    replyHandler(nil, "Photos access is off for Amux. Allow it in Settings > Permissions, or in iOS Settings > Apps > Amux > Photos")
                 }
                 return
             }

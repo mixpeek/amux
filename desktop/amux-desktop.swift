@@ -120,6 +120,10 @@ struct Config: Codable {
     // ⌥Space opens Quick Ask (amux-agentview.swift); on unless turned off.
     var quickAsk: Bool?
     var notifications: Bool?
+    // Pages may use this Mac's location; on unless turned off (amux-permissions.swift).
+    var location: Bool?
+    // Permissions the first launch already asked for (MacPermissions.setUp).
+    var permissionsAsked: [String]?
     var dockBadge: Bool?
     var layouts: [Layout]?
     // "last" (default), "new", or "layout:<name>"
@@ -559,6 +563,8 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         cfg.applicationNameForUserAgent = "Amux-Desktop/2.0"
         // Right-click on an amux link opens it in a tab, window or split (amux-linkmenu.swift).
         LinkMenuHandler.install(cfg)
+        // The page's location requests (GeoBridge.swift, shared with the iPhone app).
+        GeoBridge.shared.install(cfg)
         let linkWeb = LinkMenuWebView(frame: .zero, configuration: cfg)
         webView = linkWeb
         QuietTestCopy.keepRendering(webView)

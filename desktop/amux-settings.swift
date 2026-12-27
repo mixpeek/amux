@@ -777,6 +777,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         // it, and only the Settings window itself changed (2026-12-09).
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoom")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoomAll")
+        GeoBridge.shared.install(cfg)   // Settings > Device > Location
         let v = WKWebView(frame: container.bounds, configuration: cfg)
         QuietTestCopy.keepRendering(v)
         v.autoresizingMask = [.width, .height]

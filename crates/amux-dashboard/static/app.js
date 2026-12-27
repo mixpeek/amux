@@ -3907,7 +3907,7 @@ function _sendContext() {
 const _GEO_PERMISSION_WAIT_MS = 20_000;
 function _geoPermissionStuckHint() {
   return /AmuxApp/.test(navigator.userAgent || '')
-    ? 'this iPhone did not answer. Update the amux app in TestFlight (1.1.4 or later), then check iOS Settings > amux > Location.'
+    ? 'this iPhone did not answer. Update the Amux app in TestFlight, then check iOS Settings > Apps > Amux > Location.'
     : 'this browser did not answer the permission request. Check its site settings for location, then try again.';
 }
 async function _sendContextEnableGeo() {

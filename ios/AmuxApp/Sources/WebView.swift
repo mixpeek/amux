@@ -123,6 +123,8 @@ struct WebView: UIViewRepresentable {
         // Map > Location history talks to the native recorder through this
         // bridge (AMUX-5458): status, enable, disable, upload.
         config.userContentController.add(context.coordinator, name: "amuxLocation")
+        // navigator.geolocation (GeoBridge.swift, shared with the Mac app).
+        GeoBridge.shared.install(config)
         // The Record tab drives the native recorder, which keeps recording
         // while the app is hidden (RecorderBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxRecorder")
@@ -574,6 +576,12 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                      initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                      decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            // The switches in Settings > Permissions come first.
+            if (type != .camera && !PermissionKind.microphone.allowed()) || (type != .microphone && !PermissionKind.camera.allowed()) {
+                logger.info("Media capture \(type.rawValue) refused: switched off in Settings")
+                decisionHandler(.deny)
+                return
+            }
             let own = origin.host == parent.url.host
             logger.info("Media capture \(type.rawValue) requested by \(origin.host): \(own ? "granted" : "prompt")")
             decisionHandler(own ? .grant : .prompt)

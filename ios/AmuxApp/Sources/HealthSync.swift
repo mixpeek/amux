@@ -66,9 +66,32 @@ final class HealthSync: ObservableObject {
     }
 
     func setEnabled(_ on: Bool) {
+        if on { AppPermissions.shared.mark(.health, on: true) }
         enabled = on
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
         if on { start() } else { stop() }
+    }
+
+    static let answeredKey = "healthAccessAnswered"
+
+    /// Whether the owner has answered iOS's Health sheet. iOS never says what was
+    /// allowed, and right after an Allow it can still say it should ask
+    /// (simulator, 2026-12-27), so an answer is remembered here.
+    func accessState() async -> PermissionState {
+        guard available else { return .unavailable }
+        guard let s = try? await store.statusForAuthorizationRequest(toShare: Self.shareTypes, read: HealthCatalog.readTypes) else { return .unknown }
+        let answered = UserDefaults.standard.bool(forKey: Self.answeredKey)
+        log.info("health access: ios=\(s.rawValue, privacy: .public) answered=\(answered, privacy: .public)")
+        if answered || s == .unnecessary { return .granted }
+        return s == .shouldRequest ? .notAsked : .unknown
+    }
+
+    /// Asks for access and reads nothing: the sync has its own switch.
+    func requestAccess() async {
+        do {
+            try await store.requestAuthorization(toShare: Self.shareTypes, read: HealthCatalog.readTypes)
+            UserDefaults.standard.set(true, forKey: Self.answeredKey)
+        } catch { log.error("health authorization failed: \(error.localizedDescription, privacy: .public)") }
     }
 
     private func start() {
@@ -79,6 +102,7 @@ final class HealthSync: ObservableObject {
         Task {
             do {
                 try await store.requestAuthorization(toShare: Self.shareTypes, read: HealthCatalog.readTypes)
+                UserDefaults.standard.set(true, forKey: Self.answeredKey)
             } catch {
                 lastError = "Health access: \(error.localizedDescription)"
                 log.error("health authorization failed: \(error.localizedDescription, privacy: .public)")

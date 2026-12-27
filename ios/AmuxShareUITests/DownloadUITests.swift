@@ -1,7 +1,7 @@
 import XCTest
 
 /// A file downloaded from the dashboard inside the app is saved on the phone,
-/// in Files > On My iPhone > amux (owner, 2026-12-05: "iOS downloads should work
+/// in Files > On My iPhone > Amux (owner, 2026-12-05: "iOS downloads should work
 /// in iPhone I should be able to download and its on the iPhone documents
 /// local"). Before Downloads.swift the web view dropped the tap silently.
 ///

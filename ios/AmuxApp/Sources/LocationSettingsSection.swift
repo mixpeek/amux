@@ -28,7 +28,7 @@ struct LocationSettingsSection: View {
             LabeledContent("Location access", value: authText)
                 .accessibilityIdentifier("locationAuthorization")
             if !recorder.precise {
-                Text("Precise Location is off, so history shows approximate areas. Turn it on in iOS Settings > amux > Location.")
+                Text("Precise Location is off, so history shows approximate areas. Turn it on in iOS Settings > Apps > Amux > Location.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

@@ -27,10 +27,11 @@ final class NotifyBridge: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func handle(_ body: [String: Any]) {
+        guard PermissionKind.notifications.allowed() else { return }
         let center = UNUserNotificationCenter.current()
         let post = {
             let c = UNMutableNotificationContent()
-            c.title = (body["title"] as? String) ?? "amux"
+            c.title = (body["title"] as? String) ?? "Amux"
             c.body = (body["body"] as? String) ?? ""
             c.sound = .default
             c.threadIdentifier = (body["tag"] as? String) ?? "messages"
@@ -58,6 +59,10 @@ final class NotifyBridge: NSObject, UNUserNotificationCenterDelegate {
         if (body["op"] as? String) == "cancel" {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             remindLog.info("ios_reminder verdict=cancelled id=\(id, privacy: .public)")
+            return
+        }
+        guard PermissionKind.notifications.allowed() else {
+            remindLog.info("ios_reminder verdict=switched_off id=\(id, privacy: .public)")
             return
         }
         guard let atMs = (body["at"] as? NSNumber)?.doubleValue else { return }

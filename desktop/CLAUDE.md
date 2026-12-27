@@ -96,7 +96,13 @@ script message handlers (`amuxPane`, `amuxMenu`, `amuxWindowLabel`, `amuxNotify`
   Beside those rows, Workers on this Mac lists what macOS granted the bundle workers run from
   (`~/.amux/bin/Amux.app`, named Amux; server `mac_app.rs`, `GET /api/mac-permissions`), measured
   again when the window comes back to the front.
+  The first launch of the installed app asks for each one nobody answered, once ever
+  (`MacPermissions.setUp`; never in a dev or test copy). Location is macOS's yes together with
+  amux's own switch, because `tccutil` cannot reset it.
   `agent-view-e2e.py` proves them; `amux://test/quickask` drives Quick Ask.
+- The page's `navigator.geolocation` is `ios/AmuxApp/Sources/GeoBridge.swift`, shared with the
+  iPhone app: WebKit in a Mac app refuses every request by itself. `location-e2e.py` proves it on a
+  stand-in position.
 - Settings is one place, in its own window: amux > Settings… (⌘,), the Dock menu and the menu
   bar item open the Settings window (`SettingsWindowController`, apart from every amux window),
   which loads the server's dashboard as Settings alone (`/?settings_window=1`, app.js

@@ -147,6 +147,16 @@ microphone or shows a window. They do not press a real fn key, paste into a real
 on an iPhone; say so when that is what you are claiming. Every take is a `dictation_history`
 row whose `source` names its caller.
 
+## Permissions and location in the Mac and iPhone apps
+
+```bash
+desktop/test/permissions-e2e.py Amux.app     # every macOS switch, on stand-ins
+desktop/test/location-e2e.py Amux.app        # the page's location, and the first launch's questions
+ios/test/sim-permissions.py --server <amux-server>   # iOS's own questions, the switches, the page's location
+```
+
+Pass: a last line starting `PASS`. The Mac ones never show macOS's own question; say so.
+
 ## Pages (`api/pages.rs`, `static/pages-host.js`)
 
 ```bash

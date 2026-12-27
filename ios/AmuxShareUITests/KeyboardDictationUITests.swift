@@ -41,18 +41,18 @@ final class KeyboardDictationUITests: XCTestCase {
         row.tap()
     }
 
-    /// Settings > General > Keyboard > Keyboards > Add New Keyboard > amux, then
+    /// Settings > General > Keyboard > Keyboards > Add New Keyboard > Amux, then
     /// Allow Full Access: the path the keyboard itself names.
     func test1TurnItOnInSettings() {
         settings.launch()
         tapRow("General")
         tapRow("Keyboard")
         tapRow("Keyboards")
-        if !labelled(settings, "label BEGINSWITH %@", "amux").waitForExistence(timeout: 3) {
+        if !labelled(settings, "label BEGINSWITH %@", "Amux").waitForExistence(timeout: 3) {
             tapRow("Add New Keyboard")
-            tapRow("amux")
+            tapRow("Amux")
         }
-        tapRow("amux")
+        tapRow("Amux")
         let full = settings.switches.matching(NSPredicate(format: "label BEGINSWITH 'Allow Full Access'")).firstMatch
         if !full.waitForExistence(timeout: 10) { shot("settings-no-full-access") }
         XCTAssertTrue(full.exists, "the amux keyboard offers Allow Full Access")

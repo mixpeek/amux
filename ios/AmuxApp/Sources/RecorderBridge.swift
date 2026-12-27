@@ -75,6 +75,10 @@ final class RecorderBridge: NSObject, RecorderHost {
         let r = NativeRecorder.shared
         switch body["op"] as? String ?? "" {
         case "start":
+            guard PermissionKind.microphone.allowed() else {
+                r.lastError = "the microphone is off for Amux: turn it on in the app's Settings > Permissions"
+                break
+            }
             do {
                 let s = AVAudioSession.sharedInstance()
                 try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])

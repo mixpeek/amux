@@ -121,6 +121,7 @@ final class LocationRecorder: NSObject, ObservableObject {
     }
 
     func setEnabled(_ on: Bool) {
+        if on { AppPermissions.shared.mark(.location, on: true) }
         enabled = on
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
         if on { start() } else { stop() }
@@ -338,12 +339,22 @@ final class LocationRecorder: NSObject, ObservableObject {
     /// (Apple's documented pattern for a suspended app). Both modes backfill on
     /// start and foreground, which also recovers transitions from while the
     /// app was terminated.
+    /// Settings > Permissions > Motion changed.
+    func motionSwitched() {
+        if enabled { startMotion(); publish() }
+    }
+
     private func startMotion() {
         guard CMMotionActivityManager.isActivityAvailable() else {
             motionState = "unavailable"
             return
         }
         motion.stopActivityUpdates()
+        guard PermissionKind.motion.allowed() else {
+            motionState = "off in Settings"
+            activity = ("unknown", "low")
+            return
+        }
         if mode == .full {
             motion.startActivityUpdates(to: .main) { [weak self] a in
                 guard let a else { return }
@@ -394,7 +405,7 @@ final class LocationRecorder: NSObject, ObservableObject {
     /// current, so a wake-up fix is labelled with the activity that woke it.
     private func backfillMotion(why: String, force: Bool = false, then: (() -> Void)? = nil) {
         let now = Date().timeIntervalSince1970
-        guard enabled, CMMotionActivityManager.isActivityAvailable(),
+        guard enabled, PermissionKind.motion.allowed(), CMMotionActivityManager.isActivityAvailable(),
               force || now - lastMotionQuery >= 60 else { then?(); return }
         lastMotionQuery = now
         // No stored cursor yet (first enable, or the first run of the build

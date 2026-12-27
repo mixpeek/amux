@@ -258,6 +258,6 @@ need Info.plist keys, not an App ID capability or entitlement.
 2. Allow location **While Using**, then **Change to Always Allow** when iOS
    asks.
 3. Allow **Motion & Fitness**.
-4. iOS Settings > amux > Location: make sure **Precise Location** is on.
+4. iOS Settings > Apps > Amux > Location: make sure **Precise Location** is on.
 5. Do not swipe amux away in the app switcher: a force-quit stops background
    tracking until the app is opened again (an iOS rule).

@@ -182,6 +182,10 @@ final class ConverseBridge: NSObject {
 
     private func start(worker w: String, id: String, server s: URL?, token t: String?) {
         if active { stop(reason: "restart") }
+        guard PermissionKind.microphone.allowed() else {
+            lastError = "the microphone is off for Amux: turn it on in the app's Settings > Permissions"
+            push(); return
+        }
         guard !w.isEmpty, let s else {
             lastError = "no worker or no server"
             push(); return

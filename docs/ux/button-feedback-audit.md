@@ -2367,8 +2367,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ; html += | `closeSettings` | onclick |
 | app.js | Open | `closeSettings` | onclick |
 | app.js | a | `closeSettings` | onclick |
-| index.html | Apple Health, location and servers | `closeSettings` | onclick |
 | index.html | Close settings | `closeSettings` | onclick |
+| index.html | Permissions, Apple Health, location and servers | `closeSettings` | onclick |
 | index.html | Your view… | `closeSettings` | onclick |
 | index.html | button | `closeSettings` | onclick |
 | index.html | span | `closeSettings` | onclick |

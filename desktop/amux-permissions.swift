@@ -1,6 +1,7 @@
 import Cocoa
 import AVFoundation
 import CoreBluetooth
+import CoreLocation
 import UserNotifications
 
 // Settings > This Mac > Permissions: one on/off switch per macOS permission,
@@ -13,17 +14,22 @@ import UserNotifications
 // - On is the owner's to confirm. macOS lets no app grant itself, so On shows
 //   macOS's own prompt when it still will, else opens the page that lists the
 //   app, and the switch follows within seconds of the click there.
-// - Notifications have no revoke, so that switch is amux's own notifications
+// - Notifications and Location have no revoke, so those switches are amux's own
 //   setting together with what macOS allows.
+// - The first launch asks for all of them, one after another (`setUp`; owner,
+//   2026-12-26: "make sure all permissions are requested on install"). Each is
+//   asked for once, ever; one added in a later version is asked for then.
 // - What macOS says is read in a fresh copy of this binary (`probe`): a running
 //   process keeps some old answers (Screen Recording) until it is reopened.
 //
 // Verdicts: permission_turn_on, permission_turn_off, permission_revoked,
-// permission_revoke_failed, permission_changed, permission_probe_failed.
+// permission_revoke_failed, permission_changed, permission_probe_failed,
+// permission_setup_started, permission_setup_step, permission_setup_done.
 
 struct MacPermission {
     let id: String, name: String, why: String
-    /// tccutil's name for it, and its page under Privacy & Security. Empty for Notifications.
+    /// tccutil's name for it, and its page under Privacy & Security. The service is empty
+    /// for the two tccutil cannot reset: Notifications and Location.
     let service: String, pane: String
 }
 
@@ -39,6 +45,8 @@ enum MacPermissions {
                       service: "Microphone", pane: "Privacy_Microphone"),
         MacPermission(id: "camera", name: "Camera", why: "Your picture in recordings you start.",
                       service: "Camera", pane: "Privacy_Camera"),
+        MacPermission(id: "location", name: "Location", why: "Where you are on the Map, and on the messages and recordings you attach it to.",
+                      service: "", pane: "Privacy_LocationServices"),
         MacPermission(id: "bluetooth", name: "Bluetooth", why: "Live data from the devices you pick in the Bluetooth tab.",
                       service: "BluetoothAlways", pane: "Privacy_Bluetooth"),
         MacPermission(id: "automation", name: "Automation (iTerm)", why: "Opens a worker's terminal in iTerm.",
@@ -78,6 +86,7 @@ enum MacPermissions {
             var state = states[p.id] ?? live[p.id] ?? "unknown"
             var note = ""
             if p.id == "notifications", state == "on", !(AmuxDesktop.delegate.config.notifications ?? true) { state = "off" }
+            if p.id == "location", state == "on", !(AmuxDesktop.delegate.config.location ?? true) { state = "off" }
             if state != "on", pending[p.id] != nil {
                 note = p.id == "notifications" ? "Allow \(appName) in the System Settings page that opened."
                     : "Turn on \(appName) in the System Settings page that opened, or say yes to macOS's question."
@@ -177,6 +186,7 @@ enum MacPermissions {
         refreshedAt = Date()
         let check = revoked   // only a reading begun after the revoke can judge it
         revoked = []
+        let place = fakeStates == nil ? locationState() : ""
         DispatchQueue.global(qos: .userInitiated).async {
             if let f = fakeStates {
                 let d = FileManager.default.contents(atPath: f).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: String]
@@ -184,6 +194,7 @@ enum MacPermissions {
                 return
             }
             var d = readFresh() ?? [:]
+            d["location"] = place   // Core Location answers this process, not a fresh copy
             if iTermURL != nil { d["automation"] = automation(ask: false) }
             notificationState { n in
                 d["notifications"] = n
@@ -208,11 +219,37 @@ enum MacPermissions {
         refreshing = false
         let moved = states.filter { old[$0.key] != nil && old[$0.key] != $0.value }
         if !moved.isEmpty { dlog("verdict=permission_changed " + moved.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.replacingOccurrences(of: " ", with: "_"))" }.joined(separator: " ")) }
+        if moved["location"] != nil || fakeStates != nil { GeoBridge.shared.accessChanged() }
         // The driver keeps what it was told when it started.
         if moved["accessibility"] != nil || moved["screen"] != nil { MacComputer.shared.restartForPermissions() }
         if all() != before { AmuxDesktop.delegate.settingsChanged() }
         if again { again = false; refresh() }
         watch()
+        if !setUpRan, !new.isEmpty { setUpRan = true; setUp() }
+    }
+
+    private static func locationState() -> String {
+        switch GeoBridge.shared.access {
+        case .on: return "on"
+        case .off: return "off"
+        case .ask: return "not set up"
+        }
+    }
+
+    /// The page's location requests go through the app's own permission (GeoBridge.swift).
+    private static func startLocation() {
+        let g = GeoBridge.shared
+        g.isOwnPage = { AmuxDesktop.delegate.isSavedServer($0) }
+        g.switchedOn = { AmuxDesktop.delegate.config.location ?? true }
+        g.offMessage = "Location is off for \(appName). Turn it on in Settings > This Mac > Permissions"
+        g.beforeAsking = { activateApp() }
+        g.onChange = { refresh() }
+        guard desktopTestMode else { return }
+        g.testAccess = { states["location"] == "on" ? .on : states["location"] == "off" ? .off : .ask }
+        let f = (env["AMUX_DESKTOP_TEST_LOCATION"] ?? "").split(separator: ",").compactMap { Double($0) }
+        if f.count == 3 {
+            g.testFix = CLLocation(coordinate: .init(latitude: f[0], longitude: f[1]), altitude: 0, horizontalAccuracy: f[2], verticalAccuracy: -1, timestamp: Date(timeIntervalSinceNow: 86_400))
+        }
     }
 
     /// While a switch waits on System Settings, look every 2 s, so it follows the owner's click.
@@ -225,6 +262,7 @@ enum MacPermissions {
 
     /// Settings can be changed in System Settings too: look again whenever amux comes back to the front.
     static func start() {
+        startLocation()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in refresh() }
         refresh()
     }
@@ -240,26 +278,32 @@ enum MacPermissions {
         watch()
     }
 
-    private static func turnOn(_ p: MacPermission) {
+    /// `step` is set while the first launch asks for everything: it runs when this one is
+    /// answered, and a No then leaves System Settings closed.
+    private static func turnOn(_ p: MacPermission, step: (() -> Void)? = nil) {
+        if p.id == "location" { AmuxDesktop.delegate.setLocation(true) }
         if p.id == "notifications" { AmuxDesktop.delegate.setNotifications(true, source: "permissions") }
-        if states[p.id] == "on" { return }
+        if states[p.id] == "on" { step?(); return }
         pending[p.id] = Date()
         let fresh = states[p.id] == "not set up"
-        if desktopTestMode { dlog("verdict=permission_ask_skipped id=\(p.id) reason=test_copy pane=\(p.pane)"); return }
+        if desktopTestMode { dlog("verdict=permission_ask_skipped id=\(p.id) reason=test_copy pane=\(p.pane)"); step?(); return }
         // macOS asks once per permission; after that only System Settings can turn it on.
-        let answered: (Bool) -> Void = { ok in DispatchQueue.main.async { if ok { refresh() } else { openPane(p); refresh() } } }
+        let answered: (Bool) -> Void = { ok in DispatchQueue.main.async { if !ok, step == nil { openPane(p) }; refresh(); step?() } }
         switch p.id {
         case "accessibility":
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            openPane(p)
+            if let step { whenBack(p, step) } else { openPane(p) }
         case "screen":
             _ = CGRequestScreenCaptureAccess()
-            openPane(p)
+            if let step { whenBack(p, step) } else { openPane(p) }
         case "microphone" where fresh: AVCaptureDevice.requestAccess(for: .audio, completionHandler: answered)
         case "camera" where fresh: AVCaptureDevice.requestAccess(for: .video, completionHandler: answered)
-        case "bluetooth" where fresh: asker = CBCentralManager(delegate: nil, queue: .main)   // making one asks
+        case "location" where fresh: GeoBridge.shared.requestAccess(answered)
+        case "bluetooth" where fresh:
+            asker = CBCentralManager(delegate: nil, queue: .main)   // making one asks
+            if let step { poll(120, until: { CBManager.authorization != .notDetermined }, then: step) }
         case "automation" where states[p.id] != "off":
-            guard let app = iTermURL else { return }
+            guard let app = iTermURL else { step?(); return }
             let c = NSWorkspace.OpenConfiguration()
             c.activates = false
             NSWorkspace.shared.openApplication(at: app, configuration: c) { _, _ in
@@ -267,12 +311,80 @@ enum MacPermissions {
             }
         case "notifications" where fresh:
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in answered(ok) }
-        default: openPane(p)
+        default:
+            openPane(p)
+            if let step { whenBack(p, step) }
+        }
+    }
+
+    // ── First launch ──
+
+    private static var setUpRan = false
+    /// The ones macOS answers in place come first; the three it sends you to System Settings for
+    /// come last. Notifications are not here: every launch asks for them until they are answered.
+    private static let setUpOrder = ["location", "microphone", "camera", "bluetooth", "automation", "accessibility", "screen", "fulldisk"]
+    private static let settingsOnly: Set<String> = ["accessibility", "screen", "fulldisk"]
+
+    private static func setUp() {
+        // A development or test copy leaves the owner's screen alone.
+        let testing = desktopTestMode && env["AMUX_DESKTOP_TEST_PERMISSION_SETUP"] == "1"
+        guard testing || (!desktopTestMode && Bundle.main.bundleIdentifier == "com.amux.desktop") else { return }
+        let asked = Set(AmuxDesktop.delegate.config.permissionsAsked ?? [])
+        let todo = setUpOrder.filter { id in
+            guard !asked.contains(id), id != "automation" || iTermURL != nil || testing else { return false }
+            let s = states[id] ?? "unknown"
+            return s == "not set up" || (s == "off" && settingsOnly.contains(id)) || (s == "unknown" && id == "automation")
+        }
+        // Already answered counts as asked: turning one off later must not bring its question back.
+        AmuxDesktop.delegate.permissionsAsked(setUpOrder.filter { !todo.contains($0) })
+        guard !todo.isEmpty else { return }
+        dlog("verdict=permission_setup_started ids=\(todo.joined(separator: ","))")
+        let names = todo.compactMap { id in list.first { $0.id == id }?.name }
+        let a = NSAlert()
+        a.messageText = "Set up \(appName)'s permissions"
+        a.informativeText = "macOS will now ask about each of these, one at a time:\n\n" + names.joined(separator: "\n")
+            + "\n\nYou can turn any of them on or off later in Settings > This Mac > Permissions."
+        a.addButton(withTitle: "Continue")
+        if !testing, let w = NSApp.keyWindow ?? AmuxDesktop.delegate.controllers.first(where: { $0.window?.isVisible == true })?.window {
+            a.beginSheetModal(for: w) { _ in setUpNext(todo) }
+        } else { setUpNext(todo) }
+    }
+
+    private static func setUpNext(_ left: [String]) {
+        guard let id = left.first, let p = list.first(where: { $0.id == id }) else {
+            dlog("verdict=permission_setup_done")
+            refresh()
+            return
+        }
+        // Kept as each question is shown, so quitting halfway carries on from the next one.
+        AmuxDesktop.delegate.permissionsAsked([id])
+        dlog("verdict=permission_setup_step id=\(id)")
+        var ran = false
+        turnOn(p) { if !ran { ran = true; DispatchQueue.main.async { setUpNext(Array(left.dropFirst())) } } }
+    }
+
+    /// Granted, or the person is back in amux from System Settings, or a minute went by.
+    private static func whenBack(_ p: MacPermission, _ then: @escaping () -> Void) {
+        var left = false
+        poll(60, until: {
+            if !NSApp.isActive { left = true }
+            return readHere()[p.id] == "on" || (left && NSApp.isActive)
+        }, then: then)
+    }
+
+    private static func poll(_ limit: Double, until: @escaping () -> Bool, then: @escaping () -> Void) {
+        let end = Date().addingTimeInterval(limit)
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { t in
+            guard until() || Date() > end else { return }
+            t.invalidate()
+            refresh()
+            then()
         }
     }
 
     private static func turnOff(_ p: MacPermission) {
         if p.id == "notifications" { AmuxDesktop.delegate.setNotifications(false, source: "permissions"); return }
+        if p.id == "location" { AmuxDesktop.delegate.setLocation(false); return }
         // The bundle id is what keeps this to amux: with none, tccutil resets every app.
         guard let id = Bundle.main.bundleIdentifier, id.hasPrefix("com.amux.desktop"), !p.service.isEmpty, let tool = tccutil else {
             dlog("verdict=permission_revoke_failed id=\(p.id) reason=no_tool_or_bundle_id")
@@ -313,5 +425,24 @@ enum MacPermissions {
             : "x-apple.systempreferences:com.apple.preference.security?" + p.pane
         if desktopTestMode { dlog("verdict=permission_pane_skipped id=\(p.id) reason=test_copy"); return }
         if let u = URL(string: at) { NSWorkspace.shared.open(u) }
+    }
+}
+
+extension AppDelegate {
+    /// amux's own Location switch: macOS lets no app take this permission back from itself.
+    func setLocation(_ on: Bool) {
+        config = loadConfig()
+        config.location = on
+        saveConfig(config)
+        GeoBridge.shared.accessChanged()
+    }
+
+    /// Permissions the first launch has asked for, so none is asked for twice.
+    func permissionsAsked(_ ids: [String]) {
+        config = loadConfig()
+        let all = Set(config.permissionsAsked ?? []).union(ids).sorted()
+        guard all != config.permissionsAsked else { return }
+        config.permissionsAsked = all
+        saveConfig(config)
     }
 }

@@ -33,7 +33,7 @@ import XCTest
 /// and SKIPS without one, so a rig gap never reports as a share-sheet bug.
 final class ShareSheetUITests: XCTestCase {
 
-    private static let expectedRowLabel = "amux"
+    private static let expectedRowLabel = "Amux"
     /// Delivery is confirmed against a REAL worker, because the owner asked for
     /// the share to be proven end to end. `amux` is this repo's own lane, so a
     /// verification prompt lands where it is expected rather than interrupting

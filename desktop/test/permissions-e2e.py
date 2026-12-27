@@ -18,7 +18,7 @@ APP = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "
 BIN = os.path.join(APP, "Contents", "MacOS", "amux")
 TMP = tempfile.mkdtemp(prefix="amux-perm-e2e-")
 CFG, LOG, ST, PERMS, CALLS, TOOL = (os.path.join(TMP, n) for n in ("config.json", "app.log", "state.json", "perms.json", "calls", "tccutil"))
-IDS = ["accessibility", "screen", "fulldisk", "microphone", "camera", "bluetooth", "automation", "notifications"]
+IDS = ["accessibility", "screen", "fulldisk", "microphone", "camera", "location", "bluetooth", "automation", "notifications"]
 SERVICE = {"accessibility": "Accessibility", "screen": "ScreenCapture", "fulldisk": "SystemPolicyAllFiles", "microphone": "Microphone",
            "camera": "Camera", "bluetooth": "BluetoothAlways", "automation": "AppleEvents"}
 fails = 0
@@ -110,7 +110,7 @@ try:
         check(f"{i} turns off", ok, rows()[i])
         check(f"  by resetting {SERVICE[i]} for {bundle} alone", calls()[n:] == [f"reset {SERVICE[i]} {bundle}"], calls()[n:])
     r = rows()
-    check("the permissions not touched stay on", all(r[i]["state"] == "on" for i in ("camera", "bluetooth", "notifications")), r)
+    check("the permissions not touched stay on", all(r[i]["state"] == "on" for i in ("camera", "location", "bluetooth", "notifications")), r)
 
     flip("fulldisk", True)
     w = wait(lambda: rows()["fulldisk"]["note"] and rows()["fulldisk"])
@@ -133,7 +133,13 @@ try:
           and json.load(open(CFG)).get("notifications") is False, rows()["notifications"])
     flip("notifications", True)
     check("and on again", wait(lambda: rows()["notifications"]["state"] == "on") and json.load(open(CFG)).get("notifications") is True, rows()["notifications"])
+    flip("location", False)
+    check("location turns off in amux's own setting", wait(lambda: rows()["location"]["state"] == "off")
+          and json.load(open(CFG)).get("location") is False, rows()["location"])
+    flip("location", True)
+    check("and on again", wait(lambda: rows()["location"]["state"] == "on") and json.load(open(CFG)).get("location") is True, rows()["location"])
     check("with no tccutil call", len(calls()) == n, calls()[n:])
+    check("a test copy is not walked through the first launch", "permission_setup" not in log())
 
     send("amux://test/settings-action?action=toggle&name=computerUse&value=1")
     check("computer use turns on", wait(lambda: state()["mac_settings"]["toggles"]["computerUse"] is True))
@@ -151,6 +157,6 @@ try:
     got = json.loads(out.stdout)
 except ValueError:
     got = out.stdout + out.stderr
-check("the probe prints what macOS says and exits", isinstance(got, dict) and set(got) == set(IDS) - {"automation", "notifications"}, got)
+check("the probe prints what macOS says and exits", isinstance(got, dict) and set(got) == set(IDS) - {"location", "automation", "notifications"}, got)
 print("PASS: permissions, all checks passed" if fails == 0 else f"permissions: {fails} check(s) FAILED (log {LOG})")
 sys.exit(1 if fails else 0)

@@ -21,7 +21,7 @@ if [ "$DEV" = 1 ]; then BUNDLE_ID=com.amux.desktop.dev; fi
 # One binary: the app, the pinned-note overlay and the menu bar readout. The
 # last two keep their own standalone builds; -D AMUX_APP drops their entry
 # points here.
-SRC="desktop/amux-desktop.swift desktop/amux-terminal.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictation-relay.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-switchmenu.swift desktop/amux-webcookies.swift desktop/amux-handoff.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-screens-core.swift desktop/amux-screens.swift desktop/amux-agentview.swift desktop/amux-permissions.swift ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift desktop/amux-recorder-video.swift desktop/amux-livescribe-core.swift desktop/amux-meeting-core.swift desktop/amux-meeting-pill.swift desktop/amux-linkmenu.swift desktop/amux-pagemenu.swift"
+SRC="desktop/amux-desktop.swift desktop/amux-terminal.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictation-relay.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-switchmenu.swift desktop/amux-webcookies.swift desktop/amux-handoff.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-screens-core.swift desktop/amux-screens.swift desktop/amux-agentview.swift desktop/amux-permissions.swift ios/AmuxApp/Sources/BluetoothBridge.swift ios/AmuxApp/Sources/GeoBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift desktop/amux-recorder-video.swift desktop/amux-livescribe-core.swift desktop/amux-meeting-core.swift desktop/amux-meeting-pill.swift desktop/amux-linkmenu.swift desktop/amux-pagemenu.swift"
 BIN="$APP/Contents/MacOS/amux"
 ICON_SRC="assets/icon-512.png"
 ICNS="$APP/Contents/Resources/AppIcon.icns"
@@ -41,7 +41,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 MIN_MACOS=12.0
 # ScreenCaptureKit (system audio for the recorder) exists from macOS 13, so it
 # is weak-linked: on 12 the app runs and records the microphone only.
-FRAMEWORKS="-framework Cocoa -framework WebKit -framework Carbon -framework UserNotifications -framework ServiceManagement -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework IOKit -framework PDFKit -framework Speech -framework CoreBluetooth -Xlinker -weak_framework -Xlinker ScreenCaptureKit"
+FRAMEWORKS="-framework Cocoa -framework WebKit -framework Carbon -framework UserNotifications -framework ServiceManagement -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework IOKit -framework PDFKit -framework Speech -framework CoreBluetooth -framework CoreLocation -Xlinker -weak_framework -Xlinker ScreenCaptureKit"
 compile() {  # $1 = output, $2 = optional -target
     # shellcheck disable=SC2086  # SRC and FRAMEWORKS are word lists
     xcrun swiftc ${AMUX_DESKTOP_SWIFT_OPT:--O} -parse-as-library -D AMUX_APP ${2:+-target "$2"} -o "$1" $SRC $FRAMEWORKS
@@ -112,13 +112,17 @@ cat > "$APP/Contents/Info.plist" << 'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>amux uses the microphone for voice input and recordings you start.</string>
+    <string>Amux uses the microphone for voice input and recordings you start.</string>
     <key>NSCameraUsageDescription</key>
-    <string>amux uses the camera for recordings you start.</string>
+    <string>Amux uses the camera for recordings you start.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>amux opens a worker's terminal in iTerm when you ask for it.</string>
+    <string>Amux opens a worker's terminal in iTerm when you ask for it.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>amux connects to the Bluetooth devices you pick and streams their data live to your own amux server.</string>
+    <string>Amux connects to the Bluetooth devices you pick and streams their data live to your own amux server.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Amux shows where you are on the Map, and adds your location to messages and recordings when you ask it to.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Amux shows where you are on the Map, and adds your location to messages and recordings when you ask it to.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -148,7 +152,7 @@ fi
 # the desktop-latest release. "-dirty" when the app's sources have uncommitted
 # changes: that build is no commit's.
 COMMIT=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}
-if [ -n "$COMMIT" ] && [ -z "${GITHUB_SHA:-}" ] && [ -n "$(git status --porcelain -- desktop ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift 2>/dev/null)" ]; then
+if [ -n "$COMMIT" ] && [ -z "${GITHUB_SHA:-}" ] && [ -n "$(git status --porcelain -- desktop ios/AmuxApp/Sources/BluetoothBridge.swift ios/AmuxApp/Sources/GeoBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift 2>/dev/null)" ]; then
     COMMIT="$COMMIT-dirty"
 fi
 /usr/libexec/PlistBuddy -c "Add :AmuxBuildCommit string ${COMMIT:-}" -c "Add :AmuxBuildDate string $(date -u '+%Y-%m-%d %H:%M UTC')" "$APP/Contents/Info.plist"

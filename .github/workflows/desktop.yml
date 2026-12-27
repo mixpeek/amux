@@ -10,6 +10,7 @@ on:
     paths:
       - desktop/**
       - ios/AmuxApp/Sources/BluetoothBridge.swift
+      - ios/AmuxApp/Sources/GeoBridge.swift
       - scripts/pinned-overlay.swift
       - scripts/amux-menubar.swift
       - assets/icon-512.png
@@ -18,6 +19,7 @@ on:
     paths:
       - desktop/**
       - ios/AmuxApp/Sources/BluetoothBridge.swift
+      - ios/AmuxApp/Sources/GeoBridge.swift
       - scripts/pinned-overlay.swift
       - scripts/amux-menubar.swift
       - assets/icon-512.png

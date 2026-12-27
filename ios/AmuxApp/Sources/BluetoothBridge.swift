@@ -314,6 +314,34 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     }
     #endif
 
+    #if os(iOS)
+    private static let switchedOff = "Bluetooth is off for Amux. Turn it on in the app's Settings > Permissions."
+
+    /// Settings > Permissions > Bluetooth. Off lets go of every device and the
+    /// radio; the devices are remembered, so On reconnects them.
+    func switched(on: Bool) {
+        if on {
+            message = nil
+            if !wanted.isEmpty { ensureCentral() }
+            if Self.defaults.bool(forKey: Self.systemOnKey) { watchSystem() }
+        } else {
+            scanStop?.cancel()
+            scanning = false
+            scanWhenReady = false
+            central?.stopScan()
+            for (id, p) in peripherals { central?.cancelPeripheralConnection(p); devices[id]?.state = "disconnected" }
+            central?.delegate = nil
+            central = nil
+            peripherals = [:]
+            systemTimer?.invalidate()
+            systemTimer = nil
+            message = Self.switchedOff
+            flush()
+        }
+        push(force: true)
+    }
+    #endif
+
     /// Start keeping the list: from the first time the tab is opened (which is
     /// when iOS asks for Bluetooth), and on every launch after.
     private func watchSystem() {
@@ -396,6 +424,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     private func ensureCentral() {
         guard central == nil, !Self.simulated else { return }
         #if os(iOS)
+        guard PermissionKind.bluetooth.allowed() else { message = Self.switchedOff; return }
         let options = [CBCentralManagerOptionRestoreIdentifierKey: "io.amux.bluetooth"]
         #else
         let options: [String: Any]? = nil
@@ -512,12 +541,15 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     }
 
     private func stateMessage() -> String {
+        #if os(iOS)
+        if !PermissionKind.bluetooth.allowed() { return Self.switchedOff }
+        #endif
         switch central?.state {
         case .poweredOff: return "Bluetooth is off. Turn it on in Control Center."
         #if os(macOS)
         case .unauthorized: return "Amux is not allowed to use Bluetooth. Turn on Amux in System Settings > Privacy & Security > Bluetooth."
         #else
-        case .unauthorized: return "amux is not allowed to use Bluetooth. Allow it in Settings > amux."
+        case .unauthorized: return "Amux is not allowed to use Bluetooth. Allow it in iOS Settings > Apps > Amux."
         #endif
         case .unsupported: return "This device has no Bluetooth."
         case .resetting, .unknown, .none: return "Bluetooth is starting..."

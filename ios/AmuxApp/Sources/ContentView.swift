@@ -96,13 +96,13 @@ struct ServerPaneView: View {
             if offDashboard && loadError == nil && linkBack == nil {
                 HStack {
                     Button(action: backToDashboard) {
-                        Label("amux", systemImage: "chevron.left")
+                        Label("Amux", systemImage: "chevron.left")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 44)
                             .background(.regularMaterial, in: Capsule())
                     }
-                    .accessibilityLabel("Back to amux")
+                    .accessibilityLabel("Back to Amux")
                     .accessibilityIdentifier("back-to-dashboard")
                     Spacer()
                 }
@@ -290,6 +290,7 @@ struct SettingsView: View {
         List {
             serversSection
             addSection
+            PermissionsSettingsSection()
             LocationSettingsSection()
             HealthSettingsSection()
             resetSection

@@ -78,12 +78,16 @@ final class KeyboardDictationHost: ObservableObject {
         Task { await loadContextKinds() }
         if phase != .off { touch(); return }
         if Self.testClip != nil { begin(); return }
+        guard PermissionKind.microphone.allowed() else {
+            fail("The microphone is off for Amux. Turn it on in the app's Settings > Permissions, then tap the keyboard's mic again")
+            return
+        }
         // Asked for first: starting the engine without an answer gives an
         // input with no format, and tapping that ends the app.
         AVAudioSession.sharedInstance().requestRecordPermission { ok in
             Task { @MainActor in
                 if ok { self.begin() }
-                else { self.fail("amux may not use the microphone. Allow it in iOS Settings > Apps > amux, then tap the keyboard's mic again") }
+                else { self.fail("Amux may not use the microphone. Allow it in iOS Settings > Apps > Amux, then tap the keyboard's mic again") }
             }
         }
     }

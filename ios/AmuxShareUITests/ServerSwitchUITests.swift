@@ -129,7 +129,7 @@ final class ServerSwitchUITests: XCTestCase {
         // 4. The Home Screen quick action opens the other server.
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let icon = springboard.icons["amux"]
+        let icon = springboard.icons["Amux"]
         XCTAssertTrue(icon.waitForExistence(timeout: 10), "the amux icon is on the Home Screen")
         icon.press(forDuration: 1.5)
         // Each item reads "<name>, <host>".
