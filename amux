@@ -9370,7 +9370,7 @@ ${BOLD}Coordination:${RESET}
   amux cal add "<title>" --start T [--end T] [--all-day]
                                  An event on the owner's amux calendar
   amux plan                      Where your work is: its stages, what each waits for
-  amux plan set --stdin          Set your work out as stages first (JSON; `amux plan templates`)
+  amux plan set --stdin          Set your work out as stages first (JSON; see: amux plan templates)
   amux wake <when> --stdin       Wake YOUR lane once later ('20m', 'in 2 hours'): ScheduleWakeup
   amux wake --every 5m --stdin   Recurring prompt (/loop); --when '<check>' fires when it exits 0
   amux wake --list | --cancel <ID>
@@ -16014,12 +16014,12 @@ cmd_plan() {
   case "$verb" in run-*) run="$verb"; verb=show ;; esac
   [[ -n "$me" || "$verb" == templates || -n "$run" ]] || die "amux plan: run it inside a worker (AMUX_SESSION is not set)"
   if [[ -z "$run" && "$verb" =~ ^(change|pass|fail|skip|start|stop|check)$ ]]; then
-    run="$(curl -sk --max-time 20 -H "X-Amux-Session: $me" "$base?worker=$me&open=1" | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; print(r[0]["id"] if len(r)==1 else "?%d" % len(r))' 2>/dev/null)"
+    run="$(_curl -sk --max-time 20 -H "X-Amux-Session: $me" "$base?worker=$me&open=1" | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; print(r[0]["id"] if len(r)==1 else "?%d" % len(r))' 2>/dev/null)"
     [[ "$run" == run-* ]] || die "amux plan: you have ${run#\?} open; name one with --run (amux plan lists them)"
   fi
   case "$verb" in
     show) url="$base?worker=$me&open=1"; [[ -z "$run" ]] || url="$base/$run" ;;
-    templates) curl -sk --max-time 20 "$base/templates" | python3 -m json.tool; return ;;
+    templates) _curl -sk --max-time 20 "$base/templates" | python3 -m json.tool; return ;;
     set) method=POST; url="$base"
       [[ -n "$body" ]] || { [[ -n "${pos[1]:-}" ]] || die "usage: amux plan set TEMPLATE \"title\", or amux plan set --stdin"
         body="$(python3 -c 'import json,sys; print(json.dumps({"template": sys.argv[1], "title": sys.argv[2], "request": sys.argv[3]}))' "${pos[1]}" "${pos[2]:-}" "$request")"; } ;;
@@ -16033,9 +16033,9 @@ cmd_plan() {
     *) die "amux plan: no such verb $verb (amux plan help)" ;;
   esac
   if [[ "$method" == GET ]]; then
-    out="$(curl -sk --max-time 20 -H "X-Amux-Session: $me" "$url")"
+    out="$(_curl -sk --max-time 20 -H "X-Amux-Session: $me" "$url")"
   else
-    out="$(printf '%s' "$body" | curl -sk --max-time 30 -X "$method" -H 'Content-Type: application/json' -H "X-Amux-Session: $me" --data-binary @- "$url")"
+    out="$(printf '%s' "$body" | _curl -sk --max-time 30 -X "$method" -H 'Content-Type: application/json' -H "X-Amux-Session: $me" --data-binary @- "$url")"
   fi
   [[ -n "$out" ]] || die "amux plan: the server gave no answer at $AMUX_API"
   if [[ "$json" == 1 ]]; then printf '%s\n' "$out"; else printf '%s' "$out" | _plan_show; fi

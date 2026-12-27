@@ -139,10 +139,16 @@ class Gcp:
             argv = shlex.split(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else []
             if not argv or not argv[0].endswith("ssh") or argv[-1] != "true":
                 raise RuntimeError(f"gcloud gave no ssh command: {(r.stderr or r.stdout).strip()[-200:]}")
+            # gcloud gives its tunnel the account in the environment and not on this line, and the default one is a
+            # person's sign-in, which expires daily.
+            who = [f"CLOUDSDK_CORE_ACCOUNT={self.g.account}"] if self.g.account else []
+            if self.B.env("AMUX_BOX_IMPERSONATE"):
+                who.append(f"CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT={self.B.env('AMUX_BOX_IMPERSONATE')}")
             i = next((n for n, a in enumerate(argv) if a in ("-t", "-T")), None)
             self.line[sid] = [a for n, a in enumerate(argv[:-1]) if n != i]
             self.line[sid][1:1] = ["-T", "-o", "ControlMaster=auto", "-o", f"ControlPath={tempfile.gettempdir()}/amux-{hashlib.sha256(sid.encode()).hexdigest()[:10]}",
                                    "-o", "ControlPersist=120", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ConnectTimeout=30"]
+            self.line[sid] = ["env", *who, *self.line[sid]]
         return [*self.line[sid], command]
 
     def at(self, sid):
@@ -174,7 +180,12 @@ class Gcp:
             raise RuntimeError(f"the machine never answered: {why}")
         # The machine has the time limit, so the container needs none.
         up = "sudo docker start step" if kept else f"sudo docker run -d --name step --user 0 --entrypoint sleep {shlex.quote(req['ref'])} infinity"
-        rc, said, late = piped(self.ssh(sid, up), timeout=900)
+        up = f"[ \"$(sudo docker inspect -f '{{{{.State.Running}}}}' step 2>/dev/null)\" = true ] || {up}"
+        for n in range(4):   # asked again when the tunnel drops: a container that is up stays the one
+            rc, said, late = piped(self.ssh(sid, up), timeout=600)
+            if rc == 0 or n == 3:
+                break
+            time.sleep(5)
         if rc != 0 or late:
             self.end(sid)
             raise RuntimeError(f"the image did not start: {said.decode(errors='replace')[-200:]}")
