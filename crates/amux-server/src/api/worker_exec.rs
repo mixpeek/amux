@@ -74,6 +74,50 @@ pub(crate) fn is_shell(name: &str) -> bool {
 
 pub(crate) const SHELL_INPUT: &str = "Open this shell in the Terminal tab to type into it directly";
 
+/// Who may open a plain shell: a host shell outside every worker's sandbox.
+/// The server decides from what it verified about the caller, never from a
+/// header the caller chose to send. Before this, `POST /api/terminal/create`
+/// and a shell-type `POST /api/sessions` refused only a request carrying
+/// `X-Amux-Session`, so a worker that left its name off got `spawn_pty`
+/// (mixpeek-security, 2026-12-27, from 5b9d83af1). Now:
+///
+/// - any worker mark (session, worker or worker-token header) is refused;
+/// - with none, the owner proof decides (`human_proof::check`): the owner
+///   passes, a verified member or policy does not, and an unproven request is
+///   refused wherever the host has an owner credential. A host with no owner
+///   credential has nothing to check against and stays open, as at every
+///   other human_proof gate.
+///
+/// Refusals log `verdict=plain_shell_refused` with the gate and the reason.
+pub(crate) fn plain_shell_refusal(headers: &axum::http::HeaderMap, gate: &'static str) -> Option<Response> {
+    use super::human_proof::{check, refusal, Proven, Verdict};
+    use axum::http::StatusCode;
+    let worker_mark = ["x-amux-session", "x-amux-worker", "x-amux-worker-token"].iter().any(|k| {
+        headers.get(*k).and_then(|v| v.to_str().ok()).is_some_and(|v| !v.trim().is_empty())
+    });
+    let deny = |why: &'static str| {
+        tracing::warn!(gate, why, "plain shell refused (verdict=plain_shell_refused)");
+        (StatusCode::FORBIDDEN, Json(json!({
+            "ok": false,
+            "code": "plain_shell_owner_only",
+            "gate": gate,
+            "error": "A plain shell opens only from the owner's dashboard",
+            "why": why,
+        }))).into_response()
+    };
+    if worker_mark {
+        return Some(deny("the caller is a worker"));
+    }
+    match check(headers, gate) {
+        Verdict::Proven(Proven::Owner) | Verdict::Unproven => None,
+        Verdict::Proven(_) => Some(deny("a member or policy may not open a host shell")),
+        Verdict::Refused => {
+            tracing::warn!(gate, "plain shell refused: no owner proof (verdict=plain_shell_refused)");
+            Some(refusal(gate))
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl ExecutionAdapter for TerminalAdapter {
     fn worker_type(&self) -> &'static str {
@@ -183,4 +227,37 @@ async fn list_types() -> Response {
         "types": REGISTRY,
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod plain_shell_tests {
+    use super::plain_shell_refusal;
+    use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn hdr(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    #[test]
+    fn only_the_proven_owner_opens_a_plain_shell() {
+        let _g = test_override::set(Mode::Enforce, true);
+        assert!(plain_shell_refusal(&hdr(&[(OWNER_PROOF_HEADER, "1")]), "t").is_none(), "the owner opens it");
+        assert!(plain_shell_refusal(&hdr(&[]), "t").is_some(), "no header is not the owner");
+        for k in ["x-amux-session", "x-amux-worker", "x-amux-worker-token"] {
+            assert!(plain_shell_refusal(&hdr(&[(k, "w"), (OWNER_PROOF_HEADER, "1")]), "t").is_some(),
+                "a worker mark refuses even beside an owner proof: {k}");
+        }
+    }
+
+    #[test]
+    fn a_host_with_no_owner_credential_stays_open() {
+        let _g = test_override::set(Mode::Enforce, false);
+        assert!(plain_shell_refusal(&hdr(&[]), "t").is_none());
+        assert!(plain_shell_refusal(&hdr(&[("x-amux-session", "w")]), "t").is_some(), "a worker is still refused");
+    }
 }

@@ -7137,8 +7137,8 @@ pub async fn create_session_legacy(
     let descriptor = worker_type.descriptor();
     let shell = worker_type.as_str() == WorkerTypeId::SHELL;
     if shell {
-        if headers.contains_key("x-amux-session") {
-            return (StatusCode::FORBIDDEN, Json(json!({"error":"Open a plain shell from the dashboard"}))).into_response();
+        if let Some(r) = super::worker_exec::plain_shell_refusal(&headers, "session_create_shell") {
+            return r;
         }
         if ["prompt", "model", "flags", "iterm2_session_id"].iter().any(|k| !s(k).is_empty()) {
             return (StatusCode::BAD_REQUEST, Json(json!({"error":"A plain shell starts without an agent, model, flags or prompt"}))).into_response();

@@ -218,11 +218,17 @@ async fn create(headers: axum::http::HeaderMap, body: Option<Json<CreateBody>>) 
         worker: None,
     });
     if let Some(worker) = worker {
-        if headers.contains_key("x-amux-session") && super::session_verbs::valid_session_name(&worker)
-            && super::worker_exec::is_shell(&worker) {
-            return (StatusCode::FORBIDDEN, Json(json!({"error":super::worker_exec::SHELL_INPUT}))).into_response();
+        if super::session_verbs::valid_session_name(&worker) && super::worker_exec::is_shell(&worker) {
+            if let Some(r) = super::worker_exec::plain_shell_refusal(&headers, "terminal_attach_shell") {
+                return r;
+            }
         }
         return create_attached(worker, cols, rows).await;
+    }
+    // No worker named: a new host shell, the one thing this route can open
+    // that no worker sandbox contains.
+    if let Some(r) = super::worker_exec::plain_shell_refusal(&headers, "terminal_shell") {
+        return r;
     }
     let res = tokio::task::spawn_blocking(move || spawn_pty(cols, rows)).await;
     match res {
@@ -810,6 +816,27 @@ fn path_with_cli_dir(path: &str, dir: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hdr(pairs: &[(&'static str, &'static str)]) -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, axum::http::HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    /// mixpeek-security 2026-12-27: a worker that leaves X-Amux-Session off
+    /// must not get a host shell. On a host with an owner credential, a request
+    /// that proves no owner is refused, header or not.
+    #[tokio::test]
+    async fn a_plain_shell_needs_the_owner_not_a_missing_header() {
+        use crate::api::human_proof::{test_override, Mode};
+        let _g = test_override::set(Mode::Enforce, true);
+        for h in [hdr(&[]), hdr(&[("x-amux-session", "w")]), hdr(&[("x-amux-worker-token", "t")])] {
+            let r = create(h.clone(), None).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "no worker field, headers {h:?}");
+        }
+    }
 
     #[test]
     fn a_terminal_finds_the_amux_cli_installed_beside_the_server() {
