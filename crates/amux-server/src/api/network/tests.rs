@@ -46,8 +46,11 @@ fn traffic_is_what_moved_since_the_last_look() {
 
 #[test]
 fn only_services_others_can_reach_are_listed() {
-    let l = sense::parse_listeners("p1\ncsshd\nf3\nPTCP\nn*:22\np2\ncpostgres\nn127.0.0.1:5432\nn[::1]:5432\np3\ncGoogle\\x20Chrome\nn[::]:9000\n");
-    assert_eq!(l, [(1, "sshd".to_string(), 22), (3, "Google Chrome".to_string(), 9000)]);
+    let l = sense::parse_listeners("Proto Recv-Q Send-Q  Local Address Foreign Address (state) rxbytes txbytes rhiwat shiwat process:pid state\n\
+        tcp4 0 0 *.22 *.* LISTEN 0 0 131072 131072 launchd:1 00180 00000006\ntcp6 0 0 *.22 *.* LISTEN 0 0 131072 131072 launchd:1 00180 00000006\n\
+        tcp4 0 0 127.0.0.1.5432 *.* LISTEN 0 0 131072 131072 postgres:2 00180 00000006\ntcp6 0 0 ::1.5432 *.* LISTEN 0 0 131072 131072 postgres:2 00180 00000006\n\
+        tcp4 0 0 10.0.0.2.9000 *.* LISTEN 0 0 131072 131072 Google Chrome He:3 00180 00000006\ntcp4 0 0 10.0.0.2.50000 10.0.0.9.443 ESTABLISHED 1 1 131072 131072 curl:4 00102 00000000\n");
+    assert_eq!(l, [(1, "launchd".to_string(), 22), (3, "Google Chrome He".to_string(), 9000)]);
     let l = sense::parse_listeners("LISTEN 0 511 0.0.0.0:6379 0.0.0.0:* users:((\"redis-server\",pid=77,fd=6))\nLISTEN 0 511 127.0.0.1:80 0.0.0.0:*\n");
     assert_eq!(l, [(77, "redis-server".to_string(), 6379)]);
 }
@@ -215,4 +218,11 @@ fn flaws_are_grouped_by_the_one_thing_that_fixes_them() {
     assert_eq!((es["severity"].as_i64(), es["flaws"].as_i64(), es["fix"].as_str()), (Some(3), Some(2), Some("fix available")));
     assert_eq!(es["places"].as_array().unwrap().len(), 2);
     assert_eq!(named("tool")["severity"], 1);
+}
+
+#[test]
+fn a_flaw_checked_against_this_system_is_said_before_one_that_was_not() {
+    let f = |id: &str, title: &str, action: &str| json!({"id": id, "severity": "exploited", "title": title, "action": action});
+    let g = vulns::group(&json!({"findings": [f("kev:CVE-1", "CVE-1 a phone", "Apply"), f("kev:CVE-2", "CVE-2 vague", "Apply"), f("kev-os:CVE-2", "CVE-2 this system", "Affected: fixed in 2.0")]}));
+    assert_eq!(g["exploited"], json!(["CVE-2 this system", "CVE-1 a phone"]));
 }

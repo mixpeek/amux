@@ -23,7 +23,8 @@ pub fn read(home: &Path, now: i64) -> Result<Value, String> {
 
 pub fn group(v: &Value) -> Value {
     let mut by: BTreeMap<String, Value> = BTreeMap::new();
-    let mut exploited: Vec<String> = Vec::new();
+    // (not checked against this system's version, what it is): the checked ones are said first.
+    let mut exploited: Vec<(bool, String)> = Vec::new();
     let list = v["findings"].as_array().cloned().unwrap_or_default();
     for f in &list {
         let s = |k: &str| f[k].as_str().unwrap_or("");
@@ -37,7 +38,13 @@ pub fn group(v: &Value) -> Value {
         // A flaw in the watch's machine-wide list and again in its system list is one flaw.
         if s("severity") == "exploited" {
             let cve = id.get(1).unwrap_or(&"").to_string();
-            if !exploited.iter().any(|x| x.starts_with(&cve)) { exploited.push(s("title").chars().take(140).collect()); }
+            let unsure = !s("action").starts_with("Affected:");
+            let said: (bool, String) = (unsure, s("title").chars().take(140).collect());
+            match exploited.iter().position(|x| x.1.starts_with(&cve)) {
+                Some(i) if !unsure => exploited[i] = said,
+                Some(_) => {}
+                None => exploited.push(said),
+            }
         }
         let rank = match s("severity") { "exploited" => 4, "critical" => 3, "high" | "exposure" => 2, _ => 1 };
         // Build and test tools do not run where people can reach them.
@@ -49,6 +56,8 @@ pub fn group(v: &Value) -> Value {
         if g["fix"] == "" || g["fix"].as_str().is_some_and(|x| x.contains("no release")) { g["fix"] = json!(s("action").chars().take(200).collect::<String>()); }
         if let Some(p) = g["places"].as_array_mut() { if !p.iter().any(|x| x == &place) { p.push(json!(place)); } }
     }
+    exploited.sort_by_key(|x| x.0);
+    let exploited: Vec<String> = exploited.into_iter().map(|x| x.1).collect();
     let mut groups: Vec<Value> = by.into_values().collect();
     groups.sort_by_key(|g| std::cmp::Reverse((g["severity"].as_i64(), g["places"].as_array().map(Vec::len), g["flaws"].as_u64())));
     json!({"ts": v["ts"], "total": list.len(), "groups": groups, "exploited": exploited, "unmeasured": v["unmeasured"]})

@@ -153,38 +153,43 @@ pub fn moved(before: &HashMap<u32, (u64, u64)>, now: &HashMap<u32, (u64, u64)>) 
     }).collect()
 }
 
-/// Listening sockets other machines can reach: `lsof -FpcPn` or `ss -ltnpH`.
+/// Listening sockets other machines can reach: `netstat -anvW -p tcp` or `ss -ltnpH`. On a Mac
+/// lsof shows a person only their own sockets, which leaves out SSH, file and screen sharing.
 pub fn parse_listeners(t: &str) -> Vec<(u32, String, u16)> {
-    let (mut pid, mut name, mut out) = (0u32, String::new(), BTreeSet::new());
-    let wide = |a: &str| -> Option<u16> {
-        let (h, p) = a.rsplit_once(':')?;
+    let mut out = BTreeSet::new();
+    let wide = |a: &str, sep: char| -> Option<u16> {
+        let (h, p) = a.rsplit_once(sep)?;
         let h = h.trim_matches(|c| c == '[' || c == ']').split('%').next().unwrap_or("");
-        (!(h.starts_with("127.") || h == "::1" || h == "localhost")).then(|| p.parse().ok())?
+        if h.starts_with("127.") || h == "::1" || h == "localhost" { None } else { p.parse().ok() }
     };
     for l in t.lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
         if l.starts_with("LISTEN") {
-            let w: Vec<&str> = l.split_whitespace().collect();
-            let Some(port) = w.get(3).and_then(|a| wide(a)) else { continue };
+            let Some(port) = w.get(3).and_then(|a| wide(a, ':')) else { continue };
             let who = l.split("((\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("");
             let id = l.split("pid=").nth(1).and_then(|x| x.split(',').next()?.parse().ok()).unwrap_or(0);
             out.insert((id, clean(who), port));
-        } else if let Some(v) = l.strip_prefix('p') {
-            pid = v.parse().unwrap_or(0);
-        } else if let Some(v) = l.strip_prefix('c') {
-            name = clean(&v.replace("\\x20", " "));
-        } else if let Some(port) = l.strip_prefix('n').and_then(wide) {
-            out.insert((pid, name.clone(), port));
+        } else if w.first().is_some_and(|x| x.starts_with("tcp")) && w.get(5) == Some(&"LISTEN") {
+            let Some(port) = wide(w[3], '.') else { continue };
+            // Four counters, then `name:pid`, and a name can hold spaces.
+            let rest = w.get(10..).unwrap_or_default();
+            let end = rest.iter().position(|x| x.rsplit_once(':').is_some_and(|(_, n)| n.parse::<u32>().is_ok()));
+            let who = end.map(|e| rest[..=e].join(" ")).unwrap_or_default();
+            let (name, id) = who.rsplit_once(':').unwrap_or(("", "0"));
+            out.insert((id.parse().unwrap_or(0), clean(name), port));
         }
     }
     out.into_iter().collect()
 }
 
 pub fn listeners(owners: &HashMap<u32, (String, String)>) -> Result<Vec<Listener>, String> {
-    let t = if MAC { run("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcPn"], 20)? } else { run("ss", &["-ltnpH"], 10)? };
+    let t = if MAC { run("netstat", &["-anvW", "-p", "tcp"], 10)? } else { run("ss", &["-ltnpH"], 10)? };
     let mut by: BTreeMap<(String, u16), String> = BTreeMap::new();
     for (pid, name, port) in parse_listeners(&t) {
         let (full, worker) = owners.get(&pid).cloned().unwrap_or_default();
-        by.insert((if full.is_empty() { name } else { full }, port), worker);
+        // launchd holds the door for the system's own services, so its name says nothing.
+        let name = if pid == 1 && MAC { "macOS".to_string() } else if full.is_empty() { name } else { full };
+        by.insert((name, port), worker);
     }
     Ok(by.into_iter().map(|((process, port), worker)| Listener { process: if process.is_empty() { "A program amux cannot name".into() } else { process }, port, worker }).collect())
 }
@@ -197,7 +202,7 @@ pub fn bonjour(ip: &str) -> (String, Vec<String>) {
         a.extend_from_slice(q);
         run("dig", &a, 3).unwrap_or_default().lines().filter(|l| !l.starts_with(';')).map(|l| l.trim_end_matches('.').to_string()).collect::<Vec<_>>()
     };
-    let host = ask(&["-x", ip]).first().map(|h| clean(h.trim_end_matches(".local"))).unwrap_or_default();
+    let host = ask(&["-x", ip]).first().map(|h| clean(h.trim_end_matches(".local"))).filter(|h| !matches!(h.to_lowercase().as_str(), "none" | "localhost" | "unknown")).unwrap_or_default();
     let mut s: Vec<String> = ask(&["_services._dns-sd._udp.local", "PTR"]).iter().filter_map(|l| l.strip_prefix('_')?.split('.').next().map(clean)).collect();
     s.sort();
     s.dedup();

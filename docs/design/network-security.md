@@ -18,7 +18,7 @@ administrator rights. It finds the network by itself: nobody types a router's na
 | Devices, and what each says it is | The system's neighbour list, then Bonjour asked of each device | Every minute; names every ten |
 | Delay, loss, name lookups | Ping to the router and to `AMUX_NETWORK_PING_TARGET`, one lookup | Every minute |
 | Traffic by program and by the worker it ran for | `nettop`, with the pane and tool host map worker metrics use | Every minute, on a Mac |
-| Open services, firewall, router, Tailscale | `lsof` or `ss`, the system firewall, four router ports, `tailscale status` | Every ten minutes |
+| Open services, firewall, router, Tailscale | `netstat` or `ss`, the system firewall, four router ports, `tailscale status` | Every ten minutes |
 | Known flaws | The report `scripts/security-watch.py` already writes | Every ten minutes |
 
 The slower reads wait while the machine is overloaded. `AMUX_NETWORK_SENSE_SECS=0` stops the sensor.
