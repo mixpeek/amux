@@ -876,6 +876,8 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-hook-version-marker.sh
+      - name: every macOS framework name has its stand-in for the Linux build
+        run: python3 scripts/test-mac-stubs.py
       - name: the status report reads a conversation from its end
         run: python3 scripts/test-hook-report-tail.py
       - name: pre-commit refuses a migration number that is already taken
