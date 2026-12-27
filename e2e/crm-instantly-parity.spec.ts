@@ -81,7 +81,7 @@ test('people loaded with their own copy are approved once for every step, and a 
     if (await close.count()) await close.click();
   }
   await crmView(page, 'Campaigns');
-  await page.locator('#crm-q').fill(R);
+  await page.locator('#as-crm').fill(R);
   await page.locator('#crm-list .crm-row', { hasText: 'Assets ' + R }).click();
   const rec = page.locator('#crm-drawer .cx-drawer');
   await expect(rec.locator('.cx-dhead .crm-name')).toHaveText('Assets ' + R);

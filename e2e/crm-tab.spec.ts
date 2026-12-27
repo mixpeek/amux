@@ -108,7 +108,7 @@ test('a person is added, graded, linked to a company with lookalikes, a deal and
 
   // A follow-up due today shows under Follow-ups.
   await crmView(page, 'People');
-  await page.locator('#crm-q').fill(person);
+  await page.locator('#as-crm').fill(person);
   await page.locator('#crm-list .crm-row', { hasText: person }).click();
   const today = await page.evaluate(() => (window as any)._crmToday());
   await drawer.locator('#crm-ix-type').selectOption('call');
@@ -117,7 +117,7 @@ test('a person is added, graded, linked to a company with lookalikes, a deal and
   await drawer.locator('button', { hasText: 'Log it' }).click();
   await expect(drawer.locator('.crm-ix', { hasText: 'Intro call, wants a demo' })).toBeVisible();
   await page.locator('#crm-drawer .cx-x').click();
-  await page.locator('#crm-q').fill('');
+  await page.locator('#as-crm').fill('');
   await crmView(page, 'Follow-ups');
   await expect(page.locator('#crm-list .crm-row', { hasText: person })).toBeVisible();
 
@@ -162,7 +162,7 @@ test('a long list comes 200 at a time, and Show more brings the next page', asyn
     const h = (window as any)._authHeaders({ 'Content-Type': 'application/json' });
     for (let i = 0; i < 205; i++) await fetch('/api/crm/contacts', { method: 'POST', headers: h, body: JSON.stringify({ name: 'Page ' + r + ' ' + i }) });
   }, R);
-  await page.locator('#crm-q').fill('Page ' + R);
+  await page.locator('#as-crm').fill('Page ' + R);
   await expect(page.locator('#crm-list .crm-row')).toHaveCount(200);
   await page.locator('.crm-more').click();
   await expect(page.locator('#crm-list .crm-row')).toHaveCount(205);
@@ -173,7 +173,7 @@ test('a long list comes 200 at a time, and Show more brings the next page', asyn
 test('a refresh from elsewhere does not rebuild a field being typed in', async ({ page }) => {
   const R = Math.random().toString(36).slice(2, 7);
   await openCrm(page);
-  await page.locator('#crm-q').fill(R);   // this test's own rows, whatever else is in the CRM
+  await page.locator('#as-crm').fill(R);   // this test's own rows, whatever else is in the CRM
   const made = await api(page, 'POST', '/contacts', { name: 'Typing ' + R, email: `typing.${R}@example.com` });
   await page.evaluate(id => (window as any)._crmOpen('person', id), made.body.id);
   const notes = page.locator('#crm-drawer textarea[aria-label="Why this grade"]');
@@ -232,7 +232,7 @@ test('a worker plans a touch, the owner approves it, the worker records it done,
   expect((await asWorker('POST', '/touches/' + t.body.id + '/done', { result: 'sent', result_url: 'https://www.linkedin.com/messaging/' })).status).toBe(200);
   // A watched careers page: the first check records, the second reports what is new.
   await crmView(page, 'People');
-  await page.locator('#crm-q').fill('Agent Target ' + R);
+  await page.locator('#as-crm').fill('Agent Target ' + R);
   await page.locator('#crm-list .crm-row', { hasText: 'Agent Target ' + R }).click();
   const drawer = page.locator('#crm-drawer .cx-drawer');
   await drawer.locator('#crm-ch-kind').selectOption('careers');
@@ -330,7 +330,7 @@ test('a sequence mixes online and offline steps: step 1 drafted from a template,
   await asWorker('PATCH', '/touches/' + letter.id, { body: 'Handwritten card with the amux sticker ' + R });
   await api(page, 'POST', '/touches/' + letter.id + '/approve');
   await crmView(page, 'People');
-  await page.locator('#crm-q').fill('Seq Target ' + R);
+  await page.locator('#as-crm').fill('Seq Target ' + R);
   await page.locator('#crm-list .crm-row', { hasText: 'Seq Target ' + R }).click();
   const drawer = page.locator('#crm-drawer .cx-drawer');
   const lc = drawer.locator('.crm-touch', { hasText: 'amux sticker ' + R });
@@ -355,7 +355,7 @@ test('on a phone the CRM has one row of controls and the list fills the screen',
   const list = await page.locator('#crm-list').boundingBox();
   const vh = page.viewportSize()!.height;
   expect(bar!.height, 'one row').toBeLessThanOrEqual(64);
-  for (const sel of ['#crm-q', '#crm-chips', '.crm-new']) {
+  for (const sel of ['#as-crm', '#crm-chips', '.crm-new']) {
     const b = await page.locator(sel).boundingBox();
     expect(b!.y + b!.height / 2, sel + ' sits in the one bar').toBeGreaterThan(bar!.y);
     expect(b!.y + b!.height / 2, sel + ' sits in the one bar').toBeLessThan(bar!.y + bar!.height);
@@ -484,7 +484,7 @@ test('outbound review: a draft is read with its brief and checks, edited, approv
 
     // Activity: the approval is an event a worker can subscribe to; tapping it opens Nina.
     await crmView(page, 'Activity');
-    await page.locator('#crm-q').fill(W);   // this run's worker: repeats share one server
+    await page.locator('#as-crm').fill(W);   // this run's worker: repeats share one server
     const ev = page.locator('#crm-list .crm-act', { hasText: 'crm.touch.approved' }).filter({ hasText: 'Nina Park' });
     await expect(ev.first()).toContainText(W + ' does it');
     await ev.first().click();
@@ -594,13 +594,13 @@ test('closing: a reply read as interested, a booking to demo, won only with its 
 
   // The person's timeline shows what the reply meant.
   await crmView(page, 'People');
-  await page.locator('#crm-q').fill('Nina Close ' + R);
+  await page.locator('#as-crm').fill('Nina Close ' + R);
   await page.locator('#crm-list .crm-row', { hasText: 'Nina Close ' + R }).click();
   await expect(page.locator('#crm-drawer .crm-ix', { hasText: 'tell me more ' + R }).locator('.cx-pill')).toHaveText('interested');
   await page.locator('#crm-drawer [aria-label="Close"]').first().click();
 
   // The funnel: this cohort's one person at every step, and the contract value signed.
-  await page.locator('#crm-q').fill('');
+  await page.locator('#as-crm').fill('');
   await crmView(page, 'Funnel');
   await page.locator('#crm-chips .cx-filter', { hasText: 'By cohort' }).click();
   const card = page.locator('#crm-list .crm-funnel[data-key="cohort-' + R + '"]');
@@ -701,16 +701,16 @@ test('a campaign is made in the tab, gathers its sequences, fills its app into d
   // The list rolls it up, and the Funnel groups by campaign.
   if (phone) await page.locator('#crm-drawer [aria-label="Close"]').first().click();
   await crmView(page, 'Campaigns');
-  await page.locator('#crm-q').fill(R);
+  await page.locator('#as-crm').fill(R);
   await expect(page.locator('#crm-list .crm-row', { hasText: 'IP check ' + R })).toContainText('2 sequences · 1 enrolled');
-  await page.locator('#crm-q').fill('');
+  await page.locator('#as-crm').fill('');
   await crmView(page, 'Funnel');
   await expect(page.locator('#crm-chips .cx-filter.on', { hasText: 'By campaign' })).toBeVisible();
   await expect(page.locator('#crm-list .crm-funnel[data-key="' + camp.id + '"] .crm-step[data-step="enrolled"] .crm-step-n')).toHaveText('1');
 
   // Paused: nobody new goes in.
   await crmView(page, 'Campaigns');
-  await page.locator('#crm-q').fill(R);
+  await page.locator('#as-crm').fill(R);
   await page.locator('#crm-list .crm-row', { hasText: 'IP check ' + R }).click();
   await page.locator('#crm-drawer #crmf-cstatus').selectOption('paused');
   await expect.poll(async () => (await api(page, 'GET', '/campaigns/' + camp.id)).body.status).toBe('paused');
@@ -810,7 +810,7 @@ test('a change made before the live stream opened shows once it opens', async ({
   await openCrm(page);
   // The search has answered, so nothing else is about to load this list.
   const searched = page.waitForResponse(r => r.url().includes('/api/crm/contacts?') && r.url().includes('q=' + R));
-  await page.locator('#crm-q').fill(R);
+  await page.locator('#as-crm').fill(R);
   await searched;
   await expect(page.locator('#crm-list .crm-row')).toHaveCount(0);
   await api(page, 'POST', '/contacts', { name: 'Early ' + R, email: `early.${R}@example.com` });

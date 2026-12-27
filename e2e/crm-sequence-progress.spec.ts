@@ -48,7 +48,7 @@ test('a sequence shows each person by step with per-step totals, and opens and c
 
   await page.locator('#tab-crm').click();
   await crmView(page, 'Sequences');
-  await page.locator('#crm-q').fill(R);
+  await page.locator('#as-crm').fill(R);
   await page.locator('#crm-list .crm-row', { hasText: 'Progress ' + R }).click();
   const rec = page.locator('#crm-drawer .cx-drawer');
   await rec.locator('.crm-stabs button', { hasText: 'Results' }).click();

@@ -192,10 +192,10 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     expect((await anon.get(new URL(askedLink.path, base()).toString())).status()).toBe(200);
 
     // Search filters pages, apps and files.
-    await page.locator('#pages-search').fill(`files ${tag}`);
+    await page.locator('#as-pages').fill(`files ${tag}`);
     await expect(files).toBeVisible();
     await expect(pub).toBeHidden();
-    await page.locator('#pages-search').fill('');
+    await page.locator('#as-pages').fill('');
     await expect(pub).toBeVisible();
 
     // One row of controls per entry on a phone; cards fit the screen.

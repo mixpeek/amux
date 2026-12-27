@@ -124,7 +124,7 @@ test('every CRM section fits and reads cleanly at every width, in both themes, w
         const q = v === 'sequences' || v === 'deals' || v === 'funnel' ? '' : R;
         // _crm is a top-level const: reachable from page script, not from window.
         await page.evaluate(`_crmClose(); _crm.q = ${JSON.stringify(q)}; _crmSet('view', ${JSON.stringify(v === 'touch' ? 'people' : v)})`);
-        const input = page.locator('#crm-q');
+        const input = page.locator('#as-crm');
         await input.evaluate((el: HTMLInputElement, val) => { el.value = val; }, q);
         await expect(page.locator('#crm-list .crm-row, #crm-list .crm-act, #crm-list .crm-funnel').first()).toBeVisible({ timeout: 15_000 });
         await page.waitForTimeout(300);
