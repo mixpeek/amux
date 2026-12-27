@@ -116,7 +116,7 @@ class Gcp:
     """A machine of its own for one step: no address, no service account, and Google deletes it at its time limit."""
     can = {"image"}
     start_guess, free = 120, False
-    MACHINE = {"xs": "e2-standard-2", "s": "e2-standard-2", "m": "e2-standard-4", "hm": "e2-highmem-4", "l": "e2-standard-8", "xl": "e2-standard-16", "2xl": "e2-standard-32"}
+    MACHINE = {"xs": "e2-standard-2", "s": "e2-standard-2", "m": "e2-standard-4", "hm": "e2-highmem-4", "l": "e2-standard-8", "lm": "e2-highmem-8", "xl": "e2-standard-16", "2xl": "e2-standard-32"}
 
     def __init__(self, B):
         self.B, self.g = B, B.Gcloud()

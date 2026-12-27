@@ -646,7 +646,8 @@ def main(argv, B):
     o = sub.add_parser("pool")
     o.add_argument("--image", default="land-warm")
     o.add_argument("--place", default="modal")
-    o.add_argument("--size", default="l")
+    # Two compiles of amux-server at once hold 37 GB: with 32 GB a check that takes minutes ran for over half an hour (2026-12-27).
+    o.add_argument("--size", default="lm")
     o.add_argument("--max", type=int, default=4)
     o.add_argument("--usd-day", type=float, default=10.0)
     o.add_argument("--dry-run", action="store_true")
@@ -657,7 +658,7 @@ def main(argv, B):
     r.add_argument("--image", required=True)
     r.add_argument("--count", type=int, default=1)
     r.add_argument("--place", default="modal")
-    r.add_argument("--size", default="l")
+    r.add_argument("--size", default="lm")
     r.add_argument("--ttl", default="60m")
     r.add_argument("--idle", type=int, default=300, metavar="SECONDS", help="end when no check came in this long")
     cut = argv.index("--") if "--" in argv else len(argv)

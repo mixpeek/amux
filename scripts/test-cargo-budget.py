@@ -197,6 +197,12 @@ class CargoBudgetTests(unittest.TestCase):
                     p.kill(); p.wait(); p.stdout.close()
                 self.assertTrue(low <= got <= high, '%d MB of its own beside a 200 MB file read as %d' % (mb, got))
 
+    def test_a_kernel_that_gives_only_rss_is_never_read_as_no_memory(self):
+        linux = ['Name:\trustc\n', 'VmRSS:\t  900 kB\n', 'RssAnon:\t  500 kB\n', 'RssFile:\t  390 kB\n', 'RssShmem:\t   10 kB\n']
+        self.assertEqual(budget.held(linux), 510 * 1024)
+        self.assertEqual(budget.held(['Name:\trustc\n', 'VmRSS:\t  900 kB\n']), 900 * 1024)
+        self.assertEqual(budget.held(['Name:\tkthreadd\n']), 0)
+
     def test_a_cap_below_the_sweep_floor_rises_to_it_instead_of_refusing_forever(self):
         # 6 stems x 3 kept copies x 64K: nothing for the sweep to take, ~1.1M on disk.
         self.make_test_binaries(6, 3, 64)

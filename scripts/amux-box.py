@@ -1105,7 +1105,7 @@ def instance(g, st):
     return g.json(["compute", "instances", "describe", st["id"], f"--zone={st['zone']}"])
 
 
-MODAL_SIZES = {"xs": (1, 2048), "s": (2, 4096), "m": (4, 16384), "hm": (4, 32768), "l": (8, 32768), "xl": (16, 65536), "2xl": (32, 131072)}
+MODAL_SIZES = {"xs": (1, 2048), "s": (2, 4096), "m": (4, 16384), "hm": (4, 32768), "l": (8, 32768), "lm": (8, 65536), "xl": (16, 65536), "2xl": (32, 131072)}
 
 
 # Modal's list prices, read from modal.com/pricing on 2026-12-26: Sandbox CPU and memory by the hour, and GPUs at

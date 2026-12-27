@@ -69,6 +69,14 @@ def positive(name, default):
     return value
 
 
+def held(status):
+    """The bytes one process holds that the kernel cannot drop, from its /proc status lines. gVisor (a Modal box)
+    gives VmRSS alone. Reading that as nothing held let a build fill its 32 GB and stand still for half an hour
+    (2026-12-27), so there the whole RSS counts: too much, never nothing."""
+    kb = {l.split(':')[0]: int(l.split()[1]) for l in status if l.startswith(('RssAnon:', 'RssShmem:', 'VmRSS:'))}
+    return 1024 * (kb['RssAnon'] + kb.get('RssShmem', 0) if 'RssAnon' in kb else kb.get('VmRSS', 0))
+
+
 def group_anon(pgid):
     """The group's memory the kernel cannot drop: anonymous and shared pages, from /proc.
 
@@ -87,7 +95,7 @@ def group_anon(pgid):
             if pgrp != pgid:
                 continue
             with open('/proc/%s/status' % d) as f:
-                total += sum(int(l.split()[1]) * 1024 for l in f if l.startswith(('RssAnon:', 'RssShmem:')))
+                total += held(f)
         except (OSError, ValueError, IndexError):
             continue
     if not rows:
