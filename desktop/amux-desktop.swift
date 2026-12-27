@@ -775,7 +775,16 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 return
             }
             if (d?["op"] as? String) == "bringToFront" {
-                if let w = self.window { w.makeKeyAndOrderFront(nil) }
+                // A page in a split pane keeps its own window, ordered out and
+                // empty; ordering that one front showed a blank new window
+                // after every ⌘K pick made from a pane (owner, 2026-12-27).
+                // The window on screen is the root host's.
+                let root = rootHost
+                if root !== self, let g = paneHost?.grid, let id = g.id(of: self) { g.select(self, in: id); g.focus(id) }
+                if let w = root.window, w.isVisible || w.isMiniaturized {
+                    if w.isMiniaturized { w.deminiaturize(nil) }
+                    w.makeKeyAndOrderFront(nil)
+                }
                 return
             }
             // ⌘K asks which places the other tabs and panes show, to mark

@@ -3470,7 +3470,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="field-group">
       <label class="field-label" style="display:flex;align-items:center;gap:var(--space-1-5);cursor:pointer;">
-        <input type="checkbox" id="create-isolated" checked onchange="_toggleIsolated(this.checked)" style="width:auto;margin:0;">
+        <input type="checkbox" id="create-isolated" onchange="_toggleIsolated(this.checked)" style="width:auto;margin:0;">
         Isolated <span class="field-optional">(no amux harness &mdash; runs alone)</span>
       </label>
       <div id="create-isolated-info" style="display:none;margin-top:var(--space-1-5);font-size:var(--fs-base);color:var(--dim);background:color-mix(in srgb, var(--orange) 8%, transparent);border-radius:var(--radius-md);padding:var(--space-2) var(--space-2-5);line-height:1.5;">

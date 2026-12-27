@@ -37,11 +37,9 @@ test('answers become a brief and open the New worker plan flow with it', async (
   });
   allowUnusedRoute(page, /\/api\/sessions$/);   // the hand-off plans first, so nothing is created here
 
-  // Opened from New worker's Guided tab, the way someone stuck on the prompt finds it.
-  await page.evaluate(() => openCreate());
-  await page.locator('#create-overlay [data-nw-tab="guide"]').click();
+  // Opened from search ("New workflow (guided)"); New worker no longer has a Guided tab.
+  await page.evaluate(() => openWorkflowWizard());
   await expect(page.locator('#wfw-overlay')).toHaveClass(/active/);
-  await expect(page.locator('#create-overlay')).not.toHaveClass(/active/);
   await expect(page.locator('#wfw-progress')).toHaveText('Step 1 of 13');
 
   // The outcome is the one question that cannot be skipped.

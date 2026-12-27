@@ -1,5 +1,6 @@
-// Owner, 2026-12-25: "for the new worker button it should be 3 tabs at the top":
-// Describe, Guided and Manual. All three dialogs carry one tab row.
+// Owner, 2026-12-25: "for the new worker button it should be 3 tabs at the top";
+// 2026-12-27: "remove guided it should jst be describe and manual". Describe and
+// Manual carry one tab row; the guided wizard, opened from search, shows it too.
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 
@@ -18,12 +19,12 @@ async function openFromMenu(page: Page) {
   await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
 }
 
-test('New worker has Describe, Guided and Manual tabs, and switching keeps what was typed', async ({ page }) => {
+test('New worker has Describe and Manual tabs, and switching keeps what was typed', async ({ page }) => {
   await boot(page);
   await openFromMenu(page);
   await expect(page.locator('#outcome-text')).toBeVisible();
   await expect(tab(page, PLAN, 'plan')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator(`${PLAN} [role="tab"]`)).toHaveText(['Describe', 'Guided', 'Manual']);
+  await expect(page.locator(`${PLAN} [role="tab"]`)).toHaveText(['Describe', 'Manual']);
   await page.locator('#outcome-text').fill('Fix the login page');
   const planRow = (await tab(page, PLAN, 'form').boundingBox())!;
   await page.screenshot({ path: test.info().outputPath('tab-plan.png') });
@@ -52,14 +53,15 @@ test('New worker has Describe, Guided and Manual tabs, and switching keeps what 
 
   // Every form field survives a look at the other tab; the text goes along.
   await page.locator('#create-name').fill('login-fix');
-  await page.locator('#create-isolated').uncheck();
+  await expect(page.locator('#create-isolated'), 'not isolated by default').not.toBeChecked();
+  await page.locator('#create-isolated').check();
   await page.locator('#create-prompt').fill('Fix the login page on phones');
   await tab(page, FORM, 'plan').click();
   await expect(page.locator('#outcome-text')).toHaveValue('Fix the login page on phones');
   await expect(page.locator(FORM)).toHaveCount(0);
   await tab(page, PLAN, 'form').click();
   await expect(page.locator('#create-name')).toHaveValue('login-fix');
-  await expect(page.locator('#create-isolated')).not.toBeChecked();
+  await expect(page.locator('#create-isolated')).toBeChecked();
 });
 
 test('the + menu opens the tab picked last, and a closed form starts fresh', async ({ page }) => {
@@ -147,42 +149,24 @@ test('text cleared in one tab stays cleared in the other, and an untouched form 
   await expect(page.locator('#outcome-text')).toHaveValue('Keep me');
 });
 
-test('Guided is the same dialog: one tab row, and its first answer is the same text', async ({ page }) => {
+test('the guided wizard, opened from search, hands its text to Describe and Manual', async ({ page }) => {
   await boot(page);
-  await openFromMenu(page);
-  await page.locator('#outcome-text').fill('Match payments to invoices');
-  const planRow = (await tab(page, PLAN, 'guide').boundingBox())!;
-  await tab(page, PLAN, 'guide').click();
+  await page.evaluate(() => (window as any).openWorkflowWizard());
   await expect(page.locator(GUIDE)).toBeVisible();
-  await expect(page.locator(PLAN)).toHaveCount(0);
-  await expect(page.locator(`${GUIDE} h3`)).toHaveText('New worker');
-  await expect(tab(page, GUIDE, 'guide')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#wfw-answer')).toHaveValue('Match payments to invoices');
-  const guideRow = (await tab(page, GUIDE, 'guide').boundingBox())!;
-  if (page.viewportSize()!.width > 600) {
-    expect(Math.abs(guideRow.y - planRow.y), 'the tab row stays put').toBeLessThan(4);
-    expect(Math.abs(guideRow.x - planRow.x)).toBeLessThan(4);
-  }
-  await page.screenshot({ path: test.info().outputPath('tab-guided.png') });
-
-  // Edited here, it reaches Manual; and Manual's other fields survive a look at Guided.
+  await expect(page.locator(`${GUIDE} [role="tab"]`)).toHaveText(['Describe', 'Manual']);
   await page.locator('#wfw-answer').fill('Match payments weekly');
   await tab(page, GUIDE, 'form').click();
   await expect(page.locator('#create-prompt')).toHaveValue('Match payments weekly');
-  await page.locator('#create-name').fill('payments');
-  await tab(page, FORM, 'guide').click();
-  await expect(page.locator('#wfw-answer')).toHaveValue('Match payments weekly');
-  await tab(page, GUIDE, 'plan').click();
+  await tab(page, FORM, 'plan').click();
   await expect(page.locator('#outcome-text')).toHaveValue('Match payments weekly');
-  await expect(page.locator(GUIDE)).toHaveCount(0);
-  await tab(page, PLAN, 'form').click();
-  await expect(page.locator('#create-name')).toHaveValue('payments');
+});
 
-  // Picked last, the + menu opens it.
-  await tab(page, FORM, 'guide').click();
-  await page.locator(`${GUIDE} .edit-actions .btn`, { hasText: 'Cancel' }).click();
+test('a stale Guided pick opens Describe from the + menu', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_new_worker_tab', 'guide'));
+  await boot(page);
   await openFromMenu(page);
-  await expect(page.locator(GUIDE)).toBeVisible();
+  await expect(page.locator('#outcome-text')).toBeVisible();
+  await expect(page.locator(GUIDE)).toHaveCount(0);
 });
 
 test('a brief planned from Guided is not replaced by its first answer, nor a draft by an empty one', async ({ page }) => {
@@ -196,8 +180,4 @@ test('a brief planned from Guided is not replaced by its first answer, nor a dra
     (window as any).openWorkflowWizard(); (window as any)._wfwCreateWorker();
   });
   await expect(page.locator('#outcome-text')).toHaveValue(/# Workflow[\s\S]*Short answer/);
-  await tab(page, PLAN, 'guide').click();
-  await expect(page.locator('#wfw-answer')).toHaveValue('Short answer');
-  await tab(page, GUIDE, 'plan').click();
-  await expect(page.locator('#outcome-text')).toHaveValue(/# Workflow/);
 });

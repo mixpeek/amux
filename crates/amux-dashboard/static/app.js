@@ -15695,15 +15695,16 @@ function _outcomeClearForm() {
   t?.focus();
   showToast('Cleared');
 }
-// ── New worker's three tabs (owner, 2026-12-25: "it should be 3 tabs at the top") ──
-// Three ways to make a worker, three dialogs under one title and one tab row:
+// ── New worker's tabs (owner, 2026-12-25: "it should be 3 tabs at the top";
+// 2026-12-27: "remove guided it should jst be describe and manual") ──
+// Two ways to make a worker, two dialogs under one title and one tab row:
 //   Describe  say what you want, review the plan        openOutcome
-//   Guided    answer one plain question at a time       openWorkflowWizard
 //   Manual    start from scratch and set every option   openCreate
 // The + menu opens the tab last picked on this device, Describe at first.
+// The guided wizard (openWorkflowWizard) still opens from search; it shows
+// these two tabs so it can hand its text to either.
 const _NW_TAB_KEY = 'amux_new_worker_tab';
 const _NW_TABS = [['plan', 'Describe', 'Say what you want and review the plan'],
-                  ['guide', 'Guided', 'Answer a few plain questions'],
                   ['form', 'Manual', 'Start from scratch and set every option']];
 let _nwFormKept = false;   // the form was left through its tab: show it as it was
 let _nwFormLinked = false; // the form was reached through its tab, so an empty prompt is a cleared one
@@ -15717,7 +15718,7 @@ function _nwTabsHtml(on) {
 }
 function openNewWorker() {
   const last = localStorage.getItem(_NW_TAB_KEY);
-  return last === 'form' ? openCreate() : last === 'guide' ? openWorkflowWizard() : openOutcome();
+  return last === 'form' ? openCreate() : openOutcome();
 }
 // Switch tabs. The description, Guided's first answer and the form's prompt are
 // one text, so it goes along; every other field waits in its own tab.
@@ -54629,9 +54630,9 @@ function openCreate() {
   const _grokBtn0 = document.getElementById('create-provider-grok');
   if (_grokBtn0) _grokBtn0.classList.remove('selected');
   const _iso0 = document.getElementById('create-isolated');
-  // Isolated by default (owner, 2026-10-09: "when creating a new worker make
-  // isolated checked by default"); untick it for a harness-driven worker.
-  if (_iso0) { _iso0.checked = true; _toggleIsolated(true); }
+  // Not isolated by default (owner, 2026-12-27: "isolatred should be not
+  // clicked by default"; reverses 2026-10-09). Tick it for a lone worker.
+  if (_iso0) { _iso0.checked = false; _toggleIsolated(false); }
   const _ollamaBtn0 = document.getElementById('create-provider-ollama');
   if (_ollamaBtn0) _ollamaBtn0.classList.remove('selected');
   const _museBtn0 = document.getElementById('create-provider-muse');
