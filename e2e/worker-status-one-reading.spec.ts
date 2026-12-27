@@ -25,7 +25,7 @@ test('the card badge, the filter group and the board predicates agree on every s
     // Controls: ordinary states keep their reading.
     { state: { status: 'active' }, group: 'working', label: 'working' },
     { state: { status: 'waiting', waiting_reason: 'owner' }, group: 'needs_you', label: '' },
-    { state: { status: 'waiting', waiting_reason: 'rate_limit' }, group: 'working', label: 'usage limit' },
+    { state: { status: 'waiting', waiting_reason: 'rate_limit' }, group: 'working', label: 'usage limit', cls: 'rate-limited' },
     { state: { status: 'blocked', waiting_reason: 'permission_prompt' }, group: 'needs_you', label: 'permission' },
     { state: { status: 'idle' }, group: 'idle', label: 'idle' },
     { state: { status: 'rate_limited' }, group: 'working', label: 'usage limit' },
@@ -34,7 +34,8 @@ test('the card badge, the filter group and the board predicates agree on every s
     { state: { status: 'idle', work: true, work_ended_at: 1 }, group: 'done', label: 'done' },
     { state: { status: 'idle', work: true, work_ended_at: 1, landing: 1 }, group: 'working', label: 'landing' },
     { state: { status: '', running: false, work: true, last_activity: 1 }, group: 'done', label: 'done · closed' },
-    { state: { status: '', running: false, start_failure: { at: 1, message: 'no memory' } }, group: 'needs_you', label: 'start failed' },
+    { state: { status: '', running: false, start_failure: { at: 1, message: 'no memory' } }, group: 'needs_you', label: 'start failed', cls: 'blocked' },
+    { state: { status: '', running: false, work: true, last_activity: 1, start_error: 'tmux timed out' }, group: 'needs_you', label: 'did not start', cls: 'blocked' },
   ];
   for (const c of cases) {
     const w = { ...base, ...c.state };
@@ -47,12 +48,14 @@ test('the card badge, the filter group and the board predicates agree on every s
         filterKey: win._sessStatusKey(w),
         attr: document.querySelector('#cards .card[data-session="one-reading"]')?.getAttribute('data-worker-status'),
         badge: win._workerExecutionBadge(w, {}, { inspect: false }).replace(/<[^>]*>/g, ' '),
+        cls: (/status-badge ([\w-]+)/.exec(win._workerExecutionBadge(w, {}, { inspect: false })) || [])[1],
       };
     }, w);
     expect(got.group, JSON.stringify(c.state)).toBe(c.group);
     expect(got.filterKey, 'the filter reads the same group').toBe(c.group);
     if (c.label) expect(got.badge, JSON.stringify(c.state)).toContain(c.label);
     if (c.not) expect(got.badge).not.toContain(c.not);
+    if ((c as any).cls) expect(got.cls, 'the colour says what the words say').toBe((c as any).cls);
     // Paused workers live in the paused section and scratch workers in Home, not in the card list.
     if ((c.state as any).lifecycle || (c.state as any).work) continue;
     expect(got.attr, 'the card carries the same group').toBe(c.group);

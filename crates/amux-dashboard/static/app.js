@@ -10409,9 +10409,9 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   else if (k === 'stopped') badge = s.start_failure || s.idle_stopped_at
     ? '<button type="button" class="status-badge ' + (s.start_failure ? 'blocked' : 'idle') + '" title="' + esc(_stoppedWhy(s)) + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">'
       + (s.start_failure ? 'needs you · start failed' : _workerState(s) + (s.idle_stop_reason === 'memory_pressure' ? ' · closed, low memory' : ' · closed')) + ' ▾</button>'
-    : '<span class="status-badge idle">' + (s.start_error ? 'needs you · did not start' : _workerState(s) + ' · closed') + '</span>';
+    : '<span class="status-badge ' + (_workerState(s) === 'needs_you' ? 'blocked' : 'idle') + '">' + (_workerState(s) === 'needs_you' ? 'needs you · did not start' : _workerState(s) + ' · closed') + '</span>';
   else if (k === 'needs_input') badge = _needsInputBadge(s);
-  else if (k === 'waiting') badge = '<span class="status-badge waiting"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';
+  else if (k === 'waiting') badge = '<span class="status-badge ' + (_workerState(s) === 'working' ? 'rate-limited' : 'waiting') + '"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';
   else if (k === 'error') badge = '<button type="button" class="status-badge blocked" title="' + esc(s.error_detail || s.state_detail || 'Worker failed; inspect the terminal for the provider error') + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">needs you · error ' + _icon('chevron-down') + '</button>';
   // ONE PILL FOR ONE STATE (owner, 2026-12-22: backend's header read "Working
   // · agents · Ca", three pills with the last cut off). Live subagents are part
@@ -33583,7 +33583,7 @@ function _atStatusBadge(s) {
   const b = (cls, txt, extra) =>
     `<span class="status-badge ${cls}" style="margin-right:var(--space-1-5);"${extra || ''}>${txt}</span>`;
   if (k === 'needs_input') return b('needs-input', esc(_waitingLabel(s)));
-  if (k === 'waiting') return b('waiting', esc(_waitingLabel(s)), _waitingTitle(s));
+  if (k === 'waiting') return b(state === 'working' ? 'rate-limited' : 'waiting', esc(_waitingLabel(s)), _waitingTitle(s));
   if (k === 'rate_limited') return b('rate-limited', 'working · usage limit');
   if (k === 'api_error') return b('rate-limited', 'needs you · API ' + esc(s.api_error_code || '5xx'));
   if (state === 'working') return b('active', 'working') + _atAgentsChip(s);

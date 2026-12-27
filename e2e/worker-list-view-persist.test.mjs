@@ -40,7 +40,9 @@ const mem = () => {
 };
 const listViewBody = () => {
   const i = src.indexOf("const _LIST_VIEW_KEY");
-  return src.slice(i, src.indexOf('_restoreListView();', i));
+  // The states a saved filter may name, and what they were called before.
+  const states = src.slice(src.indexOf('const _WORKER_STATES = ['), src.indexOf('function _workerState('));
+  return states + src.slice(i, src.indexOf('_restoreListView();', i));
 };
 const makePage = (localStorage, search = '', sessionStorage = mem()) => {
   const on = {};
@@ -82,7 +84,7 @@ test('a new page beside an open one starts clean, and each page keeps its own ac
   const b = makePage(local);
   b._restoreListView();
   assert.deepEqual(b.get(), { activeTag: '', hidden: [], statuses: [], searchQuery: '' }, 'the new tab is free and open');
-  b.set({ statuses: ['stopped'], q: 'beta' });
+  b.set({ statuses: ['idle'], q: 'beta' });
   b._saveListView();
   // A reloads (same sessionStorage): its own view, not B's later one.
   a.close();
@@ -112,7 +114,7 @@ test('a tab of the in-page tab bar keeps its own list view and leaves the page\'
   tab._restoreListView();
   assert.deepEqual(tab.get().statuses, [], 'a new tab starts clean');
   assert.equal(tab.get().searchQuery, '');
-  tab.set({ statuses: ['stopped'], q: 'beta' });
+  tab.set({ statuses: ['idle'], q: 'beta' });
   tab._saveListView();
 
   const pageAgain = makePage(local, '', session);
@@ -120,7 +122,7 @@ test('a tab of the in-page tab bar keeps its own list view and leaves the page\'
   assert.deepEqual([pageAgain.get().statuses, pageAgain.get().searchQuery], [['working'], 'alpha'], 'the page keeps its own view');
   const tabAgain = makePage(local, '?_tab=2', session);
   tabAgain._restoreListView();
-  assert.deepEqual([tabAgain.get().statuses, tabAgain.get().searchQuery], [['stopped'], 'beta'], 'the tab is rebuilt on its own view');
+  assert.deepEqual([tabAgain.get().statuses, tabAgain.get().searchQuery], [['idle'], 'beta'], 'the tab is rebuilt on its own view');
   const otherTab = makePage(local, '?_tab=3', session);
   otherTab._restoreListView();
   assert.deepEqual([otherTab.get().statuses, otherTab.get().searchQuery], [[], ''], 'another tab does not see it');
