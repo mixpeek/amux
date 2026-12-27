@@ -10,6 +10,13 @@ fn lane(name: &str) -> HeaderMap {
     h
 }
 
+/// What the server marks a request with once its owner bearer was checked.
+fn owner() -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(crate::api::human_proof::OWNER_PROOF_HEADER, HeaderValue::from_static("1"));
+    h
+}
+
 fn uri() -> Uri {
     "/api/pipelines/runs".parse().unwrap()
 }
@@ -106,7 +113,7 @@ async fn a_month_end_closes_only_on_evidence_and_on_a_yes_for_this_version() {
     // Only a person answers, and a no comes back to the worker.
     assert_eq!(yes(&st, lane("books"), &id, json!({"stage": "approved", "yes": true})).await.0, StatusCode::FORBIDDEN);
     assert_eq!(says(&st, "books", &id, json!({"stage": "approved", "kind": "passed"})).await.0, StatusCode::CONFLICT);
-    let (_, v) = yes(&st, HeaderMap::new(), &id, json!({"stage": "approved", "yes": false, "say": "where is the parking income?"})).await;
+    let (_, v) = yes(&st, owner(), &id, json!({"stage": "approved", "yes": false, "say": "where is the parking income?"})).await;
     assert_eq!((v["health"].clone(), v["text"].clone(), v["needs_worker"].clone()), (json!("failed"), json!("Approved failed: where is the parking income?"), json!(true)));
 
     // The new workbook goes round again. An email from before it does not count for it.
@@ -117,9 +124,9 @@ async fn a_month_end_closes_only_on_evidence_and_on_a_yes_for_this_version() {
     assert_eq!(states(&v), ["passed", "passed", "ready", "todo", "todo"], "{v}");
     ledger_mail("boss@acme.example", "books", "m4").await;
     assert_eq!(look(&st, tmp.path(), &id).await["at"], 3);
-    let (code, v) = yes(&st, HeaderMap::new(), &id, json!({"stage": "approved", "yes": true, "version": "an-old-one"})).await;
+    let (code, v) = yes(&st, owner(), &id, json!({"stage": "approved", "yes": true, "version": "an-old-one"})).await;
     assert_eq!(code, StatusCode::CONFLICT, "a page that is out of date cannot approve what its reader never saw: {v}");
-    assert_eq!(yes(&st, HeaderMap::new(), &id, json!({"stage": "approved", "yes": true, "version": version})).await.0, StatusCode::OK);
+    assert_eq!(yes(&st, owner(), &id, json!({"stage": "approved", "yes": true, "version": version})).await.0, StatusCode::OK);
 
     // Changed after the yes.
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -129,7 +136,7 @@ async fn a_month_end_closes_only_on_evidence_and_on_a_yes_for_this_version() {
     let version = v["stages"][0]["version"].as_str().unwrap().to_string();
     ledger_mail("boss@acme.example", "books", "m5").await;
     look(&st, tmp.path(), &id).await;
-    yes(&st, HeaderMap::new(), &id, json!({"stage": "approved", "yes": true, "version": version})).await;
+    yes(&st, owner(), &id, json!({"stage": "approved", "yes": true, "version": version})).await;
     std::fs::write(desk.join("posted"), "ok").unwrap();
     let v = look(&st, tmp.path(), &id).await;
     assert_eq!((v["done"].clone(), v["closed_why"].clone(), v["text"].clone()), (json!(true), json!("done"), json!("All done")), "{v}");
@@ -235,6 +242,27 @@ async fn asked_to_look_now_it_looks_now_and_only_for_who_may_ask() {
     assert_eq!(ask("other").await.0, StatusCode::FORBIDDEN);
     assert_eq!(ask("books").await.1["done"], true, "somebody knew it had changed");
     assert_eq!(ask("books").await.0, StatusCode::OK, "asking again about finished work is harmless");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_leaves_its_name_off_is_nobody() {
+    let (_tmp, st, _g) = home();
+    let plan = json!({"title": "x", "stages": [{"id": "ok", "name": "OK", "check": {"by": "approve", "who": "the owner"}}]});
+    let (_, v) = set_out(&st, "books", plan.clone()).await;
+    let id = v["id"].as_str().unwrap().to_string();
+    // This server has no owner credential at all, where anybody without a header used to be the owner.
+    assert!(st.auth_token.is_none());
+    for h in [HeaderMap::new(), lane("books")] {
+        assert_eq!(yes(&st, h, &id, json!({"stage": "ok", "yes": true})).await.0, StatusCode::FORBIDDEN);
+    }
+    let mut b = plan;
+    b["worker"] = json!("other");
+    assert_eq!(body(make(State(st.clone()), HeaderMap::new(), uri(), Json(b.clone())).await).await.0, StatusCode::FORBIDDEN, "nor sets work out for another");
+    assert_eq!(body(change(State(st.clone()), HeaderMap::new(), uri(), Path(id.clone()), Json(json!({"stop": "x"}))).await).await.0, StatusCode::FORBIDDEN, "nor ends it");
+    assert_eq!(body(make(State(st.clone()), owner(), uri(), Json(b)).await).await.0, StatusCode::CREATED);
+    let (code, v) = yes(&st, owner(), &id, json!({"stage": "ok", "yes": true})).await;
+    assert_eq!((code, v["done"].as_bool()), (StatusCode::OK, Some(true)));
+    assert!(v["stages"][0]["who"] == crate::api::auth::OWNER_TOKEN_ACTOR, "the record names what was proven: {v}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -26,6 +26,10 @@ Nothing here is special to accounting, and nothing in amux knows what a month-en
 
 - **Ways a step can be checked:** code runs a test; a file, sheet or record holds what it should; someone outside answers; a named
   person approves; a time passes; a number in Analytics moves; or a worker judges it, which is marked as a judgment.
+- **A person is proven, never assumed.** A yes needs the owner's sign-in on that request, and the record names it. A caller with no name is
+  nobody, also on a server with no owner sign-in set up, where nothing can be approved.
+- **A required step is never a judgment.** It closes on evidence or a person. A required rollout with too few people to say waits for a person.
+- **A flag a person changes during a rollout is theirs.** That pipeline does not take it back, on this try or a later one.
 - **An approval is for one version.** If the workbook changes after the boss says yes, that step opens again (A19).
 - **An outside answer is a message, never a command.** A reply is matched by its sender and thread. A worker may read what it means, and
   where money or a signature follows, a person confirms it.

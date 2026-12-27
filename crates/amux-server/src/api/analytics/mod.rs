@@ -89,8 +89,12 @@ pub(crate) fn share_flag(c: &Connection, project: &str, key: &str, percent: u8, 
     let Some((id, body)) = old else { return Ok(Err(format!("{project} has no flag {key}"))) };
     let was: Value = serde_json::from_str(&body).unwrap_or_default();
     let mut b = was.clone();
+    // Somebody changed it by hand while this run had it. Off is an answer too, and it is not taken back on the next try.
+    if b["taken_from"] == run {
+        return Ok(Err(format!("the flag {key} was changed by hand during this release, so the release leaves it alone now")));
+    }
     if b["on"] == true && b["pipeline"] != run {
-        return Ok(Err(format!("a person turned the flag {key} on, so only a person can change it")));
+        return Ok(Err(format!("the flag {key} was already on, so a release may not change it")));
     }
     if b["on"] != true && percent == 0 {
         return Ok(Ok(p));
@@ -101,6 +105,7 @@ pub(crate) fn share_flag(c: &Connection, project: &str, key: &str, percent: u8, 
     b["pipeline"] = json!(run);
     if b != was {
         c.execute("UPDATE saved SET body=?2, updated=?3 WHERE id=?1", params![id, b.to_string(), now_ms()])?;
+        seen_change(c, &p, "flag", &was, &b, &format!("pipeline {run}"))?;
     }
     Ok(Ok(p))
 }
@@ -625,25 +630,41 @@ async fn save_new(Extension(db): Extension<Db>, h: HeaderMap, AxPath(p): AxPath<
         if s.kind == "flag" && same_flag(c, &p, &id, &s.body)? {
             return Ok(Err(No::bad("flag", "Another flag already has that key.")));
         }
-        c.execute("INSERT INTO saved(id,project,kind,updated,body) VALUES(?1,?2,?3,?4,?5)", params![id, p, s.kind, now_ms(), s.body.to_string()])?;
-        seen_change(c, &p, &s.kind, &Value::Null, &s.body, &by)?;
-        Ok(Ok(Json(json!({"id": id, "body": s.body}))))
+        let body = if s.kind == "flag" { owned(s.body, &Value::Null) } else { s.body };
+        c.execute("INSERT INTO saved(id,project,kind,updated,body) VALUES(?1,?2,?3,?4,?5)", params![id, p, s.kind, now_ms(), body.to_string()])?;
+        seen_change(c, &p, &s.kind, &Value::Null, &body, &by)?;
+        Ok(Ok(Json(json!({"id": id, "body": body}))))
     })).await?
+}
+/// Whose flag it is, is this server's to say and never the request's: a save ends a pipeline's hold on it, and the run that
+/// had it may not take it again (`share_flag`).
+fn owned(mut body: Value, was: &Value) -> Value {
+    if let Some(b) = body.as_object_mut() {
+        b.remove("pipeline");
+        b.remove("taken_from");
+        if let Some(run) = was["pipeline"].as_str().or(was["taken_from"].as_str()) {
+            tracing::info!(run, flag = was["key"].as_str().unwrap_or(""), measured = true, n_considered = 1, verdict = "pipeline_flag_taken_back", "a flag a pipeline shared out was changed by hand and is no longer the pipeline's");
+            b.insert("taken_from".into(), json!(run));
+        }
+    }
+    body
 }
 async fn save_old(Extension(db): Extension<Db>, h: HeaderMap, AxPath((p, id)): AxPath<(String, String)>, Json(s): Json<SaveIn>) -> Res<Json<Value>> {
     let by = worker(&h).unwrap_or_else(|| "a person".into());
     blocking(move || db.write(|c| {
         let old = c.query_row("SELECT kind,body FROM saved WHERE id=?1 AND project=?2", params![id, p], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
         let Some((kind, was)) = old else { return Ok(Err(No::gone("That was deleted."))) };
+        let was: Value = serde_json::from_str(&was).unwrap_or_default();
         if let Err(e) = check(&kind, &s.body) {
             return Ok(Err(e));
         }
         if kind == "flag" && same_flag(c, &p, &id, &s.body)? {
             return Ok(Err(No::bad("flag", "Another flag already has that key.")));
         }
-        c.execute("UPDATE saved SET body=?3, updated=?4 WHERE id=?1 AND project=?2", params![id, p, s.body.to_string(), now_ms()])?;
-        seen_change(c, &p, &kind, &serde_json::from_str(&was).unwrap_or_default(), &s.body, &by)?;
-        Ok(Ok(Json(json!({"id": id, "body": s.body}))))
+        let body = if kind == "flag" { owned(s.body, &was) } else { s.body };
+        c.execute("UPDATE saved SET body=?3, updated=?4 WHERE id=?1 AND project=?2", params![id, p, body.to_string(), now_ms()])?;
+        seen_change(c, &p, &kind, &was, &body, &by)?;
+        Ok(Ok(Json(json!({"id": id, "body": body}))))
     })).await?
 }
 async fn drop_saved(Extension(db): Extension<Db>, h: HeaderMap, AxPath((p, id)): AxPath<(String, String)>) -> Res<Json<Value>> {

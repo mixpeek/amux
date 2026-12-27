@@ -111,22 +111,41 @@ fn at_path(dir: &Path, p: &str) -> PathBuf {
     }
 }
 
+/// A file as its worker may see it. One inside a customer boundary has it opened as `take_copy` opens one, never through a
+/// link, and what is read is what was opened, so a file swapped after the look says nothing.
+fn opened(home: &Path, worker: &str, sealed: bool, p: &Path) -> Option<std::fs::File> {
+    if sealed {
+        return crate::api::customer_isolation::open_named(home, worker, &p.to_string_lossy()).ok();
+    }
+    // Asked first: opening a pipe nobody writes to would wait for ever.
+    std::fs::metadata(p).ok().filter(|m| m.is_file())?;
+    std::fs::File::open(p).ok()
+}
+
 /// A file's version: a hash of its bytes, read again only when its time or size changed.
-fn version_of(p: &Path) -> Option<String> {
+fn version_of(p: &Path, f: &mut std::fs::File) -> Option<String> {
     type Seen = HashMap<PathBuf, (std::time::SystemTime, u64, String)>;
     static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
-    let m = std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() > 0 && m.len() <= FILE_MAX)?;
+    let m = f.metadata().ok().filter(|m| m.is_file() && m.len() > 0 && m.len() <= FILE_MAX)?;
     let (t, n) = (m.modified().ok()?, m.len());
     if let Some((_, _, v)) = SEEN.lock().ok()?.get(p).filter(|(st, sn, _)| (*st, *sn) == (t, n)) {
         return Some(v.clone());
     }
-    let v = hex::encode(Sha256::digest(std::fs::read(p).ok()?))[..16].to_string();
+    let v = hex::encode(Sha256::digest(all_of(f)?))[..16].to_string();
     SEEN.lock().ok()?.insert(p.to_path_buf(), (t, n, v.clone()));
     Some(v)
 }
 
-fn holds(p: &Path, text: &str) -> bool {
-    std::fs::read(p).is_ok_and(|b| text.is_empty() || b.windows(text.len()).any(|w| w == text.as_bytes()))
+fn all_of(f: &mut std::fs::File) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut b = vec![];
+    f.seek(SeekFrom::Start(0)).ok()?;
+    f.take(FILE_MAX + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= FILE_MAX).then_some(b)
+}
+
+fn holds(f: &mut std::fs::File, text: &str) -> bool {
+    text.is_empty() || all_of(f).is_some_and(|b| b.windows(text.len()).any(|w| w == text.as_bytes()))
 }
 
 /// What there is to say about this run now.
@@ -137,14 +156,15 @@ async fn look(app: &AppState, home: &Path, run: &Run) -> Vec<Event> {
     let mut code: Option<Vec<Event>> = None;
     // A worker inside a customer boundary learns nothing here of a file it cannot see from there.
     let sealed = crate::api::customer_isolation::sealed(home, &run.worker);
-    let hidden = |p: &Path| sealed && !crate::api::customer_isolation::visible(home, &run.worker, &p.to_string_lossy());
+    let open = |p: &Path| opened(home, &run.worker, sealed, p);
     for (stage, s) in run.plan.stages.iter().zip(&now.stages) {
         if s.state == St::Todo || s.state == St::Skipped {
             continue;
         }
         if s.state == St::Passed {
             if let Check::File { path, .. } = &stage.check {
-                if let Some(v) = version_of(&at_path(&dir, path)).filter(|v| Some(v) != s.version.as_ref() && !hidden(&at_path(&dir, path))) {
+                let p = at_path(&dir, path);
+                if let Some(v) = open(&p).and_then(|mut f| version_of(&p, &mut f)).filter(|v| Some(v) != s.version.as_ref()) {
                     out.push(Event { version: Some(v), say: "the file changed".into(), ..amux(&stage.id, Kind::Changed) });
                 }
             }
@@ -154,7 +174,7 @@ async fn look(app: &AppState, home: &Path, run: &Run) -> Vec<Event> {
         match &stage.check {
             Check::File { path, has } => {
                 let p = at_path(&dir, path);
-                if let Some(v) = version_of(&p).filter(|_| !hidden(&p) && holds(&p, has.as_deref().unwrap_or(""))) {
+                if let Some(v) = open(&p).and_then(|mut f| version_of(&p, &mut f).filter(|_| holds(&mut f, has.as_deref().unwrap_or("")))) {
                     out.push(Event { version: Some(v), ..amux(&stage.id, Kind::Passed) });
                 }
             }

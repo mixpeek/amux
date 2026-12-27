@@ -211,6 +211,10 @@ impl Plan {
                     out.push(format!("stage {} needs {n}, which is not a stage before it", s.id));
                 }
             }
+            // Its worker could pass it on its own word, which is no gate.
+            if s.required && s.check == Check::Judge {
+                out.push(format!("stage {}: a required stage needs evidence or a person, not a judgment", s.id));
+            }
             match &s.check {
                 Check::Command { run } if run.trim().is_empty() => out.push(format!("stage {}: its command is empty", s.id)),
                 Check::Event { event, .. } if event.trim().is_empty() => out.push(format!("stage {}: it names no event", s.id)),
@@ -453,7 +457,9 @@ fn apply(plan: &Plan, now: &mut Standing, e: &Event) -> Result<(), String> {
     }
     match e.kind {
         // The numbers were too few to decide and it was handed to the worker: then its word counts, as a judgment.
-        Kind::Passed if e.by == Source::Worker && matches!(stage.check, Check::Rollout { .. }) && matches!(now.stages[i].wait, Some(Wait::Worker { .. })) => {}
+        // A required one is handed to a person, and only theirs does.
+        Kind::Passed if e.by == Source::Worker && !stage.required && matches!(stage.check, Check::Rollout { .. }) && matches!(now.stages[i].wait, Some(Wait::Worker { .. })) => {}
+        Kind::Passed if e.by == Source::Person && now.stages[i].started_at.is_some() && matches!(stage.check, Check::Rollout { .. }) && now.stages[i].wait.is_some() => {}
         Kind::Passed | Kind::Skipped if !stage.check.may_pass(e.by) => {
             return Err(match (&stage.check, e.by) {
                 (Check::Approve { who, .. }, _) => format!("{} is {who}'s to approve", stage.name),
@@ -846,6 +852,8 @@ mod tests {
         }
         assert!(Plan { title: "x".into(), stages: vec![] }.problems()[0].contains("no stages"));
         assert!(!Plan { title: "x".into(), stages: vec![st("Bad Id", Role::Make, Check::Judge)] }.problems().is_empty());
+        let word = |required| Plan { title: "x".into(), stages: vec![Stage { required, ..st("ok", Role::Make, Check::Judge) }] }.problems();
+        assert!(word(false).is_empty() && word(true)[0].contains("not a judgment"), "a required stage is never the worker's own word");
     }
 
     #[test]

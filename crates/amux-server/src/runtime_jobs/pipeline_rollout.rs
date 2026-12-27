@@ -107,7 +107,8 @@ pub(crate) fn look(db: &analytics::Db, run: &str, worker: &str, stage: &Stage, s
                 return Some(say(Kind::Passed, words(&n)));
             }
             let short = if n.new_broken.is_none() { "this page sends no errors, so nothing says it works".to_string() } else { format!("too few to say, {} of {people}", n.new_people) };
-            news(Event { wait: Some(Wait::Worker { who: worker.into() }), ..say(Kind::Waiting, format!("{short}: {}", words(&n))) })
+            let wait = if stage.required { Wait::Person { who: "the owner".into() } } else { Wait::Worker { who: worker.into() } };
+            news(Event { wait: Some(wait), ..say(Kind::Waiting, format!("{short}: {}", words(&n))) })
         }
         _ => None,
     }
@@ -191,7 +192,7 @@ mod tests {
         let on = |b: Value| db.write(|c| c.execute("UPDATE saved SET body=?1 WHERE id='f'", [b.to_string()])).unwrap();
         on(json!({"key": "hero", "on": true, "groups": [{"filters": [], "percent": 50}]}));
         let e = look(&db, "run-1", "w", &stage(50), &at(State::Ready, now()), true).unwrap();
-        assert!(e.kind == Kind::Failed && e.say.contains("only a person can change it"), "{}", e.say);
+        assert!(e.kind == Kind::Failed && e.say.contains("was already on"), "{}", e.say);
         look(&db, "run-1", "w", &stage(50), &at(State::Failed, now()), true);
         assert_eq!(flag(&db), (true, 50.0), "and a failed stage does not turn it off either");
         on(json!({"key": "hero", "on": false}));
@@ -201,6 +202,28 @@ mod tests {
         let e = look(&db, "run-2", "w", &stage(50), &at(State::Ready, now()), true).unwrap();
         assert!(e.kind == Kind::Failed, "another release has it");
         assert!(look(&db, "run-1", "w", &Stage { check: Check::Rollout { project: "nope".into(), flag: "hero".into(), percent: 10, hold_s: 5, people: 1, errors_max: 1 }, ..stage(5) }, &at(State::Ready, now()), true).unwrap().say.contains("no project nope"));
+    }
+
+    #[test]
+    fn a_required_release_with_too_few_people_waits_for_a_person() {
+        use amux_core::pipeline::{fold, Plan};
+        let (_t, db) = world();
+        let t = now() - 100;
+        let st = |required| Stage { required, ..stage(50) };
+        look(&db, "run-1", "w", &st(true), &at(State::Ready, t), true);
+        did(&db, "new1", "$pageview", json!(true), t + 1);
+        for (required, by, passes) in [(true, Source::Worker, false), (true, Source::Person, true), (false, Source::Worker, true)] {
+            let e = look(&db, "run-1", "w", &st(required), &at(State::Running, t), true).unwrap();
+            assert_eq!(matches!(e.wait, Some(Wait::Person { .. })), required, "{}", e.say);
+            let plan = Plan { title: "x".into(), stages: vec![st(required)] };
+            let mut all = vec![Event { at: t, ..event("canary", Kind::Started, Source::Amux, "amux") }, e];
+            all.push(event("canary", Kind::Passed, by, "x"));
+            // The server numbers the try as it takes an event (`take`).
+            all.iter_mut().for_each(|e| e.attempt = 1);
+            let end = fold(&plan, t, &all);
+            assert_eq!(end.stages[0].state == State::Passed, passes, "required {required}, {by:?}: {:?}", end.refused);
+            assert_eq!(end.refused.len(), usize::from(!passes), "only the word that may not close it is refused: {:?}", end.refused);
+        }
     }
 
     #[test]

@@ -833,13 +833,27 @@ const COPY_MAX: u64 = 64 * 1024 * 1024;
 /// later get these bytes: the worker cannot change them, and a link it made leads nowhere (security, 2026-12-26: a link named
 /// report.pdf had the server read its database for a worker).
 pub fn take_copy(home: &Path, lane: &str, raw: &str) -> Result<PathBuf, String> {
+    let (p, path) = named_by(home, lane, raw)?;
+    // Beside the home's other folders and not in a hidden one: what is offered from there may be shown.
+    copy_for(&p, &path, &user_home().join("amux-sent").join(safe_name(lane)))
+}
+
+/// The same file opened to be looked at and not kept: in a folder `lane` was given, and never through a link.
+pub fn open_named(home: &Path, lane: &str, raw: &str) -> Result<std::fs::File, String> {
+    let (p, path) = named_by(home, lane, raw)?;
+    if !seen(&p, &path) {
+        return Err("it is not in a folder this worker has".into());
+    }
+    open_plainly(&p, &path)
+}
+
+fn named_by(home: &Path, lane: &str, raw: &str) -> Result<(Plan, PathBuf), String> {
     let work = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR")
         .map(|d| expand(&user_home(), d.trim().trim_matches('"')));
     let p = work.and_then(|w| plan(home, lane, &w)).ok_or("this worker has no folder of its own")?;
-    // Beside the home's other folders and not in a hidden one: what is offered from there may be shown.
     let raw = raw.trim();
     let named = raw.strip_prefix("~/").map(|rest| user_home().join(rest)).unwrap_or_else(|| PathBuf::from(raw));
-    copy_for(&p, &as_written(&named), &user_home().join("amux-sent").join(safe_name(lane)))
+    Ok((p, as_written(&named)))
 }
 
 /// `p` with `.` and `..` folded and nothing looked up. `capabilities::normalize` follows links on the way, so a link in the
@@ -1604,6 +1618,24 @@ mod tests {
             let said = copy_for(&p, &as_written(&at), &sent).unwrap_err();
             assert!(said.contains(why), "{}: {said}", at.display());
         }
+    }
+
+    /// The same for a file that is only looked at, asked the way the pipelines' watch asks.
+    #[test]
+    fn a_file_a_worker_names_to_be_read_is_never_read_through_a_link() {
+        use std::io::Read;
+        let f = setup();
+        let (hd, home) = (std::fs::canonicalize(&f.hd).unwrap(), std::fs::canonicalize(&f.home).unwrap());
+        let own = hd.join("customers/contoso");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(home.join("sessions/contoso.env"), format!("CC_DIR={}\nCC_TAGS=acme\n", own.display())).unwrap();
+        std::fs::write(home.join("amux.db"), "the server's").unwrap();
+        std::fs::write(own.join("ok.txt"), "its own").unwrap();
+        std::os::unix::fs::symlink(home.join("amux.db"), own.join("link.txt")).unwrap();
+        let read = |p: &Path| open_named(&home, "contoso", &p.to_string_lossy()).map(|mut f| { let mut s = String::new(); f.read_to_string(&mut s).unwrap(); s });
+        assert_eq!(read(&own.join("ok.txt")).as_deref(), Ok("its own"));
+        assert!(read(&own.join("link.txt")).unwrap_err().contains("link"));
+        assert!(read(&home.join("amux.db")).is_err());
     }
 
     #[test]

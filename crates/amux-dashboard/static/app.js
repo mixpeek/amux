@@ -16755,7 +16755,7 @@ function _pipeRunHtml(run) {
       const mine = !run.closed && (x.check.by === 'approve' || x.check.by === 'judge') && ['ready', 'waiting'].includes(x.state), of = x.check.of ? made(x.check.of) : '';
       const time = [x.waited_s > 60 ? 'waited ' + _pipeSecs(x.waited_s) : '', x.ran_s != null ? 'ran ' + _pipeSecs(x.ran_s) : '', x.attempt > 1 ? 'try ' + x.attempt : '', x.place || ''].filter(Boolean).join(' · ');
       return '<li data-state="' + esc(x.state) + '"' + (i === run.at ? ' aria-current="step"' : '') + '><div class="pipe-run-line"><b>' + esc(x.name) + '</b><span>' + esc(_PIPE_STATE[x.state] || '') + '</span></div>'
-        + '<div class="ui-help">Done when ' + esc(_pipeCheckText(x.check)) + (x.judged && x.state === 'passed' ? '. Judged by ' + esc(x.who || 'the worker') : '') + (time ? '. ' + esc(time) : '') + '</div>'
+        + '<div class="ui-help">Done when ' + esc(_pipeCheckText(x.check)) + (x.judged && x.state === 'passed' ? '. Judged by ' + esc(x.who === 'owner-token' ? 'the owner' : x.who || 'the worker') : '') + (time ? '. ' + esc(time) : '') + '</div>'
         + (x.say ? '<div class="pipe-run-say">' + esc(x.say) + '</div>' : '')
         + (mine && x.check.by === 'approve' ? '<div class="pipe-run-ask"><button type="button" class="btn primary" data-run="' + esc(run.id) + '" data-stage="' + esc(x.id) + '" data-version="' + esc(of) + '" onclick="_pipeRunDecide(this,true)">Approve</button>'
           + '<button type="button" class="btn" data-run="' + esc(run.id) + '" data-stage="' + esc(x.id) + '" onclick="_pipeRunDecide(this,false)">Decline</button></div>' : '') + '</li>';

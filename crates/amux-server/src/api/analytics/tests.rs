@@ -224,6 +224,29 @@ async fn events_arrive_with_a_key_and_nothing_reads_back() {
     assert_eq!(call(&app, "POST", &path, w, ask("SELECT 1 n")).await.1["rows"], json!([[1]]));
 }
 
+/// Security, 2026-12-27: a person turned a release's flag off and the next look turned it on again.
+#[tokio::test]
+async fn a_flag_a_person_changes_during_a_release_stays_theirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = routes(dir.path().into()).with_state(test_state());
+    let (_, r) = call(&app, "POST", "/api/analytics", P, Some(json!({"name": "Site", "tz": "UTC"}))).await;
+    let id = r["project"]["id"].as_str().unwrap().to_string();
+    let off = json!({"key": "hero", "on": false, "groups": [{"percent": 10, "filters": []}], "pipeline": "run-9"});
+    let (_, r) = call(&app, "POST", &format!("/api/analytics/{id}/saved"), P, Some(json!({"kind": "flag", "body": off}))).await;
+    assert!(r["body"]["pipeline"].is_null(), "a request cannot say which release has a flag");
+    let at = format!("/api/analytics/{id}/saved/{}", r["id"].as_str().unwrap());
+    let db = Db::new(dir.path());
+    let share = |run: &str| db.write(|c| share_flag(c, "Site", "hero", 10, run)).unwrap();
+    assert!(share("run-1").is_ok() && share("run-1").is_ok());
+    let mut body = off;
+    body["pipeline"] = json!("run-1");
+    for _ in 0..2 {
+        assert_eq!(call(&app, "PUT", &at, P, Some(json!({"kind": "flag", "body": body}))).await.0, StatusCode::OK);
+        assert!(share("run-1").unwrap_err().contains("changed by hand"), "off is an answer, on every later try too");
+    }
+    assert!(share("run-2").is_ok(), "another release may still use a flag that is off");
+}
+
 #[test]
 fn a_site_is_a_name_and_only_its_own_pages_are_on_it() {
     use sites::{host_of, refuses, same_site};

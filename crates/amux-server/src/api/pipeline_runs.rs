@@ -353,10 +353,8 @@ async fn make(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json(
     let (worker, by) = match worker_origin(&headers) {
         Some(w) => (w.clone(), w),
         None => {
-            if let Err(r) = owner_only(&state, &headers, &uri, "pipeline_not_owner", "set out a pipeline for a worker") {
-                return *r;
-            }
-            (body["worker"].as_str().unwrap_or("").trim().to_string(), "owner".into())
+            let by = match owner_proven(&state, &headers, &uri, "pipeline_not_owner", "set out a pipeline for a worker") { Ok(b) => b, Err(r) => return *r };
+            (body["worker"].as_str().unwrap_or("").trim().to_string(), by)
         }
     };
     if worker.is_empty() || !super::session_verbs::env_path(&worker).exists() {
@@ -460,11 +458,25 @@ pub(crate) async fn close_quiet(store: &SharedStore, run: &Run, days: i64) {
 }
 
 /// The worker whose run it is, or the owner.
+/// The owner, proven on this request, by the name the audit records. `owner_only` alone would take a caller with no worker
+/// header for the owner on a server that has no owner credential; here such a server can approve nothing (security, 2026-12-27).
+fn owner_proven(state: &AppState, headers: &HeaderMap, uri: &Uri, verdict: &'static str, what: &str) -> Result<String, Box<Response>> {
+    use super::human_proof::{check, refusal, Proven, Verdict};
+    owner_only(state, headers, uri, verdict, what)?;
+    match check(headers, verdict) {
+        Verdict::Proven(p @ Proven::Owner) => Ok(p.actor()),
+        got => {
+            tracing::warn!(what, ?got, measured = true, n_considered = 1, verdict, "nobody proved to be the owner, so it was refused");
+            Err(Box::new(refusal(verdict)))
+        }
+    }
+}
+
 fn may_change(state: &AppState, headers: &HeaderMap, uri: &Uri, run: &Run) -> Result<String, Box<Response>> {
     match worker_origin(headers) {
         Some(w) if w == run.worker => Ok(w),
         Some(_) => Err(Box::new(refuse(StatusCode::FORBIDDEN, format!("this is {}'s work", run.worker)))),
-        None => owner_only(state, headers, uri, "pipeline_not_owner", "change another's pipeline").map(|_| "owner".into()),
+        None => owner_proven(state, headers, uri, "pipeline_not_owner", "change another's pipeline"),
     }
 }
 
@@ -574,17 +586,15 @@ async fn check(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Path
 /// A person's yes or no. A yes is for the version there is when they press it, sent back so a page that is
 /// out of date cannot approve what its reader never saw.
 async fn decide(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
-    if let Err(r) = owner_only(&state, &headers, &uri, "pipeline_not_a_person", "answer for a person") {
-        return *r;
-    }
+    let who = match owner_proven(&state, &headers, &uri, "pipeline_not_a_person", "answer for a person") { Ok(w) => w, Err(r) => return *r };
     let run = match found(&state, &id).await { Ok(r) => r, Err(r) => return *r };
     let stage = body["stage"].as_str().unwrap_or("");
     let Some(i) = run.plan.index(stage) else { return refuse(StatusCode::NOT_FOUND, "there is no such stage") };
-    if !matches!(run.plan.stages[i].check, Check::Approve { .. } | Check::Judge) {
+    if !matches!(run.plan.stages[i].check, Check::Approve { .. } | Check::Judge | Check::Rollout { .. }) {
         return refuse(StatusCode::CONFLICT, format!("{} is not a person's to answer", run.plan.stages[i].name));
     }
     let Some(yes) = body["yes"].as_bool() else { return refuse(StatusCode::UNPROCESSABLE_ENTITY, "send yes: true or false") };
-    let mut e = event(stage, if yes { Kind::Passed } else { Kind::Failed }, Source::Person, "owner");
+    let mut e = event(stage, if yes { Kind::Passed } else { Kind::Failed }, Source::Person, &who);
     e.say = text(&body["say"], 400);
     e.version = body["version"].as_str().map(str::to_string);
     answer(take(&state.store, &id, e).await)
