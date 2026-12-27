@@ -45,8 +45,8 @@ fn app_state(home: &Path) -> Value {
     let why = match (&runner_res, in_use) {
         (Err(e), _) => format!("the runner could not be installed: {e}"),
         (Ok(_), true) => "workers started from now on run as Amux".to_string(),
-        (Ok(_), false) if std::env::var(mac_app::SWITCH).is_ok_and(|v| v.trim() == "0") =>
-            format!("{} is 0, so workers run as amux-tool-runner", mac_app::SWITCH),
+        (Ok(_), false) if std::env::var(mac_app::MAC_APP_KEY).is_ok_and(|v| v.trim() == "0") =>
+            format!("{} is 0, so workers run as amux-tool-runner", mac_app::MAC_APP_KEY),
         (Ok(_), false) => "Amux.app could not be built (see verdict=mac_app_bundle_failed in the server log), so workers run as amux-tool-runner".to_string(),
     };
     json!({

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 pub const BUNDLE_ID: &str = "com.amux.workers";
 pub const NAME: &str = "Amux";
-pub const SWITCH: &str = "AMUX_MAC_APP_BUNDLE";
+pub const MAC_APP_KEY: &str = "AMUX_MAC_APP_BUNDLE";
 /// Raise this when the Info.plist or the layout changes.
 const FORMAT: u32 = 1;
 const PROGRAM: &str = "amux-tool-runner";
@@ -71,7 +71,7 @@ fn source_key(runner: &Path) -> Option<String> {
 }
 
 fn disabled_by_switch() -> bool {
-    std::env::var(SWITCH).is_ok_and(|v| matches!(v.trim(), "0" | "false" | "off" | "no"))
+    std::env::var(MAC_APP_KEY).is_ok_and(|v| matches!(v.trim(), "0" | "false" | "off" | "no"))
 }
 
 /// The program terminals and tool hosts should run: the bundle's copy of
@@ -83,7 +83,7 @@ pub fn program_for(home: &Path, runner: &Path) -> Option<PathBuf> {
     // A cargo test's binary is not the fleet's, and signing it would touch the
     // keychain from a test. `AMUX_MAC_APP_BUNDLE=1` asks for it anyway.
     let exe = std::env::current_exe().ok()?;
-    let explicit = std::env::var(SWITCH).is_ok_and(|v| v.trim() == "1");
+    let explicit = std::env::var(MAC_APP_KEY).is_ok_and(|v| v.trim() == "1");
     if !explicit && exe.components().any(|c| c.as_os_str() == "deps") {
         return None;
     }
