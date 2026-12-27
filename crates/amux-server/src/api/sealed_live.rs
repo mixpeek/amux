@@ -20,6 +20,8 @@ pub(crate) struct Seen {
     own_net: bool,
     /// The NAME of a key it holds. Never the value.
     key: Option<&'static str>,
+    /// Whether the filter on system calls (sealed_calls.rs) is on it.
+    filtered: bool,
 }
 
 /// The worker a process belongs to and the key it holds, from its environment. Values are looked at for the name alone.
@@ -36,11 +38,21 @@ fn who(environ: &[u8]) -> Option<(String, Option<&'static str>)> {
     lane.map(|l| (l, key))
 }
 
+/// The kernel's word on the filter. True as well for the two programs that are there before it is put on: bwrap, and the
+/// forwarder of sealed_net.rs.
+fn filtered(status: &str, exe: &str, first_argument: &str) -> bool {
+    status.lines().any(|l| l.strip_prefix("Seccomp:").is_some_and(|v| v.trim() == "2")) || exe == "bwrap" || (exe.starts_with("amux-server") && first_argument.starts_with("sealed-net"))
+}
+
 /// What a new worker would have and this one does not.
 fn lacks(s: &Seen, network: bool, relay: bool) -> Vec<&'static str> {
     let mut v = vec![];
     if network && !s.own_net {
         v.push("a network of its own");
+    }
+    // It is put on by what enters that network, so a server that wants the one has the other.
+    if network && !s.filtered {
+        v.push("the filter on system calls");
     }
     if relay && s.key.is_some() {
         v.push("the model relay in place of a key");
@@ -63,11 +75,15 @@ fn seen() -> Option<Vec<Seen>> {
             continue;
         }
         if let Some((lane, key)) = std::fs::read(d.path().join("environ")).ok().and_then(|e| who(&e)) {
+            let text = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default();
+            let exe = std::fs::read_link(d.path().join("exe")).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+            let filtered = filtered(&text("status"), &exe, text("cmdline").split('\0').nth(1).unwrap_or_default());
             all.push(Seen {
                 pid,
                 lane,
                 own_net: n != net,
                 key,
+                filtered,
             });
         }
     }
@@ -151,6 +167,7 @@ mod tests {
             lane: "desk".into(),
             own_net,
             key,
+            filtered: true,
         };
         let (old, new) = (s(false, Some("ANTHROPIC_API_KEY")), s(true, None));
         assert_eq!(lacks(&old, true, true).len(), 2);
@@ -158,6 +175,16 @@ mod tests {
         assert_eq!(lacks(&s(false, None), true, true), ["a network of its own"]);
         assert_eq!(lacks(&s(true, Some("OPENAI_API_KEY")), true, true), ["the model relay in place of a key"]);
         assert!(lacks(&old, false, false).is_empty(), "a server that wants neither ends nobody");
+    }
+
+    #[test]
+    fn a_worker_from_before_the_filter_is_ended_and_what_makes_the_sandbox_is_not_taken_for_one() {
+        let (on, off) = ("Name:\tclaude\nSeccomp:\t2\nSeccomp_filters:\t1\n", "Name:\tclaude\nSeccomp:\t0\nSeccomp_filters:\t0\n");
+        assert!(filtered(on, "claude", "--model") && !filtered(off, "claude", "--model"));
+        assert!(filtered(off, "bwrap", "--die-with-parent") && filtered(off, "amux-server-rs (deleted)", "sealed-net-forward"));
+        assert!(!filtered(off, "amux-server-rs", "serve") && !filtered(off, "bash", "sealed-net-forward"));
+        let old = Seen { pid: 1, lane: "desk".into(), own_net: true, key: None, filtered: false };
+        assert_eq!(lacks(&old, true, true), ["the filter on system calls"]);
     }
 
     #[test]

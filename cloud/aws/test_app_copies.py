@@ -9,6 +9,15 @@ M = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(M)
 
 
+def bare(folder):
+    """No view of its own: the tests of what is copied run anywhere."""
+    return []
+
+
+def bwrap_works():
+    return bool(shutil.which("bwrap")) and subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
+
+
 class Copies(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp()
@@ -34,7 +43,7 @@ class Copies(unittest.TestCase):
         os.symlink("/etc", M.PAGES + "/linked")
         os.makedirs(M.PAGES + "/linked-db")
         os.symlink("/etc/passwd", M.PAGES + "/linked-db/page.db")
-        self.assertEqual(M.take([]), 0)
+        self.assertEqual(M.take([], bare), 0)
         c = json.loads(M.config("r", "b", "i-1"))
         self.assertEqual([d["path"][len(self.t):] for d in c["dbs"]], ["/.amux/amux.db", "/taken/board.db", "/taken/desk.db"])
         self.assertEqual([d["replicas"][0]["path"] for d in c["dbs"]], ["db/i-1", "db/i-1.apps/board", "db/i-1.apps/desk"])
@@ -48,14 +57,14 @@ class Copies(unittest.TestCase):
 
     def test_the_copy_follows_the_app_and_is_written_only_when_something_changed(self):
         self.app("board", 3)
-        M.take([])
+        M.take([], bare)
         self.assertEqual(self.rows("board"), 3)
         size = lambda: os.stat(M.TAKEN + "/board.db").st_mtime_ns
         before = size()
-        M.take([])
+        M.take([], bare)
         self.assertEqual(size(), before)
         self.app("board", 2)
-        M.take([])
+        M.take([], bare)
         self.assertEqual(self.rows("board"), 5)
         c = sqlite3.connect(M.TAKEN + "/board.db")
         self.addCleanup(c.close)
@@ -64,14 +73,29 @@ class Copies(unittest.TestCase):
     def test_a_link_put_there_after_the_look_gives_root_nothing(self):
         """What the reader's user cannot read stays unread, since root never opens the path."""
         self.app("board", 1)
-        M.take([])
+        M.take([], bare)
         os.remove(M.PAGES + "/board/page.db")
         with open(self.t + "/roots", "w") as f:
             f.write("not for them")
         os.symlink(self.t + "/roots", M.PAGES + "/board/page.db")
-        why = M.take_one("board", [])   # the name was looked at before the link was there
+        why = M.take_one("board", [], bare)   # the name was looked at before the link was there
         self.assertTrue(why.startswith("not read"), why)
         self.assertEqual(self.rows("board"), 1)
+
+    def test_the_reader_sees_one_apps_folder_and_nothing_of_amuxs(self):
+        v = M.only("/home/amux/.amux/pages/board")
+        self.assertEqual([v[i + 1] for i, x in enumerate(v) if x in ("--bind", "--ro-bind")], ["/usr", "/home/amux/.amux/pages/board"])
+        self.assertIn("--unshare-all", v)
+
+    @unittest.skipUnless(bwrap_works(), "no bwrap that works here")
+    def test_a_link_to_amuxs_own_database_leads_nowhere(self):
+        self.app("board", 2)
+        self.assertEqual((M.take([]), self.rows("board")), (0, 2))
+        self.app("amuxs", 9)
+        os.remove(M.PAGES + "/board/page.db")
+        os.symlink(M.PAGES + "/amuxs/page.db", M.PAGES + "/board/page.db")
+        self.assertTrue(M.take_one("board", []).startswith("not read"))
+        self.assertEqual(self.rows("board"), 2)
 
     def test_an_app_that_keeps_its_own_data_is_copied_when_root_names_it(self):
         os.makedirs(self.t + "/shop")
@@ -81,7 +105,7 @@ class Copies(unittest.TestCase):
         with open(M.LISTED, "w") as f:
             f.write(f"# apps\nshop {self.t}/shop/shop.db\nlinked {self.t}/shop/link.db\ngone {self.t}/shop/none.db\n../x {self.t}/shop/shop.db\nup {self.t}/shop/../shop/shop.db\nrel shop.db\n\n")
         self.app("board")
-        M.take([])
+        M.take([], bare)
         d = json.loads(M.config("r", "b", "i-1"))["dbs"]
         self.assertEqual([(x["path"][len(self.t):], x["replicas"][0]["path"]) for x in d[1:]], [("/taken/board.db", "db/i-1.apps/board"), ("/shop/shop.db", "db/i-1.data/shop")])
 
@@ -102,7 +126,7 @@ class Copies(unittest.TestCase):
         self.assertTrue(M.write_config(out, "r", "b", "i-1"))
         self.assertFalse(M.write_config(out, "r", "b", "i-1"))
         self.app("new-app")
-        M.take([])
+        M.take([], bare)
         self.assertTrue(M.write_config(out, "r", "b", "i-1"))
 
     @unittest.skipUnless(os.environ.get("LITESTREAM"), "LITESTREAM names no binary")
@@ -110,7 +134,7 @@ class Copies(unittest.TestCase):
         ls = os.environ["LITESTREAM"]
         self.app("board", 500)
         self.app("desk", 3)
-        M.take([])
+        M.take([], bare)
         def where(n):
             return {"type": "file", "path": f"{self.t}/copies/{n}"}
         with open(self.t + "/c.yml", "w") as f:
@@ -118,7 +142,7 @@ class Copies(unittest.TestCase):
         p = subprocess.Popen([ls, "replicate", "-config", self.t + "/c.yml"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(3)
         self.app("board", 250)      # written while the copy runs
-        M.take([])
+        M.take([], bare)
         time.sleep(3)
         p.send_signal(signal.SIGINT)
         p.wait(20)

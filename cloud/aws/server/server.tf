@@ -158,7 +158,7 @@ resource "aws_instance" "server" {
   vpc_security_group_ids               = [aws_security_group.server.id]
   associate_public_ip_address          = false
   iam_instance_profile                 = aws_iam_instance_profile.server.name
-  disable_api_termination              = local.live
+  disable_api_termination              = local.live || var.protect_server
   instance_initiated_shutdown_behavior = "stop"
   user_data_base64                     = base64encode(templatefile("${path.module}/first-boot.sh.tftpl", { region = var.region, settings = aws_ssm_parameter.settings.name }))
   user_data_replace_on_change          = false

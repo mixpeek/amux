@@ -7,8 +7,8 @@
 
 Each app keeps its data in ~/.amux/pages/<app>/page.db. Runs as root, in a folder AI workers own, so a name is a
 plain word and a link is never followed: neither the app's folder nor its database. Looking first and opening later would
-not do: a worker can put a link there in between. So the amux user reads each database, and hands root its contents
-through a pipe. Root keeps them in a folder of its own, and that is what goes to S3.
+not do: a worker can put a link there in between. So the amux user reads each database, in a view where
+nothing but that app's folder is there, and hands root its contents through a pipe. Root keeps them in a folder of its own, and that is what goes to S3.
 
 An app with a user of its own keeps its data where no worker can go. Whoever installs it names it in
 /etc/amux/app-databases, which only root writes: one a line, "shop /var/lib/shop/data/shop.db". On a new server its
@@ -45,8 +45,17 @@ c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=20)
 sys.stdout.buffer.write(c.serialize())"""
 
 
-def take_one(name, as_amux):
-    r = subprocess.run(as_amux + ["python3", "-I", "-c", READ, f"{PAGES}/{name}/page.db"], capture_output=True, timeout=120)
+def only(folder):
+    """A view with that one folder and the system's programs in it. A worker owns the folder and could make page.db a link to
+    amux's own database, which the amux user may read: here such a link leads nowhere, whenever it is put there."""
+    return ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+            "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", folder, "/app"]
+
+
+def take_one(name, as_amux, view=only):
+    folder = f"{PAGES}/{name}"
+    at = "/app" if view is only else folder
+    r = subprocess.run(as_amux + view(folder) + ["python3", "-I", "-c", READ, at + "/page.db"], capture_output=True, timeout=120)
     if r.returncode or not r.stdout or len(r.stdout) > MOST:
         return "not read: " + (r.stderr.decode(errors="replace").strip().splitlines() or ["empty or too large"])[-1][:200]
     new = sqlite3.connect(":memory:")
@@ -64,11 +73,11 @@ def take_one(name, as_amux):
         new.close()
 
 
-def take(as_amux=("runuser", "-u", "amux", "--", "env", "HOME=" + HOME)):
+def take(as_amux=("runuser", "-u", "amux", "--", "env", "HOME=" + HOME), view=only):
     os.makedirs(TAKEN, mode=0o700, exist_ok=True)
     bad = 0
     for n in apps():
-        why = take_one(n, list(as_amux))
+        why = take_one(n, list(as_amux), view)
         if why:
             bad += 1
             print(f"verdict=app_copy_not_taken app={n} why={why}", file=sys.stderr)

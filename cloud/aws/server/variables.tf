@@ -31,6 +31,12 @@ variable "environment" {
   }
 }
 
+variable "protect_server" {
+  description = "Refuse to end the server by mistake, in a rehearsal too. A live one always does."
+  type        = bool
+  default     = false
+}
+
 variable "domain" {
   description = "The address people open, for example team.example.com."
   type        = string
