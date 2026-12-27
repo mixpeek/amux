@@ -213,7 +213,15 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
             if k == "when" { o.remove("from"); o.remove("to"); }
         }
     }
-    let found = if super::photos_query::only_picks(text, &read) { picked(&ctx, &client, &read).await } else { client.search(ctx.http.as_ref(), text).await };
+    let mut found = if super::photos_query::only_picks(text, &read) { picked(&ctx, &client, &read).await } else { client.search(ctx.http.as_ref(), text).await };
+    // Many files do not say they are a selfie or a screenshot. When none does,
+    // the filter could only empty the answer: look for the words instead.
+    if !read["kind"].is_null() && found.as_ref().is_ok_and(|d| !d.iter().any(|d| super::photos_query::of_kind(d, &read))) {
+        let picked_none = found.as_ref().is_ok_and(Vec::is_empty);
+        if let Some(o) = read.as_object_mut() { o.remove("kind"); }
+        if picked_none { found = client.search(ctx.http.as_ref(), text).await; }
+        tracing::info!(provider = p, measured = true, n_considered = 1, verdict = "photos_kind_not_recorded", "no photo found records the kind asked for; searching by the words");
+    }
     let mut docs = match found { Ok(d) => d, Err(e) => return failed(p, e) };
     let considered = docs.len();
     let score = |d: &Value| d["score"].as_f64();
@@ -525,8 +533,10 @@ mod tests {
         }
         async fn post_json(&self, _: &str, _: Option<&str>, _: &Value) -> Result<(u16, Value), String> { Err("unused".into()) }
         async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unused".into()) }
-        async fn post_json_ns(&self, url: &str, bearer: Option<&str>, ns: &str, _: &Value) -> Result<(u16, Value), String> {
+        async fn post_json_ns(&self, url: &str, bearer: Option<&str>, ns: &str, body: &Value) -> Result<(u16, Value), String> {
             self.0.lock().unwrap().push((format!("{url}#{ns}"), bearer.map(str::to_string)));
+            // One page of documents, then the end.
+            if body["offset"].as_u64().unwrap_or(0) > 0 { return Ok((self.1, json!({"results": []}))); }
             Ok((self.1, self.2.clone()))
         }
         async fn get_range(&self, url: &str, range: Option<&str>) -> Result<crate::integrations::email::RangeReply, String> {
@@ -590,6 +600,26 @@ mod tests {
         assert_eq!(at(&a, "DELETE", "/api/photos/minipeek", None).await.0, StatusCode::OK);
         let (_, v) = at(&a, "GET", "/api/photos/connections", None).await;
         assert_eq!(v["active"], json!("mixpeek"), "forgetting the active one falls back to the other");
+    }
+
+    /// "selfie" and "white van" (read as a document) answered nothing on a
+    /// library whose files do not record a kind (2026-12-26).
+    #[tokio::test]
+    async fn a_kind_no_photo_records_does_not_empty_a_search() {
+        for (kind, q, want, read) in [
+            (Value::Null, "selfies", 2, Value::Null), (Value::Null, "receipt%20from%20home%20depot", 2, Value::Null),
+            (json!("selfie"), "selfies", 1, json!("selfie")), (json!("document"), "receipt%20from%20home%20depot", 1, json!("document")),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let m = Arc::new(Mock(Mutex::new(vec![]), 200, json!({"namespace_name": "Mine", "results": [
+                {"document_id": "d1", "photo_id": "p1", "media_type": "photo", "image_url": "https://s3/x.jpg", "taken_at": 5.0, "kind": kind},
+                {"document_id": "d2", "photo_id": "p2", "media_type": "photo", "image_url": "https://s3/y.jpg", "taken_at": 4.0}]})));
+            let a = app(home.path(), m.clone());
+            let c = json!({"endpoint": "http://127.0.0.1:8088", "namespace": "ns"});
+            assert_eq!(at(&a, "POST", "/api/photos/minipeek", Some(c)).await.0, StatusCode::OK);
+            let (_, v) = at(&a, "GET", &format!("/api/photos/search?q={q}"), None).await;
+            assert_eq!((v["items"].as_array().unwrap().len(), &v["read_as"]["kind"]), (want, &read), "{q} {kind}");
+        }
     }
 
     #[tokio::test]

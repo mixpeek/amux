@@ -170,6 +170,11 @@ pub fn passes(item: &Value, want: &Value) -> bool {
         && want["to"].as_f64().is_none_or(|e| t.is_some_and(|t| t < e))
 }
 
+/// Does a document or an item record the kind a search asked for?
+pub fn of_kind(d: &Value, want: &Value) -> bool {
+    want["kind"].as_str().is_some_and(|k| d["kind"].as_str() == Some(k))
+}
+
 /// Words that only pick by medium, kind or date. "photos from last year" has no
 /// subject: it asks for all of them, not for pictures that look like the phrase.
 const PICKS: &str = " a an all any the my our me i of from in on at during taken took shot show find see get \
