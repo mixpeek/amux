@@ -1228,6 +1228,8 @@ pub mod counters {
 /// The A5 diagnostic, served in `GET /api/contract/counters` as `customer_isolation`.
 pub fn report() -> Value {
     let c = counters::snapshot();
+    // The settings say what a new worker gets; the running ones say what they have (sealed_live.rs).
+    let (nets, keys, live) = super::sealed_live::measured().unwrap_or((true, true, json!({ "measured": false, "why": "this system has no /proc" })));
     json!({
         "mode": mode().as_str(),
         "measured": true,
@@ -1235,10 +1237,11 @@ pub fn report() -> Value {
         "counts": c,
         // A worker that can drop its name is not held to its list of routes.
         "git_sealed": git_sealed(&crate::config::amux_home()),
-        "workers_hold_no_model_key": super::model_relay::on(),
+        "workers_hold_no_model_key": super::model_relay::on() && keys,
+        "running_workers": live,
         // False while the line above is true: sealed workers have no model.
         "model_relay_listening": super::model_relay::listening(),
-        "workers_have_a_network_of_their_own": mode() == Mode::Enforce && super::sealed_net::wanted() && matches!(runner(), Runner::Bwrap),
+        "workers_have_a_network_of_their_own": mode() == Mode::Enforce && super::sealed_net::wanted() && matches!(runner(), Runner::Bwrap) && nets,
         "holds": mode() == Mode::Enforce && super::worker_identity::mode() == super::worker_identity::Mode::Enforce
             && super::loopback_trust::mode() == super::worker_identity::Mode::Enforce,
         "needs": ["AMUX_CUSTOMER_ISOLATION=enforce", "AMUX_WORKER_IDENTITY=enforce", "AMUX_LOOPBACK_TRUST=enforce"],

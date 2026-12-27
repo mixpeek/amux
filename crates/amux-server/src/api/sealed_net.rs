@@ -28,6 +28,9 @@ pub const MODE_ENV: &str = "AMUX_SEALED_NETWORK";
 const ENTER: &str = "sealed-net";
 const FORWARD: &str = "sealed-net-forward";
 const PROXY_PORT: u16 = 3128;
+/// The proxy's other door (egress.sh): the same list without the model provider. A sealed worker has the relay for that, and
+/// could be talked into sending what it knows to the provider under somebody else's key (security, 2026-12-27).
+const PROXY_NO_MODEL: u16 = 3129;
 /// Where a worker finds its own sockets, whoever it is.
 pub(crate) const INSIDE: &str = "/run/amux-net";
 
@@ -38,6 +41,11 @@ pub fn wanted() -> bool {
 /// Where each door leads: the socket's name, and the loopback port on both sides of it.
 fn doors() -> [(&'static str, u16); 3] {
     [("api", crate::config::canonical_port()), ("model", super::model_relay::port()), ("proxy", PROXY_PORT)]
+}
+
+/// The same doors from this server's side.
+fn leads_to(relay: bool) -> [(&'static str, u16); 3] {
+    doors().map(|(n, p)| (n, if n == "proxy" && relay { PROXY_NO_MODEL } else { p }))
 }
 
 fn root(home: &Path) -> PathBuf {
@@ -70,7 +78,7 @@ static SERVED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Serve one worker's sockets, once. Called before its sandbox is made, so they are there when it opens.
 pub(crate) fn serve(home: &Path, lane: &str) -> Result<(), String> {
     let dir = folder(home, lane);
-    serve_folder(&dir, &doors()).map_err(|e| format!("its network could not be made: {e}"))
+    serve_folder(&dir, &leads_to(super::model_relay::on())).map_err(|e| format!("its network could not be made: {e}"))
 }
 
 /// At start: the sockets of workers that kept running while this server was replaced.
@@ -78,7 +86,7 @@ pub fn resume(home: &Path) {
     let mut n = 0usize;
     for d in std::fs::read_dir(root(home)).into_iter().flatten().flatten().filter(|d| d.path().is_dir()) {
         n += 1;
-        if let Err(error) = serve_folder(&d.path(), &doors()) {
+        if let Err(error) = serve_folder(&d.path(), &leads_to(super::model_relay::on())) {
             tracing::warn!(%error, folder = %d.path().display(), measured = true, n_considered = 1, verdict = "sealed_net_not_resumed",
                 "a sealed worker that is still running has lost its way to amux");
         }
@@ -275,6 +283,13 @@ mod tests {
         for elsewhere in [None, Some(""), Some("/tmp/x"), Some("run/user/1")] {
             assert_eq!(root_in(Path::new("/h"), elsewhere), Path::new("/h/isolation/net"), "a folder a sandbox may show");
         }
+    }
+
+    #[test]
+    fn with_the_relay_on_the_proxy_door_leads_where_the_model_provider_is_refused() {
+        let p = |relay| leads_to(relay).into_iter().find(|(n, _)| *n == "proxy").unwrap().1;
+        assert_eq!((p(true), p(false)), (3129, 3128));
+        assert_eq!(leads_to(true)[..2], doors()[..2]);
     }
 
     #[test]

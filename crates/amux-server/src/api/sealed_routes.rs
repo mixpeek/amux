@@ -71,6 +71,17 @@ const ALLOW: &[(&str, &str)] = &[
     ("POST", "/api/page-links"),
 ];
 
+/// Diagnostics and the calendar feed: open to whoever is on the machine, but where workers are sealed held to the same three
+/// checks as every other route.
+pub(crate) fn signed_in_only_where_sealed(state: &AppState, sealed: bool, open: axum::Router<AppState>) -> axum::Router<AppState> {
+    if !sealed {
+        return open;
+    }
+    open.layer(axum::middleware::from_fn_with_state(state.clone(), gate))
+        .layer(axum::middleware::from_fn(super::worker_identity::enforce))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), super::auth::require_bearer))
+}
+
 fn matches(pattern: &str, path: &str, me: &str) -> bool {
     let (mut p, mut q) = (pattern.split('/'), path.split('/'));
     loop {

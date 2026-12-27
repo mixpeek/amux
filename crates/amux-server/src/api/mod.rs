@@ -238,6 +238,7 @@ pub(crate) mod opportunities;
 pub mod org;
 mod org_sessions;
 pub mod model_relay;
+pub mod sealed_live;
 pub mod sealed_net;
 pub mod org_people;
 pub(crate) mod pane_prompts;
@@ -1025,20 +1026,9 @@ pub fn router_with_connector_transport(
             auth::require_bearer,
         ));
 
-    let app = Router::new()
-        // Public: the PWA shell + health must load before auth happens.
-        .route("/health", axum::routing::get(health::health))
-        // ALIAS. `/health` is the only diagnostic NOT under `/api/`, and every
-        // sibling — /api/health/invariants, /api/debug/*, /api/logs/* — is, so
-        // lanes guess `/api/health` and get a 404. Measured in the 2026-08-30
-        // sweep: 20 of them in 24h from loopback curl, in irregular bursts of
-        // 3-5, which is the signature of an agent typing it by hand rather than
-        // a poller. Nothing was broken and nothing was learned; each lane just
-        // paid a round trip and moved on.
-        //
-        // The honest path should be the easy path (ethos rule 6), and one route
-        // is cheaper than 20 lanes each remembering an exception.
-        .route("/api/health", axum::routing::get(health::health))
+    // Read without signing in on a machine of one's own. Where workers are sealed, it is a customer's: their calendar and the
+    // names of their workers were readable by anything on it (security, 2026-12-27).
+    let here = sealed_routes::signed_in_only_where_sealed(&state, customer_isolation::mode() == customer_isolation::Mode::Enforce, Router::new()
         .route("/api/debug/tmux", axum::routing::get(health::debug_tmux))
         // The terminal-scan loop's last pass (AF-80): which lanes were demoted
         // off pane-scraping and on what basis, so a skip leaves a trace instead
@@ -1099,7 +1089,23 @@ pub fn router_with_connector_transport(
             axum::routing::get(request_log::debug_routes),
         )
         // Public: calendar fetchers (Google/Apple) cannot send bearer tokens.
-        .route("/api/calendar.ics", axum::routing::get(calendar::ics_feed))
+        .route("/api/calendar.ics", axum::routing::get(calendar::ics_feed)));
+
+    let app = Router::new()
+        // Public: the PWA shell + health must load before auth happens.
+        .route("/health", axum::routing::get(health::health))
+        // ALIAS. `/health` is the only diagnostic NOT under `/api/`, and every
+        // sibling — /api/health/invariants, /api/debug/*, /api/logs/* — is, so
+        // lanes guess `/api/health` and get a 404. Measured in the 2026-08-30
+        // sweep: 20 of them in 24h from loopback curl, in irregular bursts of
+        // 3-5, which is the signature of an agent typing it by hand rather than
+        // a poller. Nothing was broken and nothing was learned; each lane just
+        // paid a round trip and moved on.
+        //
+        // The honest path should be the easy path (ethos rule 6), and one route
+        // is cheaper than 20 lanes each remembering an exception.
+        .route("/api/health", axum::routing::get(health::health))
+        .merge(here)
         // Dynamic manifest: PWA name/color follow the branding prefs (the
         // static file is the fallback inside the handler).
         .route("/manifest.json", axum::routing::get(branding::manifest))

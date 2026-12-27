@@ -23,6 +23,7 @@ USER_NAME="${AMUX_USER:-amux}"
 LIST=/etc/amux/egress
 CONF=/etc/squid/squid.conf
 PORT=3128
+NO_MODEL=3129   # the same list without the model provider, for sealed workers: they reach their model through amux (sealed_net.rs)
 say() { logger -t amux-edge -- "$*"; echo "$*"; }
 die() { say "verdict=egress_failed $*"; exit 1; }
 APPS=/etc/amux/app-users
@@ -37,7 +38,7 @@ fi
 command -v squid >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends squid >/dev/null 2>&1
 command -v squid >/dev/null || die "squid is not installed"
 id proxy >/dev/null 2>&1 || die "squid's user (proxy) does not exist"
-python3 - "$LIST" "$CONF.new" "$PORT" <<'PY' || die "/etc/amux/egress holds something that is not a domain"
+python3 - "$LIST" "$CONF.new" "$PORT" "$NO_MODEL" <<'PY' || die "/etc/amux/egress holds something that is not a domain"
 import re, sys
 names, conf, port = [], sys.argv[2], sys.argv[3]
 for line in open(sys.argv[1]):
@@ -57,6 +58,7 @@ if not keep:
     keep = ["nothing.invalid"]
 open(conf, "w").write(f"""# Written by amux cloud/desktop/egress.sh from /etc/amux/egress. Edit that file and run it again.
 http_port 127.0.0.1:{port}
+http_port 127.0.0.1:{sys.argv[4]} name=no_model
 visible_hostname amux-egress
 logformat amux %tl client=%>a:%>p %Ss/%03>Hs %rm %ru agent="%{{User-Agent}}>h"
 access_log stdio:/var/log/squid/access.log amux
@@ -70,11 +72,14 @@ acl https port 443
 acl literal url_regex -i ^[0-9.]+(:|$) ^0x ^\\[
 # -n: a name is compared as written, never looked up to be compared.
 acl allowed dstdomain -n {" ".join(keep)}
+acl no_model myportname no_model
+acl model dstdomain -n .anthropic.com .claude.ai .claude.com
 acl private dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4
 acl private6 dst ::1/128 64:ff9b::/96 fc00::/7 fe80::/10 ff00::/8
 http_access deny !tunnel
 http_access deny !https
 http_access deny literal
+http_access deny no_model model
 http_access deny !allowed
 http_access deny private
 http_access deny private6
@@ -87,8 +92,8 @@ squid -k parse -f "$CONF.new" >/dev/null 2>&1 || { rm -f "$CONF.new"; die "squid
 if ! cmp -s "$CONF.new" "$CONF"; then mv "$CONF.new" "$CONF"; systemctl restart squid; else rm -f "$CONF.new"; fi
 systemctl enable squid >/dev/null 2>&1
 systemctl is-active -q squid || systemctl restart squid
-up=0; for _ in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { up=1; break; }; sleep 0.5; done
-[[ $up == 1 ]] || die "squid does not answer on 127.0.0.1:$PORT"
+up=0; for _ in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT" 4<>"/dev/tcp/127.0.0.1/$NO_MODEL") 2>/dev/null && { up=1; break; }; sleep 0.5; done
+[[ $up == 1 ]] || die "squid does not answer on 127.0.0.1:$PORT and $NO_MODEL"
 
 # ── Names ──
 # systemd-resolved looks up names for any process that asks it over D-Bus or its own socket, which no

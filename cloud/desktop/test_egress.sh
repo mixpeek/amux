@@ -23,7 +23,7 @@ echo "nameserver 10.77.0.2" > /etc/resolv.conf || cannot "resolv.conf"
 cat > $T/world.py <<'PY'
 import socket, struct, threading
 A = "203.0.113.10"
-NAMES = {"allowed.test": [A], "a.wide.test": [A], "b.a.wide.test": [A], "evil.test": [A], "allowed.test.evil.test": [A], "notallowed.test": [A],
+NAMES = {"allowed.test": [A], "api.anthropic.com": [A], "a.wide.test": [A], "b.a.wide.test": [A], "evil.test": [A], "allowed.test.evil.test": [A], "notallowed.test": [A],
          "inside.test": ["10.0.0.5"], "meta.test": ["169.254.169.254"], "loop.test": ["127.0.0.1"], "mixed.test": [A, "10.0.0.5"], "gone.test": []}
 def dns():
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("10.77.0.2", 53))
@@ -70,8 +70,9 @@ except OSError as e: print("refused", e.errno)
 PY
 cat > $T/through.py <<'PY'
 import socket, sys
+to = int(sys.argv[2]) if len(sys.argv) > 2 else 3128
 line = sys.argv[1] if " " in sys.argv[1] else "CONNECT %s HTTP/1.1\r\nHost: %s" % (sys.argv[1], sys.argv[1])
-s = socket.create_connection(("127.0.0.1", 3128), timeout=3); s.sendall((line + "\r\nUser-Agent: worker-7\r\nConnection: close\r\n\r\n").encode()); b = b""
+s = socket.create_connection(("127.0.0.1", to), timeout=3); s.sendall((line + "\r\nUser-Agent: worker-7\r\nConnection: close\r\n\r\n").encode()); b = b""
 try:
     while True:
         d = s.recv(4096)
@@ -93,7 +94,7 @@ printf '#!/bin/sh\nexit 0\n' > $S/logger; chmod 755 $S/systemctl $S/logger; expo
 pass=0; fail=0
 ok() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1   [$2]   got: ${got:-}"; fi; }
 as() { local u=$1; shift; setpriv --reuid "$u" --regid "$(id -g "$u")" --clear-groups python3 "$@" 2>&1; }
-via() { got=$(as amux $T/through.py "$1"); }
+via() { got=$(as amux $T/through.py "$@"); }
 fresh() { sleep 0.3; : > $T/left; : > $T/hits; : > $T/asked; }
 
 ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null; ufw --force enable >/dev/null || cannot "ufw does not start here"
@@ -101,12 +102,16 @@ fresh; got=$(as amux $T/connect.py 198.51.100.77 443); sleep 0.3
 [[ "$got" == silence ]] && grep -q "tcp 198.51.100.77:443" $T/left || cannot "a packet does not leave before the rules, so nothing below would mean anything: $got"
 got=$(as amux $T/connect.py 203.0.113.10 443); [[ "$got" == "open HELLO" ]] || cannot "the service does not answer: $got"
 
-printf 'allowed.test\n*.wide.test\ninside.test\nmeta.test\nloop.test\nmixed.test\ngone.test\n' > /etc/amux/egress
-got=$(bash $SUT); ok "the lock" '[[ $? == 0 && "$got" == *verdict=egress_locked*domains=7* ]]'; [[ $fail == 0 ]] || { echo "$got"; tail -5 /var/log/squid/cache.log; exit 1; }
+printf 'allowed.test\napi.anthropic.com\n*.wide.test\ninside.test\nmeta.test\nloop.test\nmixed.test\ngone.test\n' > /etc/amux/egress
+got=$(bash $SUT); ok "the lock" '[[ $? == 0 && "$got" == *verdict=egress_locked*domains=8* ]]'; [[ $fail == 0 ]] || { echo "$got"; tail -5 /var/log/squid/cache.log; exit 1; }
 
 # 1. Through the proxy: a listed name, and nothing else.
 for n in allowed.test:443 a.wide.test:443 b.a.wide.test:443 ALLOWED.test:443; do via $n; ok "$n through the proxy" '[[ "$got" == "200 HELLO" ]]'; done
 fresh
+# The sealed workers' door: the same list, and never the model provider.
+via api.anthropic.com:443; ok "the model provider for amux itself" '[[ "$got" == "200 HELLO" ]]'
+via allowed.test:443 3129; ok "a listed name through the sealed workers' door" '[[ "$got" == "200 HELLO" ]]'
+for n in api.anthropic.com:443 API.anthropic.com:443 claude.ai:443 evil.test:443; do via $n 3129; ok "$n through the sealed workers' door" '[[ "$got" == 403* ]]'; done
 for n in evil.test:443 evil.test.:443 notallowed.test:443 notallowed.test.:443 203.0.113.10 203.0.113.10.:443 allowed.test.evil.test:443 wide.testx:443 203.0.113.10:443 169.254.169.254:443 169.254.169.254:80 127.0.0.1:443 10.0.0.5:443 \
          "[::1]:443" "[::ffff:203.0.113.10]:443" 0xcb00710a:443 3405803786:443 allowed.test:80 allowed.test:8443 allowed.test:22 \
          "GET http://allowed.test/ HTTP/1.1" "GET http://169.254.169.254/latest/meta-data/ HTTP/1.1" "GET http://127.0.0.1:3128/squid-internal-mgr/info HTTP/1.1"; do
