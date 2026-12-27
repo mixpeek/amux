@@ -10,6 +10,13 @@ gate, the merge queues, git, the builder and GitHub already record.
 
 The plan for where stages run, images and the whole release: [`pipeline-placement.md`](pipeline-placement.md).
 
+## Work as stages
+
+A worker sets its work out as stages with `amux plan`, and a commit begins one by itself. The rules are in
+`amux-core/src/pipeline.rs`, the records and routes in `api/pipeline_runs.rs` (`/api/pipelines/runs`), and
+`runtime_jobs/pipeline_watch.rs` closes a stage when its evidence is there. This page's own list still works its rows out
+from the land records, as below; it moves onto these runs when the gate, the runners and the builder send their own events.
+
 ## The unit is a change
 
 Owner, 2026-12-25: "at a high level, see the progress in the lifecycle of every change that we've

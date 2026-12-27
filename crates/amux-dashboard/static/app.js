@@ -16727,11 +16727,82 @@ function _standDotHtml(kind) {
 }
 const _LAND_STEP_NAMES = ['checks', 'line', 'merge'];
 function _landStepHtml(n) { return _stageStripHtml(_LAND_STEP_NAMES, n); }
-// A worker's work on its way to main, for the card and the details header; '' when none is.
+// A worker's work, for the card and the details header: the stages it set out, else its land on the way to main;
+// '' when there is neither. The stages open on a press.
 function _workerJourneyHtml(s) {
+  const p = s.pipeline;
+  if (p && Array.isArray(p.steps) && p.steps.length) {
+    const more = p.open > 1 ? ' · ' + p.open + ' pieces of work' : '';
+    return '<button type="button" class="btn btn-text worker-journey" data-health="' + esc(p.health || '') + '" onclick="event.stopPropagation();_pipeRunOpen(\'' + escJs(p.id) + '\')" title="' + esc(p.title || '') + '">'
+      + _stageStripHtml(p.steps, p.n) + '<span>' + esc(p.text + more) + '</span></button>';
+  }
   if (!(s.landing > 0)) return '';
   const land = _landStep(s);
   return '<span class="worker-journey">' + _landStepHtml(land.n) + '<span>' + esc(land.text) + '</span></span>';
+}
+// One piece of work, stage by stage (GET /api/pipelines/runs/{id}). The server decides every stage; a person
+// answers here for the ones that are theirs, for the version this page shows.
+const _PIPE_STATE = { passed: 'Done', skipped: 'Skipped', failed: 'Failed', running: 'Under way', waiting: 'Waiting', ready: 'Next', todo: '' };
+function _pipeSecs(n) { return n == null || n < 0 ? '' : n < 90 ? n + ' s' : n < 5400 ? Math.round(n / 60) + ' min' : n < 129600 ? Math.round(n / 3600) + ' h' : Math.round(n / 86400) + ' days'; }
+function _pipeCheckText(c) {
+  return ({ file: 'the file ' + c.path + (c.has ? ' holds "' + c.has + '"' : ' is there'), command: c.run + ' succeeds', event: c.event + ' happens' + (c.fields ? ' (' + Object.entries(c.fields).map(([k, v]) => k + ': ' + v).join(', ') + ')' : ''),
+    approve: c.who + ' says yes', time: _pipeSecs(c.secs) + ' pass', rollout: c.percent + '% of people have seen it for ' + _pipeSecs(c.hold_s) + ' with no more page errors', judge: 'the worker judges it', runner: 'amux records it' })[c.by] || c.by;
+}
+function _pipeRunHtml(run) {
+  const made = id => (run.stages.find(x => x.id === id) || {}).version || '';
+  return '<div class="pipe-run-top">' + _stageStripHtml(run.stages.map(x => x.name), run.at == null ? run.stages.length : run.at) + '<b>' + esc(run.text) + '</b></div>'
+    + '<ol class="pipe-run-stages">' + run.stages.map((x, i) => {
+      const mine = !run.closed && (x.check.by === 'approve' || x.check.by === 'judge') && ['ready', 'waiting'].includes(x.state), of = x.check.of ? made(x.check.of) : '';
+      const time = [x.waited_s > 60 ? 'waited ' + _pipeSecs(x.waited_s) : '', x.ran_s != null ? 'ran ' + _pipeSecs(x.ran_s) : '', x.attempt > 1 ? 'try ' + x.attempt : '', x.place || ''].filter(Boolean).join(' · ');
+      return '<li data-state="' + esc(x.state) + '"' + (i === run.at ? ' aria-current="step"' : '') + '><div class="pipe-run-line"><b>' + esc(x.name) + '</b><span>' + esc(_PIPE_STATE[x.state] || '') + '</span></div>'
+        + '<div class="ui-help">Done when ' + esc(_pipeCheckText(x.check)) + (x.judged && x.state === 'passed' ? '. Judged by ' + esc(x.who || 'the worker') : '') + (time ? '. ' + esc(time) : '') + '</div>'
+        + (x.say ? '<div class="pipe-run-say">' + esc(x.say) + '</div>' : '')
+        + (mine && x.check.by === 'approve' ? '<div class="pipe-run-ask"><button type="button" class="btn primary" data-run="' + esc(run.id) + '" data-stage="' + esc(x.id) + '" data-version="' + esc(of) + '" onclick="_pipeRunDecide(this,true)">Approve</button>'
+          + '<button type="button" class="btn" data-run="' + esc(run.id) + '" data-stage="' + esc(x.id) + '" onclick="_pipeRunDecide(this,false)">Decline</button></div>' : '') + '</li>';
+    }).join('') + '</ol>';
+}
+async function _pipeRunLoad(id) {
+  const res = await fetch('/api/pipelines/runs/' + encodeURIComponent(id)), v = await res.json().catch(() => ({}));
+  if (!res.ok) throw Error(v.error || 'This work could not be read (' + res.status + ')');
+  return v;
+}
+async function _pipeRunOpen(id) {
+  document.getElementById('pipe-run-dialog')?.close();
+  const d = document.createElement('dialog');
+  d.id = 'pipe-run-dialog'; d.className = 'work-queue-dialog';
+  d.innerHTML = '<div class="work-queue-header"><h2>Work</h2><button type="button" class="modal-close" data-close aria-label="Close">' + _icon('x') + '</button></div><div class="work-queue-body" aria-live="polite">Loading…</div>';
+  document.body.appendChild(d);
+  d.querySelector('[data-close]').onclick = () => d.close();
+  d.addEventListener('keydown', e => e.stopPropagation());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.addEventListener('close', () => { clearInterval(d._again); d.remove(); }, { once: true });
+  d.showModal();
+  const draw = async () => {
+    const body = d.querySelector('.work-queue-body');
+    try {
+      const run = await _pipeRunLoad(id), html = _pipeRunHtml(run);
+      d.querySelector('h2').textContent = run.title;
+      // Redrawn only when it changed, so a press never lands on a button that was just replaced.
+      if (body.dataset.html !== html && !body.querySelector('button:disabled')) { body.dataset.html = html; body.innerHTML = html; }
+    } catch (e) { if (!body.dataset.html) body.textContent = e.message; }
+  };
+  d._draw = draw;
+  d._again = setInterval(draw, 5000);
+  await draw();
+}
+async function _pipeRunDecide(btn, yes) {
+  const { run, stage, version } = btn.dataset;
+  const say = yes ? '' : await showPrompt('What should change?', 'The worker reads this');
+  if (!yes && say == null) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/pipelines/runs/' + encodeURIComponent(run) + '/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, yes, say, ...(version ? { version } : {}) }) });
+    const v = await res.json().catch(() => ({}));
+    if (!res.ok) throw Error(v.error || 'Not saved (' + res.status + ')');
+    showToast(yes ? 'Approved' : 'Declined, and the worker was told');
+  } catch (e) { showToast(e.message); }
+  btn.disabled = false;
+  document.getElementById('pipe-run-dialog')?._draw?.();
 }
 function _homeGroupedHtml(items, allKey, redraw) {
   // A name on every row only when more than one person starts things here; the
@@ -16756,7 +16827,7 @@ function _homeGroupedHtml(items, allKey, redraw) {
       + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + (x.pinned ? '<span class="pin-icon">' + _icon('pin') + '</span> ' : '') + esc(x.title) + '</span>'
       + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
-      + (x.needs || x.working || x.unseen ? _standDotHtml(x.needs ? 'needs' : x.working ? 'working' : '') : x.step != null ? _landStepHtml(x.step) : '')
+      + (x.needs || x.working || x.unseen ? _standDotHtml(x.needs ? 'needs' : x.working ? 'working' : '') : x.steps ? _stageStripHtml(x.steps, x.step) : x.step != null ? _landStepHtml(x.step) : '')
       + (several && _madeByText(x.by) ? '<span class="home-row-by">' + esc(x.by.human_name || x.by.text) + '</span> · ' : '') + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
   return '<div class="home-lines">' + rows + '</div>' + (more ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
@@ -16854,8 +16925,9 @@ function _workRowState(s) {
   const row = (line, at, x) => ({ line, at, needs: false, working: false, busy: false, ...x });
   const needs = { needs: true }, busy = { busy: true };
   // Its work can still be on its way after it closed.
-  const land = s.landing > 0 ? _landStep(s) : null;
-  if (off && land) return row(land.text, ended, { ...busy, step: land.n });
+  const p = s.pipeline && s.pipeline.steps && s.pipeline.steps.length ? s.pipeline : null;
+  const land = p ? { n: p.n, text: p.text, steps: p.steps } : s.landing > 0 ? _landStep(s) : null;
+  if (off && land) return row(land.text, ended, { ...busy, step: land.n, steps: land.steps });
   if (off) return s.start_error && !s.archived ? row(when('Did not start', ended), ended, needs) : row(when('Done', ended) + ' · closed', ended, { closed: true });
   if (k === 'starting') return row(when('Starting since', sent), sent, { working: true, busy: true });
   if (k === 'error' || k === 'api_error') return row(when('Ended on an error', ended), ended, needs);
@@ -16873,7 +16945,7 @@ function _workRowState(s) {
   if (k === 'working') return row(when('Working since', sent), sent, { working: true, busy: true });
   if (k === 'unknown') return row('Status not known', ended);
   // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
-  if (land) return row(land.text, ended, { ...busy, step: land.n });
+  if (land) return row(land.text, ended, { ...busy, step: land.n, steps: land.steps });
   // A loop it left running (waiting for a land, a build) will wake it: not done either.
   const watch = (s.background_jobs || [])[0];
   if (watch) return row('Waiting on ' + _bgJobName(watch.label) + (watch.elapsed_s != null ? ' · ' + _bgJobAge(watch.elapsed_s) : ''), sent, { working: true, busy: true });
@@ -16892,7 +16964,7 @@ function _homeRenderWork() {
   const html = _homeGroupedHtml(list.map(s => {
     const st = _workRowState(s), at = st.at;
     const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
-    return { at, needs: st.needs, working: st.working, busy: st.busy, closed: st.closed, step: st.step, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name,
+    return { at, needs: st.needs, working: st.working, busy: st.busy, closed: st.closed, step: st.step, steps: st.steps, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name,
       line: st.line + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };

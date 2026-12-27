@@ -222,6 +222,7 @@ def cmd_exec(sid, argv):
     p.stdin.drain()
     for chunk in p.stdout:
         sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()   # a log is read while the work runs
     sys.stderr.buffer.write(p.stderr.read())
     p.wait()
     sys.stdout.buffer.flush()

@@ -1051,6 +1051,7 @@ async fn async_main() {
     drop(runtime_jobs::desc_refresh::spawn(state.clone()));
     drop(runtime_jobs::request_rollup::spawn(state.clone()));
     drop(runtime_jobs::release_keeper::spawn(state.clone()));
+    drop(runtime_jobs::pipeline_watch::spawn(state.clone()));
     drop(runtime_jobs::event_dispatch::spawn(state.clone()));
     drop(runtime_jobs::email_events::spawn(state.clone()));
     drop(runtime_jobs::linkedin_events::spawn(state.clone()));

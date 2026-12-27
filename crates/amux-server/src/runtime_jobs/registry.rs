@@ -101,6 +101,7 @@ pub mod ids {
     pub const DESC_REFRESH: &str = "desc-refresh";
     pub const REQUEST_ROLLUP: &str = "request-rollup";
     pub const RELEASE_KEEPER: &str = "release-keeper";
+    pub const PIPELINE_WATCH: &str = "pipeline-watch";
     pub const EVENT_DISPATCH: &str = "event-dispatch";
     pub const EMAIL_EVENTS: &str = "email-events";
     pub const LINKEDIN_EVENTS: &str = "linkedin-events";
@@ -251,6 +252,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::DESC_REFRESH,
     ids::REQUEST_ROLLUP,
     ids::RELEASE_KEEPER,
+    ids::PIPELINE_WATCH,
     ids::EVENT_DISPATCH,
     ids::EMAIL_EVENTS,
     ids::LINKEDIN_EVENTS,
@@ -1171,6 +1173,17 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/pipelines"),
+    },
+    Doc {
+        id: ids::PIPELINE_WATCH,
+        name: "Pipeline watch",
+        purpose: "Every 10 seconds looks at the stages whose turn has come in open pipelines: a file that is there, a command that exits 0, an event that happened, a time that passed, or what the land gate and the builder recorded. It closes the ones that are done, opens an approval again when what was approved changed, and sends the worker one message when a stage becomes its own to do.",
+        env: &[
+            EnvControl { var: "AMUX_PIPELINE_WATCH_SECS", effect: "seconds between passes, default 10; 0 turns it off", off: Some("0") },
+            EnvControl { var: "AMUX_PIPELINE_ROLLOUT", effect: "1 lets a rollout stage show an Analytics flag to a share of visitors; anything else holds such a stage for the owner", off: Some("0") },
+        ],
+        pref: None,
+        detail: Some("/api/pipelines/runs?open=1"),
     },
     Doc {
         id: ids::HOST_GUARD,

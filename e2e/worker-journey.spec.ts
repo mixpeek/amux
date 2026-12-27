@@ -57,3 +57,43 @@ test('the strip draws any number of steps and folds a long one around the curren
   });
   expect(hostile, 'a stage name is text, never markup').toEqual({ imgs: 0, label: 'Step 1 of 2: "><img src=x>, b' });
 });
+
+const stage = (id: string, name: string, state: string, check: object, more: object = {}) => ({ id, name, state, check, attempt: 1, say: '', waited_s: 0, ran_s: null, judged: false, ...more });
+test('work set out as stages shows on the card, opens stage by stage, and a person answers for the version shown', async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  const pipeline = { id: 'run-1', title: 'Close November', steps: ['Workbook', 'Totals match', 'Emailed', 'Approved', 'Closed'], n: 3, text: 'Approved, waiting for the boss', health: 'waiting_on', needs_worker: false, open: 1 };
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ ...base, pipeline }] }));
+  let run: any = { id: 'run-1', title: 'Close November', at: 3, done: false, closed: null, text: pipeline.text, stages: [
+    stage('workbook', 'Workbook', 'passed', { by: 'file', path: 'nov.xlsx' }, { version: 'v2' }),
+    stage('totals', 'Totals match', 'passed', { by: 'command', run: './tie-out.sh' }, { attempt: 2, ran_s: 125 }),
+    stage('emailed', 'Emailed', 'passed', { by: 'event', event: 'email.sent', fields: { to: 'boss@' } }),
+    stage('approved', 'Approved', 'ready', { by: 'approve', who: 'the boss', of: 'workbook' }, { waited_s: 7200 }),
+    stage('closed', 'Closed', 'todo', { by: 'judge' })] };
+  const sent: any[] = [];
+  await page.route('**/api/pipelines/runs/run-1', r => r.fulfill({ json: run }));
+  await page.route('**/api/pipelines/runs/run-1/decide', r => {
+    sent.push(r.request().postDataJSON());
+    if (sent.length === 1) return r.fulfill({ status: 409, json: { ok: false, error: 'the yes is for version v2, and Workbook is now v3' } });
+    run = { ...run, at: 4, text: 'Closed', stages: run.stages.map((s: any) => s.id === 'approved' ? { ...s, state: 'passed' } : s.id === 'closed' ? { ...s, state: 'ready' } : s) };
+    return r.fulfill({ json: run });
+  });
+  await page.goto('/');
+  const card = page.locator('#cards .card[data-session="journey"]');
+  await expect(card.locator('.stage-strip i')).toHaveCount(5);
+  await expect(card.locator('.stage-strip i.done')).toHaveCount(3);
+  await card.locator('.worker-journey').click();
+  const d = page.locator('#pipe-run-dialog');
+  await expect(d.locator('h2')).toHaveText('Close November');
+  await expect(d.locator('li')).toHaveCount(5);
+  await expect(d.locator('li[aria-current]')).toContainText('Done when the boss says yes');
+  await expect(d.locator('li').nth(1)).toContainText('ran 2 min · try 2');
+  await expect(d.getByRole('button', { name: 'Approve' })).toHaveCount(1);
+  expect(await d.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'nothing runs off the side').toBe(true);
+  await page.screenshot({ path: info.outputPath('work-stages.png') });
+  await d.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.locator('body')).toContainText('Workbook is now v3');
+  await expect(d.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  await d.getByRole('button', { name: 'Approve' }).click();
+  await expect(d.locator('li[aria-current]')).toContainText('Closed');
+  expect(sent).toEqual([{ stage: 'approved', yes: true, say: '', version: 'v2' }, { stage: 'approved', yes: true, say: '', version: 'v2' }]);
+});

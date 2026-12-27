@@ -9369,6 +9369,8 @@ ${BOLD}Coordination:${RESET}
                                  A to-do for the owner: a card on their board
   amux cal add "<title>" --start T [--end T] [--all-day]
                                  An event on the owner's amux calendar
+  amux plan                      Where your work is: its stages, what each waits for
+  amux plan set --stdin          Set your work out as stages first (JSON; `amux plan templates`)
   amux wake <when> --stdin       Wake YOUR lane once later ('20m', 'in 2 hours'): ScheduleWakeup
   amux wake --every 5m --stdin   Recurring prompt (/loop); --when '<check>' fires when it exits 0
   amux wake --list | --cancel <ID>
@@ -15948,6 +15950,97 @@ _wake_check_probe() {
   return 0
 }
 
+# amux plan: a piece of work as stages, and where it stands (docs/design/pipeline-placement.md, "Stages and
+# events"). The server decides every stage (/api/pipelines/runs); this only asks and shows.
+_plan_help() {
+  cat <<'HELP'
+amux plan: your work as stages. Set them out first; amux tells you when one becomes yours to do.
+
+  amux plan [--json] [RUN]                 where your open work is
+  amux plan templates                      starting points: code, site, month_end, answer, with their stages as JSON
+  amux plan set TEMPLATE "title" [--request MSG-7]
+  amux plan set --stdin <<'JSON'           your own stages, any number
+  {"title": "Close November", "request": "MSG-7", "stages": [
+    {"id": "book",  "name": "Workbook",      "role": "make",    "check": {"by": "file", "path": "nov.xlsx"}},
+    {"id": "tie",   "name": "Totals match",  "role": "check",   "check": {"by": "command", "run": "./tie-out.sh"}},
+    {"id": "sent",  "name": "Boss replied",  "role": "wait",    "check": {"by": "event", "event": "email.received", "fields": {"from": "boss@acme.example"}}},
+    {"id": "yes",   "name": "Owner says yes","role": "approve", "check": {"by": "approve", "who": "the owner", "of": "book"}},
+    {"id": "done",  "name": "Closed",        "role": "result",  "check": {"by": "judge"}}]}
+  JSON
+  amux plan change --stdin [RUN]           {"stages": [...], "why": "..."}; what passed or is required stays
+  amux plan pass|fail|skip|start STAGE ["what you saw"] [--run RUN]
+  amux plan check [--run RUN]              look now, when you know something just changed
+  amux plan stop "why" [--run RUN]
+
+A stage is closed by its check, and never by your word, unless its check is "judge". Checks: file, command,
+event (amux events lists them), approve, time {"secs": n}, judge, and runner for what the land gate and builder do.
+A stage waits for the one before it; "needs": ["a", "b"] says otherwise, and [] means it waits for none.
+HELP
+}
+_plan_show() {
+  python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("ok") is False or d.get("error"):
+    print("amux plan: " + str(d.get("error")), file=sys.stderr); sys.exit(1)
+runs = d["runs"] if "runs" in d else [d]
+if d.get("measured") is False:
+    print("amux plan: could not be read: " + str(d.get("why_unmeasured")), file=sys.stderr); sys.exit(1)
+if not runs: print("No open work is set out as stages. amux plan help")
+mark = {"passed": "x", "skipped": "-", "failed": "!", "running": ">", "waiting": "~", "ready": ">"}
+for r in runs:
+    print("%s  %s  (%s)" % (r["id"], r["title"], r["text"]))
+    if r.get("put_back"): print("  put back, because this work must pass them: " + ", ".join(r["put_back"]))
+    for i, s in enumerate(r["stages"]):
+        c = s["check"]; how = {"file": c.get("path"), "command": c.get("run"), "event": c.get("event"), "approve": c.get("who"), "time": "%s s" % c.get("secs")}.get(c["by"], "")
+        print("  [%s] %-14s %-22s %s%s" % (mark.get(s["state"], " "), s["id"][:14], s["name"][:22], c["by"] + (": " + how if how else ""), ("   " + s["say"]) if s.get("say") else ""))
+'
+}
+cmd_plan() {
+  local AMUX_API="${AMUX_API:-$(cmd_url)}" me="${AMUX_SESSION:-}" json=0 run="" request="" body=""
+  local -a pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      help|-h|--help) _plan_help; return 0 ;;
+      --json) json=1; shift ;;
+      --run) [[ -n "${2:-}" ]] || die "amux plan: --run needs an id"; run="$2"; shift 2 ;;
+      --request) [[ -n "${2:-}" ]] || die "amux plan: --request needs MSG-<id>"; request="$2"; shift 2 ;;
+      --stdin|-) body="$(cat)"; shift ;;
+      -*) die "amux plan: unknown flag $1 (amux plan help)" ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+  local verb="${pos[0]:-show}" base="$AMUX_API/api/pipelines/runs" method=GET url="" out=""
+  case "$verb" in run-*) run="$verb"; verb=show ;; esac
+  [[ -n "$me" || "$verb" == templates || -n "$run" ]] || die "amux plan: run it inside a worker (AMUX_SESSION is not set)"
+  if [[ -z "$run" && "$verb" =~ ^(change|pass|fail|skip|start|stop|check)$ ]]; then
+    run="$(curl -sk --max-time 20 -H "X-Amux-Session: $me" "$base?worker=$me&open=1" | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; print(r[0]["id"] if len(r)==1 else "?%d" % len(r))' 2>/dev/null)"
+    [[ "$run" == run-* ]] || die "amux plan: you have ${run#\?} open; name one with --run (amux plan lists them)"
+  fi
+  case "$verb" in
+    show) url="$base?worker=$me&open=1"; [[ -z "$run" ]] || url="$base/$run" ;;
+    templates) curl -sk --max-time 20 "$base/templates" | python3 -m json.tool; return ;;
+    set) method=POST; url="$base"
+      [[ -n "$body" ]] || { [[ -n "${pos[1]:-}" ]] || die "usage: amux plan set TEMPLATE \"title\", or amux plan set --stdin"
+        body="$(python3 -c 'import json,sys; print(json.dumps({"template": sys.argv[1], "title": sys.argv[2], "request": sys.argv[3]}))' "${pos[1]}" "${pos[2]:-}" "$request")"; } ;;
+    change) [[ -n "$body" ]] || die "usage: amux plan change --stdin"; method=PATCH; url="$base/$run" ;;
+    check) method=POST; url="$base/$run/check"; body="{}" ;;
+    stop) method=PATCH; url="$base/$run"; [[ -n "${pos[1]:-}" ]] || die "amux plan stop: say why"
+      body="$(python3 -c 'import json,sys; print(json.dumps({"stop": sys.argv[1]}))' "${pos[1]}")" ;;
+    pass|fail|skip|start) [[ -n "${pos[1]:-}" ]] || die "usage: amux plan $verb STAGE [\"what you saw\"]"
+      method=POST; url="$base/$run/events"
+      body="$(python3 -c 'import json,sys; print(json.dumps({"kind": {"pass": "passed", "fail": "failed", "skip": "skipped", "start": "started"}[sys.argv[1]], "stage": sys.argv[2], "say": sys.argv[3]}))' "$verb" "${pos[1]}" "${pos[2]:-}")" ;;
+    *) die "amux plan: no such verb $verb (amux plan help)" ;;
+  esac
+  if [[ "$method" == GET ]]; then
+    out="$(curl -sk --max-time 20 -H "X-Amux-Session: $me" "$url")"
+  else
+    out="$(printf '%s' "$body" | curl -sk --max-time 30 -X "$method" -H 'Content-Type: application/json' -H "X-Amux-Session: $me" --data-binary @- "$url")"
+  fi
+  [[ -n "$out" ]] || die "amux plan: the server gave no answer at $AMUX_API"
+  if [[ "$json" == 1 ]]; then printf '%s\n' "$out"; else printf '%s' "$out" | _plan_show; fi
+}
+
 cmd_wake() {
   local AMUX_API="${AMUX_API:-$(cmd_url)}"
   local me="${AMUX_SESSION:-}"
@@ -22318,6 +22411,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     board|b)          shift; cmd_board "$@" ;;
     signal)           shift; cmd_signal "$@" ;;
     events)           shift; cmd_events "$@" ;;
+    plan)             shift; cmd_plan "$@" ;;
     subscribe)        shift; cmd_subscribe "$@" ;;
     subscriptions)    shift; cmd_subscriptions "$@" ;;
     social)           shift; cmd_social "$@" ;;

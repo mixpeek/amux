@@ -40,6 +40,7 @@ pub mod limits;
 pub mod memory;
 pub mod message;
 pub mod orchestrator;
+pub mod pipeline;
 pub mod policy;
 pub mod policy_cases;
 pub mod protocol;

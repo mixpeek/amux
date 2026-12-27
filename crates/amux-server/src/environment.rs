@@ -193,6 +193,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_OWNER_ASK_STEER", PF, "turn-end reminder for an unanswered owner ask"),
     k("AMUX_PANE_PROMPT_HISTORY", PF, "record pane prompts"),
     k("AMUX_PICKUP_DELEGATED_ONLY", SO, "pick up only delegated cards"),
+    k("AMUX_PIPELINE_AUTO", PF, "0: a commit no longer begins a pipeline by itself"),
     k("AMUX_PLAN_STALE_HIDE_HOURS", PO, "hours before a stale plan is hidden"),
     k("AMUX_PROBE_GUARD", PF, "guard sends with a liveness probe"),
     k("AMUX_PROMISE_NUDGE", PF, "nudge a worker that promised and stopped"),

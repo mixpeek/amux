@@ -268,6 +268,7 @@ pub mod pinned;
 pub mod planning;
 pub mod policy;
 pub mod boxes;
+pub mod pipeline_runs;
 pub mod pipelines;
 pub(crate) mod pipelines_data;
 pub(crate) mod pipelines_bottleneck;
@@ -691,6 +692,7 @@ pub fn router_with_connector_transport(
         .merge(intent_store::routes())
         .merge(work::routes())
         .merge(opportunities::routes())
+        .merge(pipeline_runs::routes())
         .merge(intent_items::routes())
         .merge(worker_exec::routes())
         .merge(chat_threads::routes())

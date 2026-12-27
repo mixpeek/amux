@@ -26,7 +26,7 @@ mod replay;
 mod intake;
 pub(crate) use intake::at_app;
 pub mod query;
-mod sites;
+pub(crate) mod sites;
 pub mod store;
 pub mod visual;
 
@@ -78,6 +78,31 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> rusqlite::Result<T> + S
 pub(crate) fn shared() -> &'static Db {
     static DB: std::sync::OnceLock<Db> = std::sync::OnceLock::new();
     DB.get_or_init(|| Db::new(&crate::config::amux_home()))
+}
+
+/// Share a flag out for a pipeline's rollout stage (runtime_jobs/pipeline_rollout.rs). A flag that is on belongs to
+/// whoever turned it on: a run may change only one that was off, or the one it turned on itself. 0 turns it off.
+pub(crate) fn share_flag(c: &Connection, project: &str, key: &str, percent: u8, run: &str) -> rusqlite::Result<Result<String, String>> {
+    let p: Option<String> = c.query_row("SELECT id FROM projects WHERE id=?1 OR json_extract(body,'$.name')=?1 LIMIT 1", [project], |r| r.get(0)).optional()?;
+    let Some(p) = p else { return Ok(Err(format!("Analytics has no project {project}"))) };
+    let old = c.query_row("SELECT id,body FROM saved WHERE project=?1 AND kind='flag' AND json_extract(body,'$.key')=?2", params![p, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
+    let Some((id, body)) = old else { return Ok(Err(format!("{project} has no flag {key}"))) };
+    let was: Value = serde_json::from_str(&body).unwrap_or_default();
+    let mut b = was.clone();
+    if b["on"] == true && b["pipeline"] != run {
+        return Ok(Err(format!("a person turned the flag {key} on, so only a person can change it")));
+    }
+    if b["on"] != true && percent == 0 {
+        return Ok(Ok(p));
+    }
+    let filters = b["groups"][0]["filters"].clone();
+    b["groups"] = json!([{"filters": if filters.is_array() { filters } else { json!([]) }, "percent": percent}]);
+    b["on"] = json!(percent > 0);
+    b["pipeline"] = json!(run);
+    if b != was {
+        c.execute("UPDATE saved SET body=?2, updated=?3 WHERE id=?1", params![id, b.to_string(), now_ms()])?;
+    }
+    Ok(Ok(p))
 }
 
 /// The project key of an app amux hosts, made the first time it is asked for.

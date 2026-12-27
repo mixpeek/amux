@@ -4077,6 +4077,30 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/pipelines/runs",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/runs/templates",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/runs/{id}",
+        methods: &["GET", "PATCH"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/runs/{id}/events",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/runs/{id}/check",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/runs/{id}/decide",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/pipelines/opportunities",
         methods: &["GET"],
     },

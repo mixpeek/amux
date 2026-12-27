@@ -3718,6 +3718,9 @@ fn work_idle_hours(name: &str) -> f64 {
     crate::api::work::idle_minutes(name) / 60.0
 }
 
+/// How long a scratch worker whose stages are all done stays, for a last word: three minutes.
+const FINISHED_WORK_HOURS: f64 = 0.05;
+
 /// INTENT'S WORKERS RETIRE WHEN THEIR WORK IS DONE (owner, 2026-12-16:
 /// "Intent ... spins up bespoke workers and then the workers stay alive,
 /// creating bloat ... spin down or get archived when the intent/goal is met").
@@ -3772,6 +3775,12 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT) };
+        // Its work was set out as stages and every one is done: that says it is over, where silence only
+        // suggests it (owner, 2026-12-26: "based on the steps it knows if its a scratch worker to exit").
+        // What is still open below (a question, a land, a message, a job) keeps it all the same.
+        let lane = name.to_string();
+        let finished = if work { state.store.read_async(move |c| Ok(crate::api::pipeline_runs::finished_at(c, &lane)?)).await.ok().flatten() } else { None };
+        let hours = if finished.is_some() { FINISHED_WORK_HOURS } else { hours };
         if hours == 0.0 {
             tracing::debug!(session = %name, work, measured = true, n_considered = 1, verdict = "worker_retirement_not_opted_in",
                 "idle retirement is opt-in and this worker has no idle limit set; kept");

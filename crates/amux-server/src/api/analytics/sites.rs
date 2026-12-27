@@ -161,6 +161,14 @@ struct Around {
     at: String,
     #[serde(default)]
     minutes: Option<i64>,
+    /// Split what happened since by the version of this flag each person was on.
+    #[serde(default)]
+    flag: Option<String>,
+}
+
+/// The letters a flag's key may have (`flags::Flag::problem`); it becomes part of a JSON path below.
+fn flag_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 200 && k.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 fn moment(s: &str) -> Option<i64> {
@@ -197,10 +205,30 @@ pub fn around(c: &Connection, project: &str, at: i64, minutes: i64, now: i64) ->
         "after": span(at)?, "before": span(at - len)?, "week_before": span(at - 7 * 86_400_000)?}))
 }
 
+/// What people on each version of a flag did since `at`: the numbers a rollout is judged on. Someone who was
+/// shown two versions counts in neither, as in an A/B test. `errors` is null while the project has never sent one.
+pub fn by_version(c: &Connection, project: &str, flag: &str, at: i64, now: i64) -> rusqlite::Result<Value> {
+    let path = format!("$.\"$feature/{flag}\"");
+    let errors: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE project=?1 AND event='$exception')", [project], |r| r.get(0))?;
+    let mut st = c.prepare(
+        "WITH seen AS (SELECT COALESCE(a.person,e.person) AS who, e.event, CAST(json_extract(e.props,?2) AS TEXT) AS v
+           FROM events e LEFT JOIN aliases a ON a.project=e.project AND a.anon=e.person WHERE e.project=?1 AND e.ts>=?3 AND e.ts<=?4 AND json_extract(e.props,?2) IS NOT NULL LIMIT 500000),
+         one AS (SELECT who FROM seen GROUP BY who HAVING COUNT(DISTINCT v)=1)
+         SELECT v, COUNT(DISTINCT who), SUM(event='$pageview'), SUM(event='$exception'), COUNT(DISTINCT CASE WHEN event='$exception' THEN who END) FROM seen WHERE who IN (SELECT who FROM one) GROUP BY v ORDER BY v")?;
+    let mut n = 0;
+    let versions: serde_json::Map<String, Value> = st.query_map(params![project, path, at, now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?.into_iter()
+        .map(|(v, people, views, e, broke)| { n += people; (v, json!({"people": people, "views": views, "errors": errors.then_some(e), "people_with_errors": errors.then_some(broke)})) }).collect();
+    Ok(json!({"flag": flag, "since": at, "measured": true, "n_considered": n, "versions": versions}))
+}
+
 async fn release(Extension(db): Extension<Db>, Ask(q): Ask<Around>) -> Res<Json<Value>> {
     let now = now_ms();
     let Some(at) = moment(&q.at).filter(|t| *t > 0 && *t <= now + 60_000) else { return Err(No::bad("at", "Send the release time as RFC 3339 or a unix time, not in the future.")) };
     let minutes = q.minutes.unwrap_or(60);
+    if q.flag.as_deref().is_some_and(|k| !flag_key(k)) {
+        return Err(No::bad("flag", "A flag key uses letters, numbers, dashes, dots and underscores."));
+    }
     if !(1..=1440).contains(&minutes) {
         return Err(No::bad("minutes", "Compare 1 to 1440 minutes."));
     }
@@ -208,6 +236,9 @@ async fn release(Extension(db): Extension<Db>, Ask(q): Ask<Around>) -> Res<Json<
         let c = db.read()?;
         let Some(p) = store::project_by_key(&c, &q.key)? else { return Ok(Err(no_project())) };
         let mut v = around(&c, &p, at, minutes, now)?;
+        if let Some(flag) = q.flag.as_deref() {
+            v["by_version"] = by_version(&c, &p, flag, at, now.min(at + minutes * 60_000))?;
+        }
         v["project"] = json!(p);
         Ok(Ok(Json(v)))
     }).await?

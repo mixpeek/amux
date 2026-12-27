@@ -4,7 +4,7 @@
     amux box image connect ghcr.io/mixpeek/amux-land-runner[:TAG] [--name land]   add an image, pinned to its digest
     amux box image ls | preload NAME | rm NAME
     amux box job --image land [--dir REPO] [--ref COMMIT] [--size l] [--ttl 40m] [--out PATH]... [--dest DIR]
-                 [--volume NAME:/PATH[:rw]] [--env K=V] [--stage NAME] -- COMMAND
+                 [--volume NAME:/PATH[:rw]] [--env K=V] [--put PATH[:FOLDER]]... [--stage NAME] -- COMMAND
 
 The machine gets the commit, the image and the command. It gets no key, sign-in, setting or worker of ours, and no
 address. The answer is `pass`, `fail` or `unmeasured`: a machine that never started, died or ran out of time answers
@@ -207,6 +207,27 @@ def source(repo: str, sha: str):
     return f"mkdir -p {WORK} && tar -xf - -C {WORK}", tar.stdout
 
 
+def packed(B, puts: list) -> bytes:
+    """Local folders and files to send beside the commit, as one tar. Never a link, and never a file that looks like a credential."""
+    out, left = io.BytesIO(), []
+    with tarfile.open(fileobj=out, mode="w") as t:
+        for p in puts:
+            src, _, dest = p.partition(":")
+            root = Path(src).expanduser().resolve()
+            if not root.exists() or dest.startswith("/") or ".." in Path(dest).parts:
+                raise SystemExit(f"amux box job: --put {p!r}: PATH, or PATH:FOLDER under the work folder")
+            files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and not f.is_symlink() and "__pycache__" not in f.parts)
+            for f in files:
+                rel = f.name if root.is_file() else str(f.relative_to(root))
+                if re.search(r"\.env(\.|$)", rel) or B.file_secret_reason(rel, f.read_bytes()):
+                    left.append(rel)
+                    continue
+                t.add(f, arcname=str(Path(dest or root.name) / rel) if not root.is_file() or dest else rel, recursive=False)
+    if left:
+        B.say(f"verdict=box_job_put_left_out n={len(left)} files={','.join(left[:5])}")
+    return out.getvalue()
+
+
 def script(command: list, env: dict) -> str:
     """The command, with its exit code left where a second look can find it: a machine that dies leaves none."""
     line = command[0] if len(command) == 1 else shlex.join(command)
@@ -314,6 +335,10 @@ def cmd_job(a, B):
             rc, said, _ = on_job(B, sid, f"( {put} ) 2>&1", stdin=data)
             if rc != 0:
                 raise RuntimeError("the commit did not arrive whole: " + said.decode(errors="replace").strip()[-200:])
+        if a.put:
+            rc, said, _ = on_job(B, sid, f"mkdir -p {WORK} && tar -xf - -C {WORK} 2>&1", stdin=packed(B, a.put))
+            if rc != 0:
+                raise RuntimeError("the files sent beside it did not arrive whole: " + said.decode(errors="replace").strip()[-200:])
         start_s = round(time.time() - t0, 1)
         B.say(f"verdict=box_job_started id={jid} stage={a.stage or '-'} image={a.image}@{img['digest'][7:19]} commit={sha[:12] or '-'} start_s={start_s} log={log}")
         t1 = time.time()
@@ -374,7 +399,7 @@ def main(argv, B):
     j.add_argument("--owner", default="")
     j.add_argument("--log", default="")
     j.add_argument("--dest", default="", help="where --out files land here")
-    for f in ("--out", "--volume", "--env"):
+    for f in ("--out", "--volume", "--env", "--put"):
         j.add_argument(f, action="append", default=[])
     j.add_argument("--dry-run", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)

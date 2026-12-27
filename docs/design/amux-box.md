@@ -470,6 +470,8 @@ amux box job --image land-runner --dir . --size l --ttl 40m --stage rust -- carg
 - **Cost:** counted in the day's limit, with a receipt. The CPU and memory asked for are the most it can use.
 - **Images** are kept in `images.json` with every digest they have had. A tag that moves changes nothing until `connect` is run again.
   Private registries are not supported yet.
+- **`--put PATH[:FOLDER]`** sends local files that are not in the commit, beside it. Links, `.env` files and files that read like
+  credentials are left out and counted (`verdict=box_job_put_left_out`).
 - **`--volume NAME:/PATH`** mounts a Modal volume to read; `:rw` lets the job write it. Only a build of main should write what a change reads.
 
 ## GKE

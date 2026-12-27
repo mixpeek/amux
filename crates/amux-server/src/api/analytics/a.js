@@ -53,6 +53,8 @@
 
   // ── Sending ──
   let queue = [], timer = 0;
+  // The version of each thing this person is seeing, on everything they do after: $feature/<flag>.
+  const seeing = {};
   const send = batch => fetch(host + 'batch/', { method: 'POST', body: JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), batch }), keepalive: JSON.stringify(batch).length < 5e4, credentials: 'omit' });
   // What did not arrive waits for the next page, up to 200 events: a server that is away
   // for a while loses nothing. An event sent twice is kept once.
@@ -62,7 +64,7 @@
   const capture = (event, props) => {
     if (quiet) return;
     const s = visit();
-    queue.push({ uuid: id(), event, distinct_id: get('id'), timestamp: new Date().toISOString(), properties: Object.assign(page(), always, { $session_id: s }, props) });
+    queue.push({ uuid: id(), event, distinct_id: get('id'), timestamp: new Date().toISOString(), properties: Object.assign(page(), always, { $session_id: s }, seeing, props) });
     if (queue.length > 20) flush(); else if (!timer) timer = setTimeout(flush, 1500);
     seen(event);
   };
@@ -85,6 +87,7 @@
     flags: () => ready || loadFlags(),
     // Asking for a version is seeing it: an A/B test counts from here, once a page.
     flag: k => (ready || loadFlags()).then(f => {
+      if (k in f) seeing['$feature/' + k] = f[k];
       if (typeof f[k] === 'string' && !told[k]) { told[k] = 1; capture('$exposure', { $flag: k, $variant: f[k] }); }
       return f[k];
     }),

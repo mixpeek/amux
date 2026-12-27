@@ -137,6 +137,11 @@ kept for the pipeline; analytics does not read it.
 (`complete: false`) all three are cut to the time that has passed. `measured: false` means nothing
 was being counted yet. `errors` is null unless the project reports `$exception`.
 
+The script sends a page's own errors: the message, the file and the line, five a page at most. `data-errors="off"` on the
+script turns it off. Everything a person does after a flag is read carries `$feature/<flag>`, PostHog's name for it, so
+`&flag=<key>` adds `by_version`: people, views, errors and people who met one, for each version. Someone shown two versions
+counts in neither.
+
 ## Shared links are counted too
 
 A shared file or folder, and an app that runs its own server (`amux publish <port>`), get the same

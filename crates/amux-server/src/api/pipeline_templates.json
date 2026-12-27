@@ -1,0 +1,31 @@
+{
+  "code": {"title": "A change to code", "about": "From the first commit to live, followed in git, the land gate and the builder.", "stages": [
+    {"id": "write", "name": "Write", "role": "make", "check": {"by": "runner"}},
+    {"id": "checks", "name": "Checks", "role": "check", "check": {"by": "runner"}, "required": true, "target_s": 900},
+    {"id": "review", "name": "Review", "role": "review", "check": {"by": "runner"}, "needs": ["write"], "required": true, "target_s": 600},
+    {"id": "land", "name": "On main", "role": "land", "check": {"by": "runner"}, "needs": ["checks", "review"], "required": true, "target_s": 600},
+    {"id": "live", "name": "Live", "role": "deploy", "check": {"by": "runner"}, "required": true, "target_s": 900},
+    {"id": "seen", "name": "Seen working", "role": "result", "check": {"by": "judge"}}
+  ]},
+  "site": {"title": "A change to a website", "about": "Code, then the page itself is read, then it is watched.", "stages": [
+    {"id": "write", "name": "Write", "role": "make", "check": {"by": "runner"}},
+    {"id": "checks", "name": "Checks", "role": "check", "check": {"by": "runner"}, "required": true, "target_s": 900},
+    {"id": "review", "name": "Review", "role": "review", "check": {"by": "runner"}, "needs": ["write"], "required": true, "target_s": 600},
+    {"id": "land", "name": "On main", "role": "land", "check": {"by": "runner"}, "needs": ["checks", "review"], "required": true, "target_s": 600},
+    {"id": "published", "name": "Published", "role": "deploy", "check": {"by": "command", "run": "curl -fsS https://example.com/ | grep -q 'the new words'"}, "target_s": 600},
+    {"id": "canary", "name": "Canary 10%", "role": "rollout", "check": {"by": "rollout", "project": "my site", "flag": "new-words", "percent": 10, "hold_s": 86400, "people": 10}},
+    {"id": "half", "name": "Half", "role": "rollout", "check": {"by": "rollout", "project": "my site", "flag": "new-words", "percent": 50, "hold_s": 172800}},
+    {"id": "all", "name": "Everyone", "role": "rollout", "check": {"by": "rollout", "project": "my site", "flag": "new-words", "percent": 100, "hold_s": 86400}},
+    {"id": "result", "name": "Result", "role": "result", "check": {"by": "judge"}}
+  ]},
+  "month_end": {"title": "Month-end close", "about": "A workbook, its totals, the email, and a yes for that version.", "stages": [
+    {"id": "workbook", "name": "Workbook", "role": "make", "check": {"by": "file", "path": "close.xlsx"}},
+    {"id": "totals", "name": "Totals match", "role": "check", "check": {"by": "command", "run": "./tie-out.sh"}, "required": true},
+    {"id": "emailed", "name": "Emailed", "role": "send", "check": {"by": "event", "event": "email.sent"}},
+    {"id": "approved", "name": "Approved", "role": "approve", "check": {"by": "approve", "who": "the owner", "of": "workbook"}, "required": true},
+    {"id": "closed", "name": "Closed", "role": "result", "check": {"by": "judge"}}
+  ]},
+  "answer": {"title": "A question answered", "about": "One stage, for a question or a small errand.", "stages": [
+    {"id": "answer", "name": "Answer", "role": "result", "check": {"by": "judge"}}
+  ]}
+}

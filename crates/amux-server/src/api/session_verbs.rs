@@ -36835,6 +36835,9 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
     let full_sha = scan.full_sha.clone().unwrap_or_else(|| sha.clone());
     let files = scan.files.clone();
     let requests = scan.requests.clone();
+    if !empty {
+        crate::api::pipeline_runs::from_commit(state, name, &dir, &authoritative_subject, &requests).await;
+    }
     let scan_measured = scan.measured;
     let why_unmeasured = scan.why_unmeasured;
     let authoritative_subject_w = authoritative_subject.clone();

@@ -8026,6 +8026,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             if landing > 0 {
                 row["landing_step"] = crate::api::work::landing_step(&crate::config::amux_home(), &name);
             }
+            // Where its work is, from the one record of it (api/pipeline_runs.rs).
+            row["pipeline"] = crate::api::pipeline_runs::summary_of(&name);
             if row["work"] == json!(true) {
                 // Minutes idle before it closes, where a limit is set; 0 never does.
                 row["work_idle_minutes"] = json!(crate::api::work::idle_minutes(&name));

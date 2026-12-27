@@ -1,6 +1,6 @@
 # Pipelines for any work, seen through to the result
 
-Asked by the owner, 2026-12-26 (MSG-168714, and four follow-ups the same evening). Status: plan, nothing here is built. It is the detail of
+Asked by the owner, 2026-12-26 (MSG-168714, and four follow-ups the same evening). Status: being built since 2026-12-26 (MSG-168876); "Build order" says what exists. It is the detail of
 step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.md` (the view),
 `amux-box.md` (boxes and places), `land-runner-pool.md` (runners), `apps-cicd.md` (App releases),
 `analytics.md`. Vision: A1, A2, A3, A5, A8, A11, A17, A19, A22, A24, A25.
@@ -576,9 +576,38 @@ pipeline time and cost are charts like any other. Pipelines links to the chart a
 to 2.7%) takes about 830 people on each side, two weeks at half and half. So on amux.io a canary can catch a broken page in
 a day and can only judge clicks over weeks. The page shows both answers separately.
 
-## The proof: one real release, start to finish
+## The proof: real pipelines
 
-This is the acceptance test for the plan, asked for by the owner the same day. The pipeline is amux.io's
+The owner, 2026-12-26: "ur evaluation criteria should be 3 pipelines with different gates/steps." The plan is finished when they
+all run on the live server, from the first message to the last stage, with no stage closed by hand that a check should close.
+
+| | 1. A change to amux's own screens | 2. The amux homepage, with page analytics | 3. A customer's office work, on sample data |
+|---|---|---|---|
+| Kind of work | Code | A website | Office work, in an app, a CRM and shared files |
+| Stages | Write, checks, review, on main, live, seen working | Write to live, then published, canary, watch, result | Theirs, kept in the private repository. An app, its API, a workbook, an approval and an email |
+| Closed by | Git, the land gate, the builder, then a judgment | The same, then the page itself and Analytics | Evidence on file and the right person's yes |
+| Hard part | True times, and a second try after a refused gate | Numbers by version, with little traffic | An answer that is nearly evidence, work one piece short, a yes from the wrong person |
+| Passes when | Each stage's time is within 5 s of its record, and the card, the page and the board agree | A seeded broken version goes back by itself within 60 s | Every stage closes on evidence, none early, and each keeps what closed it |
+
+**Two more, asked for the same evening:**
+
+| | 4. Building amux for the Mac, off the Mac | 5. Mixpeek's own pipeline |
+|---|---|---|
+| Machines | GitHub's free Linux machines. It cross-compiles, so no Mac is needed | Mixpeek's runner pool on Google Cloud, in its own account |
+| Image and cache | GitHub's image, and the last build, checked by its signature | Mixpeek's runner image, its Python and engine caches |
+| Rules only it has | The Mac installs only what GitHub signed, from main | Its customers' planes, its test tiers, its own approvals and budget |
+| Today | 61 of 67 deploys used it. 5 of its last 12 builds failed, stopped five to nine minutes into a cold compile, so the Mac compiled those itself | Runs beside amux's and shares nothing with it by design; its baseline is measured before anything moves |
+| Passes when | 50 deploys in a row with no compile on the Mac, and push to live under 10 minutes at the median | Its lands run through its own definition, and nothing set for amux changes them, or the other way round |
+
+**Every pipeline is separate.** Its definition holds its own stages, and for each stage the place, the machine's size, the image, the caches it
+may read, its time limit and its share of the budget. Two pipelines may share a stage by name, never by accident. Changing one is a new
+version of that one alone.
+
+A customer's process is theirs: its stages, its data and its run stay in the private repository, and nothing here describes them.
+
+### The second one in full: a release with a rollout
+
+This is the longest of the three. The pipeline is amux.io's
 (`pages.yml`): real visitors, connected to amux Analytics on 2026-12-26 (`eaef0f3bc`), and no customer data.
 The change is one small item from `docs/homepage-experiments.md`, shown by a flag.
 
@@ -617,6 +646,22 @@ breaks run every night on a test copy of the site; the real rollout repeats with
 ## Build order
 
 One owner for all of it. Each step ends live, with an off switch, and with the old path it replaces deleted.
+
+**Built so far, 2026-12-26.**
+
+- **Step 0:** a day's limit over every cloud (`amux-box.md`, "Spend"). Measuring it showed about 176 USD on 2026-12-21 under a limit of 50.
+- **Step 1, first part:** the stage engine (`amux-core/src/pipeline.rs`), its records and routes (`/api/pipelines/runs`), the pass that
+  closes stages on evidence (`pipeline_watch.rs`), `pipeline.*` events, `amux plan`, the stages on Home, worker cards and the worker page,
+  and a page for one piece of work with Approve and Decline. A commit begins a pipeline by itself when its worker has none open, so
+  every change is followed without anyone asking (`AMUX_PIPELINE_AUTO=0` turns that off). The machines still do not send their own events: for code, the pass reads the
+  gate's receipts, `land.log` and the builder's record. Board cards do not follow stages yet.
+- **Step 1b, first part:** a scratch worker whose stages are all done closes after three minutes.
+- **Step 2:** `amux box image` and `amux box job` (`amux-box.md`, "Jobs and images"). A cold type check of the whole server took 4 minutes and
+  0.16 USD on a bare machine.
+- **Step 3, first part, switched off:** page errors and each person's version in Analytics, `GET /api/analytics/release?flag=`, and a rollout
+  stage that raises a flag's share, puts it back when it breaks for people, and hands too few numbers to the worker
+  (`pipeline_rollout.rs`). `AMUX_PIPELINE_ROLLOUT=1` turns it on, after the security review.
+- **Step 2b exists from another lane:** the land pool already runs checks on Modal machines.
 
 | Step | Build | Done when |
 |---|---|---|

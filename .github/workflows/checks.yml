@@ -150,7 +150,7 @@ jobs:
       - name: amux box on GKE renders the Job it was asked for, reads before it makes, and previews before it deletes
         run: bash scripts/test-amux-box-gke.sh
       - name: amux import names amux's own refusal, and a large folder reaches a Modal box whole
-        run: python3 scripts/test-amux-import-401.py && python3 scripts/test-box-modal-stdin.py && python3 scripts/test-amux-box-places.py && python3 scripts/test-box-day-limit.py && python3 scripts/test-box-job.py
+        run: python3 scripts/test-amux-import-401.py && python3 scripts/test-box-modal-stdin.py && python3 scripts/test-amux-box-places.py && python3 scripts/test-box-day-limit.py && python3 scripts/test-box-job.py && python3 scripts/test-cli-plan.py
       - name: amux export --no-workers leaves workers, cards and schedules out
         run: python3 scripts/test-amux-export-no-workers.py
       # A strained Mac gets a polite deploy build (nice 10, half the cores).

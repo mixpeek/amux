@@ -148,6 +148,13 @@ last = json.loads((tmp / "boxes" / "receipts.jsonl").read_text().splitlines()[-1
 ok("the receipt has the stage, digest, commit and price", last["job"]["stage"] == "check" and last["job"]["digest"] == D2 and last["job"]["commit"] == r["commit"] and last["measured"], last)
 ok("an ended job is not a running box", json.loads((tmp / "boxes" / f"{r['id']}.json").read_text())["state"] == "ended")
 
+side = tmp / "side"
+side.mkdir()
+(side / "a.txt").write_text("beside"), (side / "server.env").write_text("X=1"), (side / "link").symlink_to("/etc/passwd")
+rc, r, out = job("cat extra/a.txt; ls -a extra", "--put", f"{side}:extra")
+seen = Path(r["log"]).read_text()
+ok("files can be sent beside the commit, without a link or a file that looks like a credential", rc == 0 and "beside" in seen and "server.env" not in seen and "link" not in seen, (seen, out))
+ok("and only into the work folder", "--put" in refused(J.main, ["job", "--image", "img", "--put", f"{side}:../up", "--", "true"], B))
 ok("a job that fails exits 1 and says its code", job("exit 7")[:1] == (1,) and job("exit 7")[1]["why"] == "exit 7")
 (tmp / "exec.sh.dead").write_text("")
 rc, r, _ = job("true")
