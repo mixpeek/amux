@@ -42,7 +42,9 @@ jobs:
     # Free like ubuntu-latest, and it compiles a one-line change in a median 156 s against
     # 227 s there (runs 51888329189, four edits each).
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    # A cold build took 17 minutes in all, a warm one 2 to 12. The group runs one at a time, so
+    # one that hangs holds every later one: 52022743928 did for over 30 minutes on 2026-12-26.
+    timeout-minutes: 35
     # One at a time, and only the newest commit waits: GitHub drops an older one still in line. A
     # build that has started is left to finish. The first two on main (51937334941, 51938039431)
     # were each stopped by the next push at about 8 minutes of a 14-minute cold build, and until

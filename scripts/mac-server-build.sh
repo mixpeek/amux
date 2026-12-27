@@ -142,11 +142,23 @@ PINS
       toolchain
     fi
     t=$(date +%s); say "tools ready $(( t - ${T0:-t} ))s after the start"
+    # This one compile needs about all of the machine's 16 GB. Without swap the kernel, or
+    # GitHub's own watch, ended it: "shutdown signal", exit 143 (runs 52021163712, 52021850527).
+    if sudo fallocate -l 16G /swap-build 2>/dev/null && sudo chmod 600 /swap-build && sudo mkswap /swap-build >/dev/null && sudo swapon /swap-build; then
+      say "swap added: $(free -m | awk '/^Mem/{m=$2} /^Swap/{print m " MB of memory, " $2 " MB of swap"}') verdict=mac_server_swap"
+    else
+      say "WARN no swap could be added; the compile has the memory alone verdict=mac_server_swap_failed"
+    fi
+    # The least memory left while it compiled, so the next step toward the ceiling is seen.
+    ( while :; do awk '/^MemAvailable/{print int($2/1024)}' /proc/meminfo; sleep 2; done > "$DIR.mem" 2>/dev/null ) & watch=$!
+    trap 'kill "$watch" 2>/dev/null || true' EXIT
     S="$PWD/scripts/mac-stubs"
     export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Clink-arg=-F$S -Clink-arg=-L$S"
     unset SDKROOT GH_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
     cargo zigbuild --locked --target "$TARGET" --profile deploy -p amux-server
     built=$(( $(date +%s) - t ))
+    kill "$watch" 2>/dev/null || true
+    say "memory: least available $(sort -n "$DIR.mem" | head -1) MB, swap in use at the end $(free -m | awk '/^Swap/{print $3}') MB verdict=mac_server_memory"
     git rev-parse HEAD > target/built-from
     B="target/$TARGET/deploy/amux-server"
     [ "$(head -c 8 "$B" | od -An -tx1 | tr -d ' \n')" = cffaedfe0c000001 ] || { say "$B is not an arm64 Mac program"; exit 1; }
