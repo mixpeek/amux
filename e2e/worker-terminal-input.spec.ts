@@ -16,10 +16,13 @@ test.describe.configure({ timeout: 90_000 });
 async function boot(page: Page, opts: { running?: boolean; on?: boolean; url?: string } = {}) {
   const asked: any[] = [], released: string[] = [], keys: string[] = [];
   const state = { running: opts.running !== false };
-  await page.addInitScript(on => {
+  await page.addInitScript(([on, names]) => {
     localStorage.setItem('amux_walkthrough_done', '1');
-    if (on && !sessionStorage.getItem('wt-seeded')) { sessionStorage.setItem('wt-seeded', '1'); localStorage.setItem('amux_worker_input', 'terminal'); }
-  }, !!opts.on);
+    if (on && !sessionStorage.getItem('wt-seeded')) {
+      sessionStorage.setItem('wt-seeded', '1');
+      for (const n of names) localStorage.setItem('amux_worker_input:' + n, 'terminal');
+    }
+  }, [!!opts.on, [A, B]] as const);
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [A, B].map(name => (
     { name, dir: '/tmp/wt', running: state.running, status: 'idle', renderer: 'terminal', flags: '', steering: [] })) }));
   await page.route(/\/api\/sessions\/wt-[a-z]+\/peek\?/, r => r.fulfill({ json: {
@@ -72,6 +75,20 @@ test('the message box is the default, and one switch each way', async ({ page },
   await expect(page.locator('#peek-cmd-input')).toBeVisible();
   await expect(page.locator('#peek-body')).toContainText('DRAWN-OUTPUT');
   await expect.poll(() => probe.released, 'the worker is let go').toContain(id);
+});
+
+test('the terminal switch is per worker: turning it on for one leaves the others on the message box', async ({ page }) => {
+  await boot(page);
+  await open(page, A);
+  await switchInput(page);
+  await live(page, A);
+  await open(page, B);
+  await expect(page.locator('#peek-cmd-input'), 'the other worker keeps the message box').toBeVisible();
+  await expect(page.locator('#peek-term .xterm')).toBeHidden();
+  await open(page, A);
+  await live(page, A);
+  expect(await page.evaluate(() => [localStorage.getItem('amux_worker_input:wt-alpha'), localStorage.getItem('amux_worker_input:wt-beta')]))
+    .toEqual(['terminal', null]);
 });
 
 test('every key goes to the terminal: /, Tab, Esc, Ctrl+B, Shift+Enter', async ({ page }) => {
@@ -153,8 +170,8 @@ test('a Workspace tile is the same view with the same choice', async ({ page }) 
   await boot(page, { on: true, url: '/?peekEmbed=' + A });
   await live(page, A);
   await expect(page.locator('#peek-term .xterm')).toBeVisible();
-  await page.evaluate(() => { localStorage.removeItem('amux_worker_input');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'amux_worker_input' })); });
+  await page.evaluate(n => { localStorage.removeItem('amux_worker_input:' + n);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'amux_worker_input:' + n })); }, A);
   await expect(page.locator('#peek-cmd-input'), 'a change in another window reaches this one').toBeVisible();
 });
 

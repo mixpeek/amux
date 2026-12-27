@@ -24317,7 +24317,13 @@ async function _chatCacheGet(name) {
 // The page holds no state worth keeping: the worker's terminal outlives it, so
 // a dropped socket opens a new view, which replays the scrollback. The server
 // lets go of the worker's width when the socket ends.
-const _WT_KEY = 'amux_worker_input';   // 'terminal', or absent for the message box
+// Per worker (owner, 2026-12-27: "when i press terminal currently it changes
+// all workers to terminal it should only change that one"): the key is
+// amux_worker_input:<worker>, 'terminal' or absent for the message box. The
+// old device-wide key turned every worker into a terminal, so it is dropped.
+const _WT_KEY = 'amux_worker_input';
+const _wtPickKey = name => _WT_KEY + ':' + name;
+try { localStorage.removeItem(_WT_KEY); } catch (e) {}
 const _wt = { name: null, term: null, fit: null, search: null, out: null, send: null, ro: null, ws: null, id: null,
   gen: 0, state: '', ctrl: false, fails: 0, timer: 0, sizeTimer: 0, triedAt: 0, early: '', earlyAt: 0 };
 // Keys typed while the terminal is still opening wait for it, as a native one's do.
@@ -24341,8 +24347,10 @@ function _wtTypeEarly() {
 function _wtShell() {
   return !!peekSession && sessions.some(s => s.name === peekSession && s.worker_type === 'shell');
 }
-function _wtOn() {
-  try { return localStorage.getItem(_WT_KEY) === 'terminal'; } catch (e) { _termQuiet('local storage unavailable', e); return false; }
+function _wtOn(name) {
+  name = name || peekSession;
+  if (!name) return false;
+  try { return localStorage.getItem(_wtPickKey(name)) === 'terminal'; } catch (e) { _termQuiet('local storage unavailable', e); return false; }
 }
 // The worker whose terminal should be on screen as a terminal now, or null.
 function _wtTarget() {
@@ -24352,7 +24360,8 @@ function _wtTarget() {
 function _wtShown() { return !!_wt.name && _wt.name === _wtTarget(); }
 
 function _wtSet(on) {
-  try { if (on) localStorage.setItem(_WT_KEY, 'terminal'); else localStorage.removeItem(_WT_KEY); }
+  if (!peekSession) return;
+  try { if (on) localStorage.setItem(_wtPickKey(peekSession), 'terminal'); else localStorage.removeItem(_wtPickKey(peekSession)); }
   catch (e) { showToast('This browser does not keep settings, so the input cannot be switched'); return; }
   amuxTrack('worker_input', { on: !!on, session: peekSession, measured: true, n_considered: 1, ver: APP_VER });
   _wtSync();
@@ -24367,7 +24376,7 @@ function _wtMenuItem(s) {
     + (_wtOn() ? 'Use the message box' : 'Type in terminal') + '</div>';
 }
 function _wtToggle() { _wtSet(!_wtOn()); }
-window.addEventListener('storage', e => { if (e.key === _WT_KEY) _wtSync(); });
+window.addEventListener('storage', e => { if (e.key && e.key.startsWith(_WT_KEY + ':')) _wtSync(); });
 
 // The one place that opens and closes the terminal: called when the worker, the
 // tab, the choice or the worker list changes.

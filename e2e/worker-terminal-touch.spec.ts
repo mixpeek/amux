@@ -53,7 +53,7 @@ const at = (page: Page) => page.evaluate(() => { const b = _wt.term.buffer.activ
 
 async function open(page: Page) {
   const typed: string[] = [];
-  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_worker_input', 'terminal'); });
+  await page.addInitScript(n => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_worker_input:' + n, 'terminal'); }, A);
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ name: A, dir: '/tmp/wt', running: true, status: 'idle', renderer: 'terminal', flags: '', steering: [] }] }));
   await page.route(/\/api\/sessions\/wt-touch\/peek\?/, r => r.fulfill({ json: { name: A, output: '', history: '', pane_cols: 100 } }));
   await page.route(/\/api\/terminal\/create$/, r => { const b = r.request().postDataJSON(); return r.continue({ postData: JSON.stringify({ cols: b.cols, rows: b.rows }) }); });
