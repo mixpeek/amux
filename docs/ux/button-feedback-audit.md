@@ -676,52 +676,9 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | View this folder as a searchable library | `_libOpen` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | + | `_libOpenBook` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Back | `_linkViewerReturn` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Show | `_locApplyRange` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | CSV | `_locExport` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| index.html | GPX | `_locExport` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| index.html | GeoJSON | `_locExport` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| index.html | Today | `_locSetDay` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | 1M | `_locSetPeriod` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | 1Y | `_locSetPeriod` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | 3M | `_locSetPeriod` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | 7D | `_locSetPeriod` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | All | `_locSetPeriod` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Next day | `_locShift` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Previous day | `_locShift` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Day by day | `_locShowDay` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Overview | `_locShowOverview` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Open This Mac settings | `_macSettingsOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_macWsMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | Delete | `_mapBulkDelete` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Delete list | `_mapDeleteList` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Delete | `_mapDeletePin` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Delete | `_mapDeleteTag` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | Not a duplicate | `_mapDupIgnore` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | Keep first | `_mapDupMerge` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | Keep second | `_mapDupMerge` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | + Pin | `_mapGeoQuickSave` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Link pins to Google places | `_mapLinkAllPlaces` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| app.js | Merge | `_mapMergeSelected` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Find duplicate pins | `_mapOpenDuplicates` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | History | `_mapPinHistory` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Find on Google | `_mapPlaceLink` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Refresh from Google | `_mapPlaceRefresh` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Save | `_mapSaveList` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
-| index.html | Save | `_mapSavePin` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Save | `_mapSaveTag` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Save current zoom/center as default | `_mapSetDefaultView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Share link | `_mapShareToggle` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| index.html | Location history | `_mapSidebarTab` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Pins | `_mapSidebarTab` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Lap | `_mapSwLap` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| app.js | Route | `_mapSwRoute` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Start | `_mapSwStart` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Stop | `_mapSwStop` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| index.html | Stopwatch for time trials: time, distance, pace  | `_mapSwToggle` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| index.html | Hide pins | `_mapTogglePins` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Collapse sidebar | `_mapToggleSidebar` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Open sidebar | `_mapToggleSidebar` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | … | `_mapToggleTagMode` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Try again | `_mapEnter` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Ask every @worker | `_mdAskAll` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | btn | `_mdBeacon` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Add model | `_mdlAdd` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
@@ -1766,7 +1723,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Send | `` | onclick |
 | app.js | Show every detail | `` | onclick |
 | app.js | Try again | `` | onclick |
-| app.js | View on Google Maps … | `` | onclick |
 | app.js | a | `` | onclick |
 | app.js | appr-sched- | `` | onclick |
 | app.js | button | `` | onclick |
@@ -2044,14 +2000,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Show entries list | `_jrnlToggleSidebar` | onclick |
 | app.js | ; html += | `_jrnlViewMedia` | onclick |
 | index.html | Back to file list | `_libClose` | onclick |
-| index.html | All Places | `_locAllPlaces` | onclick |
-| app.js | + | `_locFocus` | onclick |
-| app.js | + | `_locGoPlace` | onclick |
-| app.js | Battery saver | `_locNative` | onclick |
-| app.js | Full detail | `_locNative` | onclick |
-| app.js | Upload now | `_locNative` | onclick |
-| app.js | … | `_locNative` | onclick |
-| app.js | Show  | `_locToggleMode` | onclick |
 | app.js | Save current windows | `_macSettingsSaveWs` | onclick |
 | app.js | Change… | `_macSettingsSend` | onclick |
 | app.js | Check for Updates | `_macSettingsSend` | onclick |
@@ -2059,34 +2007,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Compact | `_macSettingsSend` | onclick |
 | app.js | Open | `_macSettingsSend` | onclick |
 | app.js | Update and Relaunch | `_macSettingsSend` | onclick |
-| index.html | Drop a pin on the map | `_mapAddPin` | onclick |
-| index.html | + Group | `_mapAddTag` | onclick |
-| index.html | Cancel | `_mapCloseModal` | onclick |
-| index.html | Close | `_mapCloseModal` | onclick |
-| index.html | map-dup-modal | `_mapCloseModal` | onclick |
-| index.html | map-list-modal | `_mapCloseModal` | onclick |
-| index.html | Cancel | `_mapClosePinModal` | onclick |
-| index.html | map-pin-modal | `_mapClosePinModal` | onclick |
-| index.html | Cancel | `_mapCloseTagModal` | onclick |
-| index.html | map-tag-modal | `_mapCloseTagModal` | onclick |
-| index.html | Export / import pins | `_mapExportMenu` | onclick |
-| app.js | All | `_mapFilterByTag` | onclick |
-| app.js | … | `_mapFilterByTag` | onclick |
-| app.js | + | `_mapFlyToPin` | onclick |
-| app.js | … | `_mapFlyToPin` | onclick |
-| index.html | Clear | `_mapGeoClear` | onclick |
-| app.js | + Save as Pin | `_mapGeoSavePin` | onclick |
-| app.js | … | `_mapGeoSelect` | onclick |
-| index.html | Center map on my location | `_mapLocateMe` | onclick |
-| app.js | Edit | `_mapOpenPinModal` | onclick |
-| app.js | … | `_mapOpenPinModal` | onclick |
-| app.js | Clear | `_mapRenderPins` | onclick |
-| app.js | Select  | `_mapSelect` | onclick |
-| app.js | Select all shown | `_mapSelectAll` | onclick |
-| index.html | Drop a pin by clicking the map | `_mapToggleDropMode` | onclick |
-| app.js | … | `_mapToggleStatus` | onclick |
-| index.html | Table view | `_mapToggleTable` | onclick |
-| app.js | + | `_mapToggleTagCheck` | onclick |
 | app.js | ov.querySelector('.md-dv-close') | `_mdDiagramClose` | addEventListener |
 | app.js | fig | `_mdDiagramOpen` | addEventListener |
 | index.html | Close search | `_mdSearchClose` | onclick |
