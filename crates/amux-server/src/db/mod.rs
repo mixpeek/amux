@@ -14,6 +14,7 @@
 //!   every mutation so SSE/delta-sync can publish revisioned StateEvents
 //!   (Invariant 35).
 
+mod read_pages;
 pub mod advance;
 pub mod artifact_store;
 pub mod audit_archive;
@@ -53,7 +54,7 @@ pub type ReadPool = r2d2::Pool<SqliteConnectionManager>;
 /// nothing recorded what was. `read()` is `#[track_caller]` and leaves its
 /// caller in a thread-local; r2d2 fires checkout on that same thread, inside
 /// `get()`, so the handler can file the connection under its caller.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadSite {
     Caller(&'static std::panic::Location<'static>),
     /// `read_async`: the closure's type name, which names the function that
@@ -131,6 +132,14 @@ impl r2d2::HandleEvent for ReadHolderEvents {
     fn handle_checkin(&self, event: r2d2::event::CheckinEvent) {
         if let Ok(mut held) = self.0.held.lock() {
             held.remove(&event.connection_id());
+        }
+    }
+}
+
+impl Drop for ProjectionRead {
+    fn drop(&mut self) {
+        if let Self::Dedicated(conn) = self {
+            read_pages::handed(conn, None);
         }
     }
 }
@@ -835,6 +844,7 @@ impl Store {
         let waited = t0.elapsed();
         match got {
             Ok(conn) => {
+                read_pages::handed(&conn, Some(site));
                 if waited >= Self::SLOW_ACQUIRE {
                     let st = self.read_pool.state();
                     let (attributed, holders) = self.read_holders.summary(5);
@@ -892,7 +902,9 @@ impl Store {
     /// tmux/git. A dedicated reader keeps the pool available while preserving
     /// SQLite's WAL snapshot semantics; callers must still single-flight and
     /// bound their external work.
+    #[track_caller]
     pub(crate) fn dedicated_read(&self) -> anyhow::Result<ProjectionRead> {
+        let site = ReadSite::Caller(std::panic::Location::caller());
         // SQLite gives each `:memory:` connection an independent database, so
         // a new connection would silently see an empty store. Preserve the
         // previous pooled behavior for that test/development configuration.
@@ -921,7 +933,10 @@ impl Store {
             Ok(conn)
         });
         match opened {
-            Ok(conn) => Ok(ProjectionRead::Dedicated(conn)),
+            Ok(conn) => {
+                read_pages::handed(&conn, Some(site));
+                Ok(ProjectionRead::Dedicated(conn))
+            }
             Err(e) => {
                 let side = |ext: &str| {
                     let mut p = self.db_path.as_os_str().to_owned();
@@ -1282,6 +1297,7 @@ fn spawn_checkpointer(
                 runs += 1;
                 max_ms = max_ms.max(t0.elapsed().as_millis() as u64);
                 if window.elapsed() >= SUMMARY {
+                    read_pages::log(window.elapsed());
                     let wal_bytes = std::fs::metadata(conn.path().map(|p| format!("{p}-wal")).unwrap_or_default())
                         .map(|m| m.len())
                         .ok();
@@ -1332,6 +1348,7 @@ fn writer_loop(
                 std::io::Error::other("writer mutation panicked; transaction rolled back"),
             )))
         });
+        read_pages::wrote(&conn, ReadSite::Caller(req.site));
         let work_ms = started.elapsed().as_millis() as u64;
         // SPLIT THE HOLD (AMUX-4830, corrected by AMUX-4837). This comment used
         // to assert "on this box it is the commit". THE MEASUREMENT SAYS THE
