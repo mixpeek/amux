@@ -95,14 +95,15 @@ at `/<app>/`. `/tools/` answers 410.
   new windows, forms or leaving the page.
 - **The dashboard checks each message** (`_toolMessage`, app.js): from Craft's origin only, known
   kinds, each field's type, and a file name that is plain and not hidden.
-- **Sign-in cookies.** Cookies ignore ports, so an app can plant one. A request that carries a
-  sign-in cookie twice is refused (`cross_site.rs`, which already refused writes from another port).
+- **Sign-in cookies.** Cookies ignore ports, so an app can plant one. When a
+  sign-in cookie comes twice, the one that signs somebody in is kept and the rest are dropped
+  (`cross_site.rs`, which already refused writes from another port). Two different people's are refused.
 
 What this does not cover. The two origins share a host, which `mixpeek-security` accepted on 2026-12-25
 for pinned Craft apps only; an app a user built, once public, needs a separate domain. An app can still send the file it was
 given to another machine over a peer connection (WebRTC): no browser rule covers that, and Chrome 151
 ignores the policy's `webrtc` directive (tried 2026-12-25). The server takes
-peer connections out of each app's page before its code runs, which stops a careless app and not a
+peer connections out of each app's page and the page around it before its code runs, which stops a careless app and not a
 determined one, so pins and reading what changed still matter. An app can also change the file it was given, or fill its folder with new ones. A
 device that reaches amux but not port 8925 gets the built-in viewer, or a note that names the
 address. Settings an app kept in the browser start fresh once.

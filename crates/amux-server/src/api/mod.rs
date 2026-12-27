@@ -461,6 +461,7 @@ pub fn router_with_connector_transport(
     page_api::install_state(state.clone());
     let state_for_member_identity = state.clone();
     let state_for_sidecars = state.clone();
+    let state_for_cross_site = state.clone();
     let protected = Router::new()
         .route("/api/sync", axum::routing::get(sync::delta_sync))
         .route("/api/events", axum::routing::get(sse::events))
@@ -1235,10 +1236,12 @@ pub fn router_with_connector_transport(
     // Outermost so verified member headers exist before BOTH auth and the
     // request logger inspect the request. The middleware strips its internal
     // marker before validating the cookie, so clients cannot self-assert it.
-    app.layer(axum::middleware::from_fn_with_state(
+    let app = app.layer(axum::middleware::from_fn_with_state(
         state_for_member_identity,
         org::local_member_identity,
-    ))
+    ));
+    // Outside even that: a planted sign-in cookie is dropped before anything reads one.
+    app.layer(axum::middleware::from_fn_with_state(state_for_cross_site, cross_site::settle))
 }
 
 /// Give an empty 405 a body that names the verb it wanted (AF-211).

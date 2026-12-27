@@ -17,35 +17,97 @@
 //! that: the iPhone's share extension writes with the owner's and names no origin
 //! (ios/AmuxShare), and a cloud server's door adds the member's to a script's request.
 //!
-//! A sign-in cookie sent twice is refused on every request. Cookies ignore ports, so a
-//! page on the apps origin (apps_origin.rs) can plant one of the same name beside the
-//! real one, and nothing in the request says which is which (mixpeek-security, 2026-12-25).
+//! A sign-in cookie sent twice is settled before anything reads it: the one that signs
+//! somebody in stays and the rest are dropped. Cookies ignore ports, so any page on this
+//! machine can plant one beside the real one, and refusing the pair let such a page lock a
+//! person out of amux until they cleared their cookies (mixpeek-security, 2026-12-26). Two
+//! that sign in two DIFFERENT people are still refused: nothing says whose request it is.
 //!
 //! `/pub/` and `/app/` are exempt: they relay to apps whose own requests are the
 //! app's business, and they never carry the owner's authority.
-use axum::extract::Request;
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-/// How many times the request carries the cookie `name`.
-fn times_sent(headers: &HeaderMap, name: &str) -> usize {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter(|c| c.trim().split_once('=').is_some_and(|(k, _)| k == name))
-        .count()
+/// Each value is looked up, so a request may not name thousands. Chrome keeps about 180
+/// cookies for a site, so no browser's own sign-in falls past this.
+const MOST_VALUES: usize = 200;
+
+/// The different values the request sends for the cookie `name`, in order. An empty one
+/// signs nobody in and nothing reads it.
+fn values_sent(headers: &HeaderMap, name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for v in headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')) {
+        if let Some((k, v)) = v.trim().split_once('=') {
+            if k == name && !v.is_empty() && out.len() < MOST_VALUES && !out.iter().any(|o| o == v) {
+                out.push(v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Leaves `value` as the request's one cookie called `name`.
+fn keep_only(headers: &mut HeaderMap, name: &str, value: &str) {
+    let mut kept = false;
+    let fields: Vec<HeaderValue> = headers.get_all(header::COOKIE).iter().filter_map(|field| {
+        // Nothing reads a field that is not text, so it cannot carry a sign-in.
+        let Ok(text) = field.to_str() else { return Some(field.clone()) };
+        let parts: Vec<&str> = text.split(';').map(str::trim).filter(|part| match part.split_once('=') {
+            Some((k, v)) if k == name => v == value && !std::mem::replace(&mut kept, true),
+            _ => !part.is_empty(),
+        }).collect();
+        if parts.is_empty() { None } else { HeaderValue::from_str(&parts.join("; ")).ok() }
+    }).collect();
+    headers.remove(header::COOKIE);
+    for field in fields {
+        headers.append(header::COOKIE, field);
+    }
+}
+
+/// Which of several values to keep. `whose` answers, for each, who it signs in.
+/// None when they sign in different people. When none signs anybody in the first
+/// stays, so a session that has ended still reads as one that ended.
+fn genuine(values: &[String], whose: &[Option<String>]) -> Option<String> {
+    let mut live = values.iter().zip(whose).filter_map(|(v, w)| w.as_ref().map(|w| (v, w)));
+    let Some((value, who)) = live.next() else { return values.first().cloned() };
+    live.all(|(_, w)| w == who).then(|| value.clone())
+}
+
+/// Settles a sign-in cookie sent more than once. False when two of them sign in
+/// different people; the headers are then as they came.
+async fn settle_sign_ins(state: &super::AppState, headers: &mut HeaderMap) -> bool {
+    use super::{org::MEMBER_COOKIE, static_files::OWNER_COOKIE};
+    for name in [OWNER_COOKIE, MEMBER_COOKIE] {
+        let values = values_sent(headers, name);
+        if values.len() < 2 {
+            continue;
+        }
+        let mut whose = Vec::with_capacity(values.len());
+        for value in &values {
+            whose.push(if name == MEMBER_COOKIE {
+                super::org::member_of_token(state, value).await
+            } else {
+                let mut one = HeaderMap::new();
+                if let Ok(v) = HeaderValue::from_str(&format!("{name}={value}")) {
+                    one.insert(header::COOKIE, v);
+                }
+                super::owner_sessions::current(state, &one).map(|_| "owner".to_string())
+            });
+        }
+        let Some(keep) = genuine(&values, &whose) else { return false };
+        tracing::warn!(cookie = name, measured = true, n_considered = values.len(),
+            verdict = "planted_sign_in_cookie_dropped", "a sign-in cookie came more than once; the one that signs somebody in was kept");
+        keep_only(headers, name, &keep);
+    }
+    true
 }
 
 /// Why a request is refused, or None to let it through.
 pub(crate) fn refusal(method: &Method, path: &str, authority: Option<&str>, headers: &HeaderMap) -> Option<&'static str> {
     if path.starts_with("/pub/") || path.starts_with("/app/") {
         return None;
-    }
-    if [super::static_files::OWNER_COOKIE, super::org::MEMBER_COOKIE].iter().any(|c| times_sent(headers, c) > 1) {
-        return Some("sign-in-cookie-twice");
     }
     browser_refusal(method, authority, headers)
 }
@@ -108,14 +170,32 @@ fn same_authority(origin: &str, own: &str, https: bool) -> bool {
     !own.is_empty() && split(origin) == split(own)
 }
 
+/// Marks a request whose sign-in cookies name two different people.
+#[derive(Clone)]
+struct TwoPeople;
+
+/// The outermost layer: org.rs reads the member cookie before any other, so a planted
+/// one has to be gone by then. `guard` refuses what this marks, inside the request log.
+pub(crate) async fn settle(State(state): State<super::AppState>, mut req: Request, next: Next) -> Response {
+    if !settle_sign_ins(&state, req.headers_mut()).await {
+        req.extensions_mut().insert(TwoPeople);
+    }
+    next.run(req).await
+}
+
 pub(crate) async fn guard(req: Request, next: Next) -> Response {
-    if let Some(site) = refusal(req.method(), req.uri().path(), req.uri().authority().map(|a| a.as_str()), req.headers()) {
+    let one_person = req.extensions().get::<TwoPeople>().is_none();
+    let mut why = refusal(req.method(), req.uri().path(), req.uri().authority().map(|a| a.as_str()), req.headers());
+    if !one_person && !req.uri().path().starts_with("/pub/") && !req.uri().path().starts_with("/app/") {
+        why = Some("two-people-signed-in");
+    }
+    if let Some(site) = why {
         tracing::warn!(method = %req.method(), path = %req.uri().path(), site, measured = true, n_considered = 1,
             verdict = "cross_site_request_refused",
             "a request that another site may have sent, or that carries two sign-ins, was refused");
-        if site == "sign-in-cookie-twice" {
+        if site == "two-people-signed-in" {
             return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/json")],
-                r#"{"error":"this browser sent two sign-in cookies for amux. Clear this site's cookies and sign in again.","code":"sign_in_cookie_twice"}"#).into_response();
+                r#"{"error":"this browser is signed in to amux as two different people. Clear this site's cookies and sign in again.","code":"sign_in_cookie_twice"}"#).into_response();
         }
         return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/json")],
             r#"{"error":"cross-site request refused: open amux at its own address and try again"}"#).into_response();
@@ -166,13 +246,29 @@ mod tests {
         for one in ["__Host-amux_owner=abc", "amux_member=abc"] {
             assert_eq!(refusal(&post, api, None, &h(&[("cookie", one)])), None, "{one}");
         }
-        // Two of one sign-in cookie: one was planted. Refused on a read as well.
-        for twice in ["amux_member=a; theme=dark; amux_member=b", "__Host-amux_owner=a; __Host-amux_owner=b"] {
-            assert_eq!(refusal(&Method::GET, api, None, &h(&[("cookie", twice), ("sec-fetch-site", "same-origin")])), Some("sign-in-cookie-twice"), "{twice}");
-        }
         assert_eq!(refusal(&Method::GET, api, None, &h(&[("cookie", "amux_member=a; __Host-amux_owner=b; x_amux_member=c")])), None);
         // Relays to apps are the app's business.
         assert_eq!(refusal(&post, "/pub/abc/form", None, &h(&[("sec-fetch-site", "cross-site")])), None);
         assert_eq!(refusal(&post, "/app/abc/form", None, &h(&[("sec-fetch-site", "same-site")])), None);
+    }
+
+    #[test]
+    fn the_genuine_sign_in_is_the_one_kept() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let who = |x: &[&str]| x.iter().map(|s| (!s.is_empty()).then(|| s.to_string())).collect::<Vec<_>>();
+        assert_eq!(genuine(&v(&["junk", "real"]), &who(&["", "ann"])), Some("real".into()));
+        assert_eq!(genuine(&v(&["old", "new"]), &who(&["ann", "ann"])), Some("old".into()), "one person twice is one person");
+        assert_eq!(genuine(&v(&["ended", "junk"]), &who(&["", ""])), Some("ended".into()));
+        assert_eq!(genuine(&v(&["a", "b"]), &who(&["ann", "bob"])), None);
+
+        let mut m = h(&[("cookie", "amux_member=junk; theme=dark; amux_member=real")]);
+        m.append(header::COOKIE, "amux_member=junk".parse().unwrap());
+        m.append(header::COOKIE, "amux_member=real; x_amux_member=c".parse().unwrap());
+        assert_eq!(values_sent(&m, "amux_member"), v(&["junk", "real"]));
+        keep_only(&mut m, "amux_member", "real");
+        let left: Vec<&str> = m.get_all(header::COOKIE).iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(left, ["theme=dark; amux_member=real", "x_amux_member=c"]);
+        let many = (0..5000).map(|i| format!("amux_member={i}")).collect::<Vec<_>>().join("; ");
+        assert_eq!(values_sent(&h(&[("cookie", &many)]), "amux_member").len(), MOST_VALUES);
     }
 }

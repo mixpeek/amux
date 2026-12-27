@@ -511,7 +511,8 @@ fn shell(id: &str, dashboards: &[String]) -> Response {
         <title>{id}</title><style>html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style></head>\
         <body><script src=\"{SHELL_JS}?v={}\" data-app=\"{id}\" data-dashboards=\"{}\"></script></body></html>",
         amux_dashboard::asset_version(), dashboards.join(" "));
-    let mut resp = html.into_response();
+    // The app can reach this page's window, so it gives up peer connections too.
+    let mut resp = without_peers(html.into_bytes()).into_response();
     resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
     resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp

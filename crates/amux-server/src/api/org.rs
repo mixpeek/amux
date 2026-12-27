@@ -748,6 +748,18 @@ async fn lookup_member(state: &AppState, token: &str) -> Result<anyhow::Result<O
     lookup_member_within(state, token, super::org_sessions::idle_secs()).await
 }
 
+/// The member id this session token signs in now, or None. A store that cannot be read
+/// answers None too: an unchecked session may have ended.
+pub(crate) async fn member_of_token(state: &AppState, token: &str) -> Option<String> {
+    match lookup_member(state, token).await {
+        Ok(Ok(m)) => m.map(|m| m.id),
+        _ => {
+            tracing::warn!(target: "amux::local_invite", measured = false, verdict = "member_session_unread", "a member's session could not be checked");
+            None
+        }
+    }
+}
+
 /// `idle`: seconds a sign-in from an invite may go unused, 0 for no limit.
 async fn lookup_member_within(state: &AppState, token: &str, idle: i64) -> Result<anyhow::Result<Option<MemberIdentity>>, tokio::task::JoinError> {
     let (store, token) = (state.store.clone(), token.to_string());
@@ -2884,6 +2896,39 @@ mod tests {
         // Control: without the tailnet owner, a forged cookie gets no owner session.
         let (_, headers, shell) = raw_send(&app, "GET", "/", "", &[("cookie", "amux_member=forged-by-a-page")]).await;
         assert!(headers.get(header::SET_COOKIE).is_none() && !shell.contains(&owner_guard));
+    }
+
+    /// Cookies ignore ports, so a page of a Craft or Apps-tab app can plant one of the
+    /// sign-in's name. It locks nobody out and signs nobody in as someone else
+    /// (mixpeek-security, 2026-12-26).
+    #[tokio::test]
+    async fn a_planted_sign_in_cookie_beside_the_real_one_changes_nothing() {
+        let (app, _dir) = full_app();
+        let mut cookies = Vec::new();
+        for who in ["ann", "bob"] {
+            let (_, _, body) = raw_send(&app, "POST", "/api/org/invites",
+                &format!(r#"{{"email":"{who}@example.com","scope_level":"global","grant_host_access":true}}"#),
+                &[("authorization", "Bearer owner-token"), ("content-type", "application/json")]).await;
+            let token = serde_json::from_str::<Value>(&body).unwrap()["token"].as_str().unwrap().to_string();
+            let (_, headers, _) = raw_send(&app, "POST", &format!("/invite/{token}"),
+                &format!("email={who}%40example.com&name={who}"), &[("content-type", "application/x-www-form-urlencoded")]).await;
+            cookies.push(headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string());
+        }
+        let (ann, bob) = (&cookies[0], &cookies[1]);
+        let me = |cookie: String| { let app = app.clone(); async move { raw_send(&app, "GET", "/api/identity", "", &[("cookie", &cookie)]).await } };
+        let (status, _, alone) = me(ann.clone()).await;
+        assert!(status == StatusCode::OK && alone.contains("ann@example.com"), "premise: {status} {alone}");
+        for with in [format!("amux_member=junk; {ann}"), format!("{ann}; amux_member=junk"), format!("amux_member=x; amux_member=y; {ann}; {ann}")] {
+            let (status, _, body) = me(with.clone()).await;
+            assert!(status == StatusCode::OK && body.contains("ann@example.com"), "{with}: {status} {body}");
+        }
+        // Two real people: whose request it is cannot be told, so it is nobody's.
+        let (status, _, body) = me(format!("{ann}; {bob}")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("sign_in_cookie_twice"), "{body}");
+        // Junk alone signs nobody in, sent once or twice.
+        let (status, _, body) = me("amux_member=junk; amux_member=other".into()).await;
+        assert!(status != StatusCode::OK || !body.contains("@example.com"), "{status} {body}");
     }
 
     #[test]
