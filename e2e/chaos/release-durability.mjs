@@ -18,13 +18,17 @@ const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail ?? null).slice(0, 900)}`); };
 const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: {
   RUST_LOG: 'info', AMUX_ISOLATED: '0', AMUX_RS_SCHEDULER: '0', AMUX_BOARD_DRIVE_SECS: '0', AMUX_AUTOFIX_SECS: '0', AMUX_MODEL_CATALOG_REFRESH_SECS: '0',
-  AMUX_STORAGE_SWEEP_SECS: '86400', FAKE_CLAUDE_FULL: '1', AMUX_RELEASE_KEEPER_EVERY_S: '8', AMUX_RELEASE_KEEPER_SETTLE_S: '10', AMUX_WORK_DONE_MINUTES: '0' } });
+  AMUX_STORAGE_SWEEP_SECS: '86400', FAKE_CLAUDE_FULL: '1', AMUX_RELEASE_KEEPER_EVERY_S: '8', AMUX_RELEASE_KEEPER_SETTLE_S: '10', AMUX_WORK_DONE_MINUTES: '0',
+  // Archiving is the owner's; this private server has nobody to press the button.
+  AMUX_ALLOW_AGENT_SESSION_DELETE: '1' } });
 const sleep = ms => new Promise(s => setTimeout(s, ms));
 const call = (m, p, b, h = {}) => amux.req(m, p, b, 60000, { Authorization: 'Bearer ' + fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim(), ...h });
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const launched = n => amux.fakeLog().filter(e => e.event === 'launch' && e.cwd.split(path.sep).includes(n));
 const pids = n => new Set(launched(n).map(e => e.pid));
 const heard = (n, part) => { const p = pids(n); return amux.fakeLog().filter(e => p.has(e.pid) && (e.text || '').includes(part)); };
+/** All it was told, whole: the stand-in logs a message line by line. */
+const told = n => { const p = pids(n); return amux.fakeLog().filter(e => p.has(e.pid) && e.text).map(e => e.text).join('\n'); };
 const within = (f, ms = 90000) => waitFor('it', f, ms).then(() => true, () => false);
 const env = n => fs.readFileSync(path.join(amux.home, 'sessions', n + '.env'), 'utf8');
 const asleep = n => /CC_ARCHIVED="?1/.test(env(n));
@@ -95,7 +99,7 @@ try {
   check('left behind: the worker is started and told', await within(() => heard(left.n, 'is not released').length > 0, 120000), launched(left.n).length);
   await sleep(20000);
   const t = heard(left.n, 'is not released');
-  check('left behind: once, with the request, what stopped it and the uncommitted file', t.length === 1 && ['/api/slow', left.msg, '1 changed file', 'amux unreleased'].every(p => t[0].text.includes(p)), t);
+  check('left behind: once, with the request, what stopped it and the uncommitted file', t.length === 1 && ['/api/slow', left.msg, '1 changed file', 'amux unreleased'].every(p => told(left.n).includes(p)), told(left.n));
   check('left behind: its checkout is as it was', git(left.wt, 'rev-parse', 'HEAD') === left.sha && fs.readFileSync(path.join(left.wt, 'a'), 'utf8').startsWith('an edit'));
   const row = await pipeline(left.msg);
   check('left behind: Pipelines says stopped, why and what is next', row?.state === 'Stopped' && /\/api\/slow/.test(row.why) && /Next: /.test(row.why), row);
@@ -104,9 +108,8 @@ try {
   check('left behind: it is not called done', !asleep(left.n));
 
   check('being landed: not told, not called done', heard(moving.n, 'is not released').length === 0 && !asleep(moving.n));
-  const two = heard(twice.n, 'is not released');
   check('two checkouts: told of the one left behind, not of the one being landed', await within(() => heard(twice.n, 'is not released').length > 0, 60000)
-    && heard(twice.n, 'is not released').every(e => e.text.includes('fix(second)') && !e.text.includes('fix(first)')), two);
+    && await within(() => told(twice.n).includes('fix(second)'), 10000) && !told(twice.n).includes('fix(first)'), told(twice.n));
   const drop = spawnSync(path.join(import.meta.dirname, '../../amux'), ['unreleased', 'drop', other.sha.slice(0, 9), 'not', 'wanted'], { encoding: 'utf8', env: { ...process.env, CC_HOME: amux.home, AMUX_HOME: amux.home, AMUX_API: amux.base, AMUX_URL: amux.base, AMUX_SESSION: twice.n } });
   check('two checkouts: its worker can drop one, and the commit stays', drop.status === 0 && git(other.wt, 'rev-parse', 'HEAD') === other.sha, { out: drop.stdout, err: drop.stderr });
   check('landed: it completes by itself, and says on what proof', await within(() => asleep(landed.n), 120000) && JSON.parse(fs.readFileSync(path.join(amux.home, 'sessions', landed.n + '.meta.json'), 'utf8')).completed?.requests?.[0]?.[0] === landed.msg, env(landed.n));

@@ -1266,12 +1266,7 @@ async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
     // What was committed for a request and left behind stays in sight past the window, until it
     // is live or its request is closed.
     let left = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&crate::config::amux_home())).await.unwrap_or_default();
-    let mut held: HashMap<String, (String, String)> = HashMap::new();
-    for u in left.workers.iter().filter(|u| !u.landing && u.landed_as.is_none() && cx.wants(&u.worker)) {
-        for m in u.requests() {
-            held.insert(m.to_string(), (format!("{} commit(s) by {} are not on main: {}", u.commits.len(), u.worker, u.blocker), u.next.clone()));
-        }
-    }
+    let mut held = left.held(|w| cx.wants(w));
     for a in &mut asks {
         a.held = held.remove(&format!("MSG-{}", a.id));
     }

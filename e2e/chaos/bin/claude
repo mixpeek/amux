@@ -68,8 +68,11 @@ def transcript(kind, text, **extra):
     d = os.path.join(os.path.expanduser("~"), ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
     os.makedirs(d, exist_ok=True)
     at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".%03dZ" % (time.time() % 1 * 1000)
+    msg = {"role": kind, "content": text if kind == "user" else [{"type": "text", "text": text}]}
+    if kind == "assistant":
+        msg["id"] = "msg_" + uuid.uuid4().hex  # the CLI's own; amux reads no last words without it
     rec = dict({"type": kind, "uuid": str(uuid.uuid4()), "sessionId": SID, "cwd": os.getcwd(), "timestamp": at,
-                "message": {"role": kind, "content": text if kind == "user" else [{"type": "text", "text": text}]}}, **extra)
+                "message": msg}, **extra)
     with open(os.path.join(d, SID + ".jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
 

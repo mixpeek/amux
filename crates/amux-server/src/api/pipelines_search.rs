@@ -37,7 +37,7 @@ const FRESH_ASK_S: i64 = trail::ASKED_DAYS * 86400;
 pub(crate) const STAGES: [(&str, &str); 12] = [
     ("asked", "Asked, not started"), ("working", "In progress, no commit yet"), ("queued", "Waiting in line"), ("checks", "Being checked"), ("review", "In review"),
     ("main", "Merging to main"), ("deploy", "On main, deploying"), ("live", "Live"), ("landed", "On main, deploy not recorded here"), ("stopped", "Stopped"),
-    ("answered", "Answered or closed"), ("quiet", "Asked earlier, no change recorded"),
+    ("answered", "Answered or closed"), ("quiet", "Asked, no change recorded"),
 ];
 const ASKED: usize = 0;
 const WORKING: usize = 1;
@@ -454,13 +454,15 @@ pub(crate) fn build(i: Inputs) -> Index {
             "Closed" => (ANSWERED, format!("Closed: {}", why.chars().take(120).collect::<String>())),
             "Live" => (LIVE, "Live".into()),
             "On main" => (LANDED, "On main".into()),
+            "Stopped" => (STOPPED, format!("Stopped: {}", why.chars().take(200).collect::<String>())),
+            "No change" => (QUIET, "Taken by the worker, no change recorded".into()),
             _ if old => (QUIET, "Asked, no change recorded".into()),
             "In progress" => (WORKING, "In progress: a task, no commit yet".into()),
             _ => (ASKED, if a.queued { "Asked, not started: in the worker's queue".into() } else { "Asked, not started".to_string() }),
         };
         let mut d = Doc {
             id: id.clone(), kind: "message", worker: w.current(&a.worker).to_string(), subject: a.text.clone(), by: a.by.clone(), stage, say, since: a.at,
-            tense: if stage <= WORKING { "for" } else { "at" }, idle: stage == ASKED, on_you: state == "Waiting on you", ..Default::default()
+            tense: if stage <= WORKING { "for" } else { "at" }, failed_at: (stage == STOPPED).then_some(a.at), idle: stage == ASKED, on_you: state == "Waiting on you", ..Default::default()
         };
         words(&mut d, "", std::slice::from_ref(&id), "", "", "", "", &[], "");
         out.docs.push(d);
@@ -533,9 +535,14 @@ async fn said(state: &AppState, now: i64) -> anyhow::Result<(Vec<trail::Asked>, 
             Some((r["id"].as_str()?.to_string(), (s("status"), s("evidence"))))
         }));
     }
+    let turns = trail::turns(state, recent.iter().cloned().collect()).await?;
+    let mut held = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&crate::config::amux_home())).await.unwrap_or_default().held(|_| true);
     let titled: HashSet<String> = tokio::task::spawn_blocking(move || recent.into_iter().filter(|w| super::session_verbs::load_meta(w).contains_key("task_summary")).collect()).await.unwrap_or_default();
     for a in &mut all {
-        a.ledger = ledger.remove(&format!("MSG-{}", a.id));
+        let id = format!("MSG-{}", a.id);
+        a.ledger = ledger.remove(&id);
+        a.held = held.remove(&id);
+        a.turn = turns.get(&a.worker).and_then(|t| trail::turn_for(a.at, *t));
         a.titled = a.newest && titled.contains(&a.worker) && now - a.at <= FRESH_ASK_S
             && trail::title_task(&super::session_verbs::load_meta(&a.worker), a.at, true).is_some();
     }
@@ -1168,6 +1175,19 @@ mod tests {
         assert_eq!(first("push notifications"), ("Asked, not started".into(), "for".into(), 60));
         assert_eq!(first("ancient"), ("Asked, no change recorded".into(), "at".into(), 200 * 86400), "nobody knows it was never started");
         assert_eq!(ordinal("place 11 of 12, then place 2"), "11th of 12, then place 2");
+    }
+
+    /// The strip said 508 "Asked, not started" on 2026-12-27 while the list beside it said 16.
+    #[test]
+    fn a_message_a_worker_took_is_not_counted_as_not_started() {
+        let ask = |id, turn, held: Option<(&str, &str)>| trail::Asked { turn, held: held.map(|(a, b)| (a.to_string(), b.to_string())), ..asked(id, NOW - 60, "cloud", "fit it", "") };
+        let x = build(Inputs {
+            home: PathBuf::from("/h"), now: NOW, workers: workers(), logs: vec![], deploys: vec![], receipts: vec![], runner_of: json!({}), open: vec![], apps: vec![], patches: HashMap::new(),
+            asked: vec![ask(1, None, None), ask(2, Some(false), None), ask(3, Some(true), None), ask(4, Some(false), Some(("1 commit(s) by cloud are not on main: its last land stopped", "land it again")))],
+        });
+        let got: Vec<(&str, usize, bool)> = x.docs.iter().map(|d| (d.id.as_str(), d.stage, d.failed_at.is_some())).collect();
+        assert_eq!(got, [("MSG-1", ASKED, false), ("MSG-2", QUIET, false), ("MSG-3", WORKING, false), ("MSG-4", STOPPED, true)]);
+        assert!(x.docs[3].say.contains("its last land stopped"), "{}", x.docs[3].say);
     }
 
     #[test]

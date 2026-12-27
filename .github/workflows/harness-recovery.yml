@@ -22,7 +22,9 @@ jobs:
     # 2026-10-14 ("toomanyrequests: Data limit exceeded"), before any
     # recovery step ran.
     container: mirror.gcr.io/library/rust:bookworm
-    timeout-minutes: 30
+    # Every part runs even when one fails, so a red part no longer hides the rest. At 30 the
+    # job was cut off part way through the scenarios (run 52043067299, 2026-12-27).
+    timeout-minutes: 75
     steps:
       - name: Install private harness runtime
         run: apt-get update && apt-get install -y git tmux python3 ca-certificates procps ffmpeg lsof

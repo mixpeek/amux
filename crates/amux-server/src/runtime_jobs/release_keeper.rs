@@ -119,6 +119,19 @@ pub(crate) struct Record {
     pub workers: Vec<Unreleased>,
 }
 
+impl Record {
+    /// Requests whose work was left behind: what stopped it, and what comes next.
+    pub(crate) fn held(&self, wants: impl Fn(&str) -> bool) -> HashMap<String, (String, String)> {
+        let mut held = HashMap::new();
+        for u in self.workers.iter().filter(|u| !u.landing && u.landed_as.is_none() && wants(&u.worker)) {
+            for m in u.requests() {
+                held.insert(m.to_string(), (format!("{} commit(s) by {} are not on main: {}", u.commits.len(), u.worker, u.blocker), u.next.clone()));
+            }
+        }
+        held
+    }
+}
+
 fn record_path(home: &Path) -> PathBuf {
     home.join("run").join("unreleased.json")
 }
