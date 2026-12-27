@@ -494,8 +494,9 @@ pub fn web(c: &Connection, project: &str, tz: Tz, q: &Query, now: i64) -> rusqli
     let any = [Step { event: "$pageview".into(), ..Default::default() }, Step { event: "$pageleave".into(), ..Default::default() }];
     let len = r.to - r.from;
     let (data, partial) = rows(c, project, &any, &q.filters, &r)?;
-    let (old, _) = rows(c, project, &any, &q.filters, &Range { from: r.from - len, to: r.from })?;
-    let (nums, visits) = headline(&data);
+    let past = Range { from: r.from - len, to: r.from };
+    let (old, _) = rows(c, project, &any, &q.filters, &past)?;
+    let (nums, visits) = headline(&data, &spans(c, project, &r)?);
     let mut lists: BTreeMap<&str, HashMap<String, (u64, HashSet<&str>)>> = BTreeMap::new();
     for x in data.iter().filter(|x| x.event == "$pageview") {
         let p: Value = serde_json::from_str(&x.props).unwrap_or_default();
@@ -532,7 +533,7 @@ pub fn web(c: &Connection, project: &str, tz: Tz, q: &Query, now: i64) -> rusqli
     let online: i64 = c.query_row("SELECT COUNT(DISTINCT person) FROM events WHERE project=?1 AND ts>?2", rusqlite::params![project, now - 300_000], |r| r.get(0))?;
     let chart = trends(c, project, tz, &Query { steps: vec![Step { event: "$pageview".into(), math: "people".into(), label: "Visitors".into(), ..Default::default() }], ..q.clone() }, &r)?;
     let before = trends(c, project, tz, &Query { steps: vec![Step { event: "$pageview".into(), math: "people".into(), label: "Visitors before".into(), ..Default::default() }], ..q.clone() }, &Range { from: r.from - len, to: r.from })?;
-    Ok(json!({"now": nums, "before": headline(&old).0, "lists": lists, "chart": chart, "chart_before": before["series"], "online": online, "partial": partial, "n_considered": data.len()}))
+    Ok(json!({"now": nums, "before": headline(&old, &spans(c, project, &past)?).0, "lists": lists, "chart": chart, "chart_before": before["series"], "online": online, "partial": partial, "n_considered": data.len()}))
 }
 
 struct Visit<'a> {
@@ -540,17 +541,28 @@ struct Visit<'a> {
     first: i64,
     last: i64,
     views: u32,
+    clicked: bool,
     entry: String,
 }
 impl Visit<'_> {
-    /// One page and under ten seconds.
+    /// One page, no click and under ten seconds.
     fn bounced(&self) -> bool {
-        self.views <= 1 && self.last - self.first < 10_000
+        self.views <= 1 && !self.clicked && self.last - self.first < 10_000
     }
 }
 
-fn headline(data: &[Row]) -> (Value, HashMap<&str, Visit<'_>>) {
-    let mut v: HashMap<&str, Visit<'_>> = HashMap::new();
+/// When each session began and ended, by everything it sent, and whether it clicked.
+type Spans = HashMap<String, (i64, i64, bool)>;
+fn spans(c: &Connection, project: &str, r: &Range) -> rusqlite::Result<Spans> {
+    let mut q = c.prepare("SELECT session, MIN(ts), MAX(ts), MAX(event='$autocapture') FROM events WHERE project=?1 AND ts>=?2 AND ts<?3 AND session<>'' GROUP BY session")?;
+    let out = q.query_map(rusqlite::params![project, r.from, r.to], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?.collect();
+    out
+}
+
+/// `data` is page views and page leaves. A visit is a session that saw a page in the
+/// range: one that only left a page opened before it is counted where it began.
+fn headline<'a>(data: &'a [Row], spans: &Spans) -> (Value, HashMap<&'a str, Visit<'a>>) {
+    let mut v: HashMap<&'a str, Visit<'a>> = HashMap::new();
     let mut who = HashSet::new();
     let mut views = 0u64;
     for x in data {
@@ -560,12 +572,17 @@ fn headline(data: &[Row]) -> (Value, HashMap<&str, Visit<'_>>) {
             who.insert(x.person.as_str());
         }
         let key = if x.session.is_empty() { &x.person } else { &x.session };
-        let e = v.entry(key).or_insert_with(|| Visit {
-            who: &x.person, first: x.ts, last: x.ts, views: 0, entry: text(&serde_json::from_str::<Value>(&x.props).unwrap_or_default()["$pathname"]),
+        let e = v.entry(key).or_insert_with(|| {
+            let (first, last, clicked) = spans.get(&x.session).copied().unwrap_or((x.ts, x.ts, false));
+            Visit { who: &x.person, first, last, views: 0, clicked, entry: String::new() }
         });
-        e.last = x.ts;
+        e.last = e.last.max(x.ts);
+        if page && e.views == 0 {
+            e.entry = text(&serde_json::from_str::<Value>(&x.props).unwrap_or_default()["$pathname"]);
+        }
         e.views += page as u32;
     }
+    v.retain(|_, s| s.views > 0);
     let n = v.len().max(1) as f64;
     let secs = v.values().map(|s| (s.last - s.first) as f64 / 1000.0).sum::<f64>() / n;
     let bounce = v.values().filter(|s| s.bounced()).count() as f64 / n;

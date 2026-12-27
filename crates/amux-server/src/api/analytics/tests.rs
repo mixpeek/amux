@@ -103,6 +103,31 @@ fn signing_in_joins_the_visitor_to_the_person() {
     assert_eq!(p["links"], json!([{"step": 0, "from": "/", "to": "/app", "n": 1}]));
 }
 
+/// The three ways visits, their length and bounce were off against PostHog on the same
+/// week of events (evals/analytics-parity).
+#[test]
+fn a_visit_saw_a_page_and_lasts_as_long_as_anything_it_sent() {
+    let d = t("2027-01-05T15:00:00Z");
+    let page = |s: &str| json!({"$pathname": "/", "$session_id": s});
+    let (_d, db) = with(&[
+        // Opened before midnight, left today: counted on the day it began.
+        ("late", "$pageview", t("2027-01-04T23:59:00Z"), page("late")),
+        ("late", "$pageleave", t("2027-01-05T00:05:00Z"), page("late")),
+        // One page, then an event of the site's own 60 seconds in.
+        ("reader", "$pageview", d, page("reader")),
+        ("reader", "video_watched", d + 60_000, page("reader")),
+        // One page and a click after two seconds: not a bounce.
+        ("clicker", "$pageview", d, page("clicker")),
+        ("clicker", "$autocapture", d + 2_000, page("clicker")),
+        ("gone", "$pageview", d, page("gone")),
+        ("gone", "$pageleave", d + 2_000, page("gone")),
+    ]);
+    let w = query::web(&db.read().unwrap(), "p", Tz::UTC, &Query { from: "2027-01-05".into(), to: "2027-01-05".into(), ..Default::default() }, d + H).unwrap();
+    assert_eq!((&w["now"]["visits"], &w["before"]["visits"]), (&json!(3), &json!(1)));
+    assert!((w["now"]["seconds"].as_f64().unwrap() - 64.0 / 3.0).abs() < 1e-9, "{}", w["now"]);
+    assert!((w["now"]["bounce"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-9, "{}", w["now"]);
+}
+
 #[test]
 fn the_libraries_shapes_all_decode() {
     use base64::Engine;

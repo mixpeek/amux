@@ -1,0 +1,4 @@
+[
+  {"site": "amux.io", "hosts": ["amux.io", "www.amux.io"], "amux": "517fd270dfe3", "posthog": "378145", "ga_env": "GA4_PROPERTY_AMUX_IO", "amux_eval": "98a68db64e67"},
+  {"site": "mixpeek.com", "hosts": ["mixpeek.com", "www.mixpeek.com"], "amux": "ab88c5974ec1", "posthog": "329187", "ga_env": "GA4_PROPERTY_MIXPEEK_COM", "amux_eval": "98a68db64e67"}
+]
