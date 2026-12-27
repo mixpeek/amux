@@ -26,8 +26,12 @@ def theme(t):
 
 css = open(CSS, encoding="utf-8").read()
 root, light = tokens(css, "  :root {"), tokens(css, "  body.light {")
-px = lambda n: float(root["radius-" + n].rstrip("px"))
-CONTROL, DIALOG = px("lg"), px("2xl")   # --radius-control and --radius-dialog
+def corner(name):   # what the dashboard calls it, followed to the size it stands for today
+    v = root["radius-" + name]
+    while v.startswith("var(--"):
+        v = root[v[6:-1]]
+    return float(v.rstrip("px"))
+CONTROL, DIALOG = corner("control"), corner("dialog")
 D, L = theme(root), theme({**root, **light})
 
 both = lambda f: {"lightMode": f(L), "darkMode": f(D)}
