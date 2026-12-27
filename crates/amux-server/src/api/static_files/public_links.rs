@@ -325,7 +325,8 @@ pub(crate) fn secret_like_name(name: &str) -> bool {
     exact.contains(&n.as_str())
         || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa")
         || suffixes.iter().any(|s| n.ends_with(s))
-        || n.contains("secret") || n.contains("credential") || n.contains("password") || n.contains("token")
+        // A stylesheet is not where a key is kept: `tokens.css` is a site's colors and fonts.
+        || (!n.ends_with(".css") && ["secret", "credential", "password", "token"].iter().any(|w| n.contains(w)))
 }
 
 /// `https://host[:port]` with no trailing slash, or None.
@@ -1416,6 +1417,9 @@ fn as_site_asset(path: &Path, mut r: Response) -> Response {
         "wasm" => "application/wasm",
         "webmanifest" => "application/manifest+json",
         "map" => "application/json; charset=utf-8",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "vtt" => "text/vtt; charset=utf-8",
         _ => return r,
     };
     let plain = r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_none_or(|ct| ct.starts_with("text/plain") || ct.starts_with("application/octet-stream"));
@@ -1805,14 +1809,23 @@ mod tests {
         assert!(r.headers().get(header::SET_COOKIE).is_none());
     }
 
+    /// With `nosniff` a caption track of the wrong type does not load.
+    #[test]
+    fn a_sites_fonts_and_captions_go_out_as_what_they_are() {
+        for (n, want) in [("a.woff2", "font/woff2"), ("a.WOFF", "font/woff"), ("a.vtt", "text/vtt; charset=utf-8"), ("a.bin", "application/octet-stream")] {
+            let r = as_site_asset(Path::new(n), ([(header::CONTENT_TYPE, "application/octet-stream")], "x").into_response());
+            assert_eq!(r.headers()[header::CONTENT_TYPE], want, "{n}");
+        }
+    }
+
     #[test]
     fn secrets_are_refused_by_name_even_unhidden() {
         for n in ["id_rsa", "id_ed25519.pub", "server.pem", "tls.key", "prod.env", "credentials.json", "my-secrets.txt",
-            "app.sqlite", "terraform.tfstate", "api_token.txt"] {
+            "app.sqlite", "terraform.tfstate", "api_token.txt", "tokens.json", "tokens.css.env"] {
             assert!(secret_like_name(n), "{n}");
             assert!(file_refused(Path::new(&format!("/home/x/share/{n}"))).is_some(), "{n}");
         }
-        for n in ["index.html", "report.pdf", "styles.css", "data.csv"] {
+        for n in ["index.html", "report.pdf", "styles.css", "data.csv", "tokens.css"] {
             assert!(!secret_like_name(n), "{n}");
         }
     }
