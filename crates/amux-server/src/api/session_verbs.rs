@@ -30138,13 +30138,23 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // Answer ONLY the interactive menu (a banner has no selector, and a stray
         // Enter into a working lane injects a newline). The presence-based clear
         // above handles everything else.
-        // On a raw terminal a person may be reading the menu: only once its reset has passed.
-        if menu && rate_limit_action() != "off" && (!raw || (reset > 0 && reset <= observed_now)) {
+        // On a raw terminal a person may be reading the menu: only once its limit is over.
+        // Closed, the lane sits at its prompt and `auto_resume_decision` continues it.
+        if menu && rate_limit_action() != "off"
+            && (!raw || raw_limit_is_over(reset, meta_i64(&load_meta(name), "rate_limited_since"), account_changed_at, observed_now)) {
             let (ok, msg) = send_keys_op(name, "Enter").await;
             tracing::warn!(session = %name, ok, detail = %msg, "swept a rate-limit menu — answered 'stop and wait'");
         }
     }
     found
+}
+
+/// Is the limit an isolated worker's menu is about over? Its reset passed, or this
+/// machine signed in to another Claude account after the limit was hit. The second was
+/// missing on 2026-12-27: named workers went on within seconds of the switch, and 22
+/// scratch workers stayed at the menu, whose own reset was six days away.
+fn raw_limit_is_over(reset: i64, limited_since: i64, account_changed_at: i64, now: i64) -> bool {
+    (reset > 0 && reset <= now) || (limited_since > 0 && limited_since < account_changed_at)
 }
 
 /// Tell a worker, once, that a wait loop it started can never finish (#572).
@@ -61417,6 +61427,16 @@ mod steer_max_age_tests {
         assert_eq!(tokens_used(&json!(817_201u64)), Some(817_201));
         assert_eq!(tokens_used(&json!({"total": 12345})), Some(12345));
         assert_eq!(tokens_used(&json!({"input": 100, "output": 23})), Some(123));
+    }
+
+    #[test]
+    fn an_isolated_workers_limit_menu_is_over_after_its_reset_or_an_account_change() {
+        let (hit, now, next_week) = (1_000, 5_000, 600_000);
+        assert!(!raw_limit_is_over(next_week, hit, 0, now), "same account, reset ahead: the menu is the person's");
+        assert!(raw_limit_is_over(next_week, hit, 4_000, now), "another account since the limit");
+        assert!(!raw_limit_is_over(next_week, 4_500, 4_000, now), "the new account ran out too");
+        assert!(raw_limit_is_over(4_900, 4_500, 4_000, now), "its reset passed");
+        assert!(!raw_limit_is_over(0, 0, 4_000, now), "no limit was recorded");
     }
 
     /// THE DISTINCTION, IN BOTH DIRECTIONS. Getting it wrong one way deadlocks a
