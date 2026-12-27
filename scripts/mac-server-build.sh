@@ -149,16 +149,31 @@ PINS
     else
       say "WARN no swap could be added; the compile has the memory alone verdict=mac_server_swap_failed"
     fi
-    # The least memory left while it compiled, so the next step toward the ceiling is seen.
-    ( while :; do awk '/^MemAvailable/{print int($2/1024)}' /proc/meminfo; sleep 2; done > "$DIR.mem" 2>/dev/null ) & watch=$!
-    trap 'kill "$watch" 2>/dev/null || true' EXIT
+    # The least memory left while it compiled, so the next step toward the ceiling is seen. A build
+    # that dies says it too: as it goes for each 512 MB lost below 2 GB, because a machine that is
+    # shut down may never reach the end of this script, and once more when the script ends.
+    mem_watch() {
+      local m said=2048
+      while m=$(awk '/^MemAvailable/{print int($2/1024)}' "${MEMINFO:-/proc/meminfo}") && [ -n "$m" ]; do
+        echo "$m" >> "$DIR.mem"
+        [ "$m" -gt $(( said - 512 )) ] || { said=$m; say "memory: $m MB left while compiling verdict=mac_server_memory_low"; }
+        sleep "${MEM_EVERY_S:-2}"
+      done
+    }
+    mem_report() {
+      kill "$watch" 2>/dev/null || true
+      [ -s "$DIR.mem" ] || return 0
+      say "memory: least available $(awk 'NR==1||$1<m{m=$1} END{print m}' "$DIR.mem") MB, swap in use at the end $(free -m 2>/dev/null | awk '/^Swap/{print $3}') MB verdict=mac_server_memory"
+      rm -f -- "$DIR.mem"
+    }
+    rm -f -- "$DIR.mem"; mem_watch & watch=$!
+    trap mem_report EXIT
     S="$PWD/scripts/mac-stubs"
     export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Clink-arg=-F$S -Clink-arg=-L$S"
     unset SDKROOT GH_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
     cargo zigbuild --locked --target "$TARGET" --profile deploy -p amux-server
     built=$(( $(date +%s) - t ))
-    kill "$watch" 2>/dev/null || true
-    say "memory: least available $(sort -n "$DIR.mem" | head -1) MB, swap in use at the end $(free -m | awk '/^Swap/{print $3}') MB verdict=mac_server_memory"
+    mem_report
     git rev-parse HEAD > target/built-from
     B="target/$TARGET/deploy/amux-server"
     [ "$(head -c 8 "$B" | od -An -tx1 | tr -d ' \n')" = cffaedfe0c000001 ] || { say "$B is not an arm64 Mac program"; exit 1; }
