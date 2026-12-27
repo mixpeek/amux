@@ -73,7 +73,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 pub const OBJECTS: &[&str] = &["person", "company", "deal"];
-pub const TYPES: &[&str] = &["text", "number", "currency", "date", "checkbox", "rating", "select", "status", "url", "person", "company"];
+pub const TYPES: &[&str] = &["text", "number", "currency", "date", "checkbox", "rating", "select", "status", "url", "person", "company", "address"];
 const PAGE: usize = 200;
 const PAGE_MAX: usize = 5000;
 
@@ -296,6 +296,15 @@ fn check(conn: &Connection, a: &Attr, v: &Value) -> Result<Option<Value>, String
 }
 
 fn check_one(conn: &Connection, a: &Attr, v: &Value) -> Result<Option<Value>, String> {
+    // An address reaches the write already checked by crm_address::verify_values
+    // (the routes run it first, since the check is a network call).
+    if a.ty == "address" {
+        return if super::crm_address::is_stored(v) {
+            Ok(Some(v.clone()))
+        } else {
+            Err(format!("{} is an address; send it through PUT /api/crm/records/<id>/values or /assert, which check it first", a.slug))
+        };
+    }
     let s = match v {
         Value::String(s) => s.trim().to_string(),
         Value::Null => String::new(),
@@ -1176,8 +1185,43 @@ async fn record_route(State(state): State<AppState>, Path(id): Path<String>) -> 
 
 async fn values_route(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     let by = source_of(&json!({}), &headers);
-    let Some(values) = body.as_object().cloned() else { return (StatusCode::BAD_REQUEST, Json(json!({ "error": "send {slug: value}" }))).into_response() };
+    let Some(mut values) = body.as_object().cloned() else { return (StatusCode::BAD_REQUEST, Json(json!({ "error": "send {slug: value}" }))).into_response() };
+    if let Err(r) = verify_addresses(&state, AddrTarget::Record(id.clone()), &mut values).await {
+        return r;
+    }
     done(write(&state, move |c| Ok(set_values(c, &id, &values, &by)?.map(|changed| (json!({ "ok": true, "changed": changed }), "crm_value", id.clone())))).await)
+}
+
+enum AddrTarget {
+    Record(String),
+    Object(String),
+}
+
+/// Check every address-typed value in `values` against the Census geocoder,
+/// replacing each with its checked form (crm_address.rs). Err is the response
+/// to send: 400 with the reason an address was refused.
+async fn verify_addresses(state: &AppState, target: AddrTarget, values: &mut Map<String, Value>) -> Result<(), Response> {
+    let store = state.store.clone();
+    let types = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(String, String, String, bool)>> {
+        let conn = store.read()?;
+        let object = match target {
+            AddrTarget::Record(id) => match target_of(&conn, &id) { Some((t, _)) => t, None => return Ok(vec![]) },
+            AddrTarget::Object(o) => o,
+        };
+        Ok(attrs(&conn, &object)?.into_iter().map(|a| (a.slug, a.id, a.ty, a.multi)).collect())
+    })
+    .await;
+    let types = match types {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return Err(internal(e)),
+        Err(e) => return Err(internal(anyhow::anyhow!(e))),
+    };
+    if !types.iter().any(|(_, _, ty, _)| ty == "address") {
+        return Ok(());
+    }
+    super::crm_address::verify_values(values, &types)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e, "code": "address_unverified" }))).into_response())
 }
 
 async fn history_route(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -1211,6 +1255,10 @@ async fn assert_route(State(state): State<AppState>, headers: HeaderMap, Path(ob
         "deal" => &["title"],
         _ => return refuse(format!("object is one of {}", OBJECTS.join(", "))),
     };
+    let mut values = values;
+    if let Err(r) = verify_addresses(&state, AddrTarget::Object(object.clone()), &mut values).await {
+        return r;
+    }
     let key = values.get(&by_field).map(plain).unwrap_or_default().trim().to_string();
     if key.is_empty() {
         return refuse(format!("values has nothing under match {by_field:?}"));
@@ -1348,8 +1396,15 @@ async fn delete_list(State(state): State<AppState>, Path(id): Path<String>) -> R
     }).await)
 }
 
-async fn add_entries(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+async fn add_entries(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(mut body): Json<Value>) -> Response {
     let by = source_of(&json!({}), &headers);
+    // A list's own address attributes go through the geocoder like a record's:
+    // check_one accepts only the stored shape, and only verify_values makes it.
+    if let Some(values) = body.get_mut("values").and_then(Value::as_object_mut) {
+        if let Err(r) = verify_addresses(&state, AddrTarget::Object(id.clone()), values).await {
+            return r;
+        }
+    }
     done(write(&state, move |c| {
         let Some(object) = object_of(c, &id).filter(|_| !OBJECTS.contains(&id.as_str())) else { return Ok(Err(missing("list"))) };
         let ids: Vec<String> = body.get("record_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();

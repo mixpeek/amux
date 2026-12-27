@@ -121,6 +121,7 @@ pub mod crm_feeds;
 pub mod crm_approvals;
 pub mod crm_campaigns;
 pub mod crm_seq_approval;
+pub mod crm_address;
 pub mod crm_model;
 pub mod crm_seq_rules;
 pub mod crm_hub;
