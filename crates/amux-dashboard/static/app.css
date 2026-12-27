@@ -14285,6 +14285,10 @@ body.nav-side .tab-customize-lbl { display: inline; margin-left: var(--space-2-5
    them. The nav is a row on top below 1100px, where it does not show. */
 .nav-top { display: none; }
 body.nav-side .nav-top { display: flex; flex: none; align-items: center; justify-content: flex-end; padding: var(--space-2) var(--space-2) 0; }
+/* The simple view has no side nav, and whoever has more than one server or workspace still has to get back from it. */
+body.intent-simple.ws-many .nav-top { display: flex; flex: none; align-items: center; padding-left: var(--space-3); }
+body.intent-simple.ws-many .nav-top #nav-rail-btn { display: none; }
+@media (max-width: 600px) { body.intent-simple.ws-many .nav-top { padding-left: var(--space-1); } body.intent-simple.ws-many :is(.ws-name, .ws-chev) { display: none; } body.intent-simple.ws-many .tab-bar { min-width: 0; } }
 body.nav-side.nav-rail .nav-top { flex-direction: column; gap: var(--space-1); padding-left: 0; padding-right: 0; }
 /* The workspace switcher (owner, 2026-12-25): the amux mark with a dot that follows the
    connection, and the name of the server or workspace this window is on. */

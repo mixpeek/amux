@@ -3656,6 +3656,7 @@ function _loadConnections() {
 
 function _saveConnections(list) {
   localStorage.setItem(_CONNECTIONS_KEY, JSON.stringify(_connectionEntries(list)));
+  requestAnimationFrame(_wsDraw);   // the switcher shows where there is somewhere to go
 }
 
 // Username/password for a connection that sits behind a sign-in (an
@@ -58590,6 +58591,8 @@ function _wsWho() {
 function _wsDraw() {
   const btn = document.getElementById('ws-btn'), pill = document.getElementById('conn-status');
   if (!btn) return;
+  const elsewhere = _loadConnections().filter(c => _wsBare(c.url) !== location.origin).length;
+  document.body.classList.toggle('ws-many', elsewhere > 0 || _gatewayOrgs.length > 1);
   const chev = btn.querySelector('.ws-chev'), state = ['online', 'polling', 'offline'].find(c => pill && pill.classList.contains(c)) || '';
   if (!chev.innerHTML) chev.innerHTML = _icon('chevron-down');
   btn.querySelector('.ws-dot').className = 'ws-dot ' + state;

@@ -91,3 +91,21 @@ test('a phone keeps its header as it was', async ({ page }, info) => {
   await expect(page.locator('#ws-btn')).toBeHidden();
   if (info.project.name !== 'desktop') expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+// Owner, 2026-12-27: "make sure I can switch between workspaces". A customer's server opens in the simple view, which has
+// no side nav: he could get there and not back.
+test('the simple view has the switcher when there is another server, and only then', async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  await boot(page, width);
+  await page.evaluate(() => document.body.classList.add('intent-simple'));
+  const btn = page.locator('#ws-btn');
+  await expect(btn).toBeVisible();
+  const [b, tab] = [await btn.boundingBox(), await page.locator('.tab-bar > button:visible').first().boundingBox()];
+  expect(b!.x + b!.width, 'before the first tab').toBeLessThanOrEqual(tab!.x + 1);
+  await btn.click();
+  await expect(page.locator('#ws-menu [data-act="srv:0"]')).toContainText('Studio');
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => (window as any)._saveConnections([]));
+  await expect(btn).toBeHidden();
+});
