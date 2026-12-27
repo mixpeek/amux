@@ -107,10 +107,10 @@ got=$(bash $SUT); ok "the lock" '[[ $? == 0 && "$got" == *verdict=egress_locked*
 
 # 1. Through the proxy: a listed name, and nothing else.
 for n in allowed.test:443 a.wide.test:443 b.a.wide.test:443 ALLOWED.test:443; do via $n; ok "$n through the proxy" '[[ "$got" == "200 HELLO" ]]'; done
-fresh
 # The sealed workers' door: the same list, and never the model provider.
 via api.anthropic.com:443; ok "the model provider for amux itself" '[[ "$got" == "200 HELLO" ]]'
 via allowed.test:443 3129; ok "a listed name through the sealed workers' door" '[[ "$got" == "200 HELLO" ]]'
+fresh   # what is let through is counted above; from here every request is refused, and nothing may arrive
 for n in api.anthropic.com:443 API.anthropic.com:443 claude.ai:443 evil.test:443; do via $n 3129; ok "$n through the sealed workers' door" '[[ "$got" == 403* ]]'; done
 for n in evil.test:443 evil.test.:443 notallowed.test:443 notallowed.test.:443 203.0.113.10 203.0.113.10.:443 allowed.test.evil.test:443 wide.testx:443 203.0.113.10:443 169.254.169.254:443 169.254.169.254:80 127.0.0.1:443 10.0.0.5:443 \
          "[::1]:443" "[::ffff:203.0.113.10]:443" 0xcb00710a:443 3405803786:443 allowed.test:80 allowed.test:8443 allowed.test:22 \

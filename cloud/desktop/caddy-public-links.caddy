@@ -60,7 +60,7 @@ handle @pub_link {
 @a_link path_regexp a_link ^/a/([0-9a-f]{32})(?:/([A-Za-z0-9._~/-]*))?$
 handle @a_link {
   header Cache-Control no-store
-  redir /pub/{re.a_link.1}/{re.a_link.2}?{query} 302
+  redir * /pub/{re.a_link.1}/{re.a_link.2}?{query} 302   # the star: without it the address is read as a matcher, and the answer is an empty 200
 }
 
 handle /.well-known/apple-app-site-association {
