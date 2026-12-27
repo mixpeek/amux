@@ -19,7 +19,7 @@ test('a worker card and its details show how far its change has got', async ({ p
   const card = page.locator('#cards .card[data-session="journey"]');
 
   const header = await show({ landing: 1, landing_step: { step: 'merging' } });
-  await expect(card.locator('.status-badge').first(), 'the pill still says what it is doing').toContainText('idle');
+  await expect(card.locator('.status-badge').first(), 'a change still on its way counts as working').toContainText('working');
   await expect(card.locator('.worker-journey')).toHaveText('Merging');
   await expect(card.locator('.stage-strip i')).toHaveCount(3);
   await expect(card.locator('.stage-strip i.done')).toHaveCount(2);
