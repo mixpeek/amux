@@ -1,5 +1,96 @@
 [
   {
+    "hash": "df9404ad99b36bee21d2e908b48677006f00e9b2",
+    "short": "df9404ad",
+    "title": "See who did what, and on whose say-so",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "ledger",
+      "audit",
+      "security"
+    ],
+    "description": "A new Ledger tab shows every outcome your workers produced, who approved it and the evidence behind it. Open one to see its steps as a graph, or ask a question and get an answer that cites the steps. You can also download an audit package with a script that checks the record without amux."
+  },
+  {
+    "hash": "38fae793182266c2be21a5bf0a8506103e36b075",
+    "short": "38fae793",
+    "title": "A Monitoring tab for each worker",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "monitoring",
+      "workers",
+      "costs"
+    ],
+    "description": "See what one worker used, spent and did over three hours, a day or a week. Its latest failures are listed in the tool's own words, with anything that needs you at the top. Click a graph to see what the worker was running at that moment."
+  },
+  {
+    "hash": "4b1d3d975cdf89a6c0915137d3520b2d7fe03b9e",
+    "short": "4b1d3d97",
+    "title": "Watch your network from amux",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "network",
+      "security",
+      "monitoring"
+    ],
+    "description": "Two new tabs show the devices on your network, which programs and workers use the traffic, what is open to others and known flaws. The sensor runs on your machine once a minute and needs no administrator rights. Only you can close a finding or start a scan."
+  },
+  {
+    "hash": "17dc2a3745d6c770a2980ec9abb77d05162cfaee",
+    "short": "17dc2a37",
+    "title": "New installs start closed to the network",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "install",
+      "security",
+      "self-hosted"
+    ],
+    "description": "A fresh self-hosted install now answers only on its own computer, and programs there need a credential. Run amux lan on when you want to reach it from other devices. An update leaves your existing settings as they are."
+  },
+  {
+    "hash": "1413560afde48dcd3cb61eabe85d16029e6354c8",
+    "short": "1413560a",
+    "title": "Work from any base branch, and land by pull request",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "git",
+      "repos",
+      "cli"
+    ],
+    "description": "If your team merges to staging or another branch, amux now starts new work from it. In a repository that uses pull requests, amux land opens or updates one for you, and --auto adds it to the merge queue. Some lists still compare against main; docs/your-repo.md in the repo names them."
+  },
+  {
+    "hash": "ad252cb38e9c6beb9079a9f67d99fcd6ca3d406e",
+    "short": "ad252cb3",
+    "title": "Schedule a message to a worker",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "scheduler",
+      "composer",
+      "workers"
+    ],
+    "description": "Choose Schedule send in a message box's menu to send your prompt later. It can go to any worker, or start a new Home Work terminal at that time. It appears in the Scheduler tab with your other schedules."
+  },
+  {
+    "hash": "5b9d83af191cf24e0ee3d2fb4bd756a67deaa13c",
+    "short": "5b9d83af",
+    "title": "Open a plain shell in amux",
+    "date": "2026-12-26",
+    "type": "feat",
+    "tags": [
+      "terminal",
+      "workers",
+      "mobile"
+    ],
+    "description": "Choose Plain shell when you create a worker or start Home Work to get a normal terminal in the folder you pick, with no agent in it. It works from a phone too. Keys you type before the terminal connects are kept for up to 10 seconds and then delivered."
+  },
+  {
     "hash": "28ef07e5dc84b631f59a8fa6c0e15b011fb0c5e7",
     "short": "28ef07e5",
     "title": "amux runs on Intel Macs again",
