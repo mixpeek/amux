@@ -278,15 +278,16 @@ impl Pass<'_> {
                         r.on_drive_files += 1;
                         continue;
                     }
-                    bring_back(&p, &target, &md).map(|ok| {
-                        if ok {
-                            r.back_files += 1;
-                            r.on_mac += md.len();
-                        } else {
-                            r.on_drive += md.len();
-                            r.on_drive_files += 1;
-                        }
-                    })
+                    let back = bring_back(&p, &target, &md);
+                    // Asked of the path: a step can fail before the swap or after it.
+                    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+                        r.back_files += 1;
+                        r.on_mac += md.len();
+                    } else {
+                        r.on_drive += md.len();
+                        r.on_drive_files += 1;
+                    }
+                    back.map(|_| ())
                 } else {
                     let used = if in_repo { lmd.mtime().max(lmd.atime()) } else { lmd.mtime() };
                     let idle = self.now - used >= self.idle_s.max(MIN_IDLE_S);
@@ -514,6 +515,20 @@ mod tests {
         assert!(!t.is_link("p/old.jsonl") && !target.exists());
         let body = fs::read(&p).unwrap();
         assert!(body.len() == BIG + 5 && body.ends_with(b"more\n"));
+    }
+
+    #[test]
+    fn a_file_that_could_not_come_back_is_still_counted_on_the_drive() {
+        let t = setup();
+        let p = t.root.join("p/old.jsonl");
+        write(&p, BIG, 30);
+        t.pass().run(&t.root, &|_| None);
+        age(&fs::read_link(&p).unwrap(), QUIET_S + 5);
+        // A folder where the copy would be written makes the copy fail, for root too.
+        fs::create_dir(crate::api::tiering::sibling(&p, NEW)).unwrap();
+        let r = t.pass().run(&t.root, &|_| None);
+        assert_eq!((r.failed, r.back_files, r.on_drive, r.on_drive_files, r.on_mac), (1, 0, BIG as u64, 1, 0), "{r:?}");
+        assert!(t.is_link("p/old.jsonl") && fs::metadata(&p).unwrap().len() == BIG as u64);
     }
 
     #[test]
