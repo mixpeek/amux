@@ -26,6 +26,9 @@
 //!    of things no heuristic is allowed to touch regardless of how much space
 //!    they would free (ethos rule 8 — never bulk-delete user content).
 
+#[path = "reclaim_proc.rs"]
+pub mod proc;
+
 use super::AppState;
 use crate::runtime_jobs::storage::{local_snapshots, SNAPSHOT_UNMEASURED};
 use axum::extract::{Path, Query, State};
@@ -72,8 +75,43 @@ pub fn routes() -> Router<AppState> {
 /// on a scan that has no thread, and the "one scan at a time" guard refuses
 /// every future scan with 409. Silence would read as work in progress, which
 /// is the failure ethos rule 4 is about — so the row is reaped AND says why.
+///
+/// A walk in its own process outlives the server (`reclaim_proc`): that scan is
+/// taken over here, not reaped.
 pub(crate) fn reap_orphaned_scans(store: &crate::db::SharedStore) {
-    let res = store.write(|c| {
+    reap_or_adopt(store, &proc::base());
+}
+
+fn reap_or_adopt(store: &crate::db::SharedStore, scans: &FsPath) {
+    let running: Vec<String> = store
+        .read()
+        .ok()
+        .and_then(|c| {
+            let mut st = c.prepare("SELECT id FROM reclaim_scans WHERE status='running'").ok()?;
+            let ids = st.query_map([], |r| r.get(0)).ok()?.flatten().collect();
+            Some(ids)
+        })
+        .unwrap_or_default();
+    let mut adopted: Vec<String> = Vec::new();
+    for id in running {
+        let dir = scans.join(&id);
+        let Some(cfg) = proc::adoptable(&dir).then(|| proc::cfg_of(&dir)).flatten() else { continue };
+        tracing::info!(scan = %id, verdict = "reclaim_scan_adopted", "a scan outlived the last server; following it from here");
+        let (store, scan) = (store.clone(), id.clone());
+        let spawned = std::thread::Builder::new().name(format!("reclaim-scan-{id}")).spawn(move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            if let Ok(mut m) = cancel_registry().lock() {
+                m.insert(scan.clone(), cancel.clone());
+            }
+            run_scan(store, scan, cfg, cancel, Some(dir));
+        });
+        match spawned {
+            Ok(_) => adopted.push(id),
+            Err(e) => tracing::warn!(scan = %id, error = %e, verdict = "reclaim_scan_adopt_failed", "could not follow a scan that outlived the last server"),
+        }
+    }
+    let keep = serde_json::to_string(&adopted).unwrap_or_else(|_| "[]".into());
+    let res = store.write(move |c| {
         let n = c.execute(
             // current_path and current_phase are deliberately PRESERVED. The
             // first version of this cleared them, which destroyed the only
@@ -86,8 +124,8 @@ pub(crate) fn reap_orphaned_scans(store: &crate::db::SharedStore) {
                     error='server restarted mid-scan; the scan thread did not survive'
                           || COALESCE(' (last position: ' || current_phase || ' at '
                                       || current_path || ')', '')
-              WHERE status='running'",
-            rusqlite::params![now_secs()],
+              WHERE status='running' AND id NOT IN (SELECT value FROM json_each(?2))",
+            rusqlite::params![now_secs(), keep],
         )?;
         Ok(crate::db::WriteOutcome {
             applied: n > 0,
@@ -766,6 +804,7 @@ fn set_background_io() {
 #[cfg(not(target_os = "macos"))]
 fn set_background_io() {}
 
+#[derive(Default)]
 struct WalkOut {
     /// path -> rolled-up totals, for every dir shallower than `tree_depth`
     tree: HashMap<PathBuf, Acc>,
@@ -1502,7 +1541,7 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
     let sid = scan_id.clone();
     std::thread::Builder::new()
         .name(format!("reclaim-scan-{sid}"))
-        .spawn(move || run_scan(store, sid, cfg, cancel))
+        .spawn(move || run_scan(store, sid, cfg, cancel, None))
         .ok();
 
     tracing::info!(scan = %scan_id, roots = roots.len(), by = %session, "reclaim scan started");
@@ -1709,7 +1748,9 @@ fn spawn_stall_watchdog(
     });
 }
 
-fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel: Arc<AtomicBool>) {
+/// Run a scan to its end and record it. `adopt` is the folder of a walk already
+/// running in its own process, left by the server before this one.
+fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel: Arc<AtomicBool>, adopt: Option<PathBuf>) {
     let t0 = std::time::Instant::now();
     let mut last_flush = std::time::Instant::now();
     let sid_p = scan_id.clone();
@@ -1758,10 +1799,17 @@ fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel
                 });
             pos_p.set(cur, "readdir");
         };
-        walk(&cfg, &cancel, &pos, &skip, &mut progress)
+        match adopt.or_else(|| proc::start(&scan_id, &cfg, &skip)) {
+            Some(dir) => proc::follow(&dir, &pos, &cancel, &mut progress),
+            None => Some(walk(&cfg, &cancel, &pos, &skip, &mut progress)),
+        }
     };
     // Before the finalize write, so a slow rollup is not mistaken for a wedge.
     done.store(true, Ordering::Relaxed);
+    let Some(out) = out else {
+        lost_scan(&store, &scan_id);
+        return;
+    };
 
     let cancelled = cancel.load(Ordering::Relaxed);
     let elapsed = t0.elapsed().as_secs_f64();
@@ -1901,6 +1949,23 @@ fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel
         // every future scan — so it must be loud, not a silent thread exit.
         Err(e) => tracing::error!(scan = %scan_id, error = %e, "reclaim scan failed to persist"),
     }
+}
+
+/// The walk's process ended with no result: say so, and let the next scan start.
+fn lost_scan(store: &crate::db::SharedStore, scan_id: &str) {
+    const WHY: &str = "the scan's process ended before it finished";
+    let sid = scan_id.to_string();
+    let r = store.write(move |c| {
+        let n = c.execute("UPDATE reclaim_scans SET status='interrupted', finished_at=?2, error=?3 WHERE id=?1 AND status='running'", rusqlite::params![sid, now_secs(), WHY])?;
+        Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+    });
+    if let Err(e) = r {
+        tracing::error!(scan = %scan_id, error = %e, "could not mark a scan whose process ended");
+    }
+    if let Ok(mut m) = cancel_registry().lock() {
+        m.remove(scan_id);
+    }
+    scan_ended(store, super::ops::Now::Failed("The scan stopped before it finished."));
 }
 
 // ── read endpoints ───────────────────────────────────────────────────────────
@@ -3726,6 +3791,38 @@ mod tests {
             err.contains("readdir at /Users/owner/Library/Mobile Documents"),
             "the error must name where it died, got: {err}"
         );
+    }
+
+    #[test]
+    fn a_scan_that_finished_while_the_server_was_away_is_recorded_not_reaped() {
+        let d = tempfile::tempdir().expect("tempdir");
+        let store: crate::db::SharedStore = Arc::new(crate::db::Store::open(&d.path().join("t.db")).expect("open"));
+        store
+            .write(|c| {
+                for id in ["LIVE", "DEAD"] {
+                    c.execute("INSERT INTO reclaim_scans (id, started_at, status, roots) VALUES (?1, 1, 'running', '[]')", [id])?;
+                }
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .expect("seed");
+        let live = d.path().join("scans/LIVE");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("cfg.json"), json!({"roots": [d.path()], "tree_depth": 3, "large_file_floor": 1, "stale_age_secs": 1,
+            "include_devtools": false, "home": d.path()}).to_string()).unwrap();
+        std::fs::write(live.join("out.json"), json!({"dirs": 4, "files": 9, "bytes": 77, "skipped": [], "timed_out": [],
+            "tree": [["/h/a", 70, 8, 0, {"video": 70}]], "findings": []}).to_string()).unwrap();
+        reap_or_adopt(&store, &d.path().join("scans"));
+        let status = |id: &str| -> String {
+            store.read().unwrap().query_row("SELECT status FROM reclaim_scans WHERE id=?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(status("DEAD"), "interrupted");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while status("LIVE") == "running" && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(status("LIVE"), "done");
+        let kind: String = store.read().unwrap().query_row("SELECT kind FROM reclaim_tree WHERE scan_id='LIVE' AND path='/h/a'", [], |r| r.get(0)).unwrap();
+        assert_eq!(kind, "video");
     }
 
     fn grew(path: &str, parent: &str, bytes: i64, prev: Option<i64>) -> Grew {
