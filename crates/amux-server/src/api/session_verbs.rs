@@ -21993,8 +21993,15 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
             }
         }
     }
-    type_line(name, "stty sane").await;
-    sleep_ms(1000).await;
+    // Only the shell may read this line: an agent that is still there takes it as a message.
+    for _ in 0..12 {
+        if pane_has_live_child(name).await == Some(false) { break; }
+        sleep_ms(250).await;
+    }
+    if pane_has_live_child(name).await == Some(false) {
+        type_line(name, "stty sane").await;
+        sleep_ms(1000).await;
+    }
     if pane_has_live_child(name).await != Some(false) {
         return (false, "could not confirm the worker process stopped".into());
     }
@@ -22005,11 +22012,18 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
 /// Ends what a pane's shell runs: each child AND the process group it leads. The
 /// agent is a grandchild (`sh -c "... codex ..."`), and killing the child alone left
 /// Codex running with no terminal and its conversation locked, so the next start
-/// said "This conversation is open in another app" (2026-12-26). Returns how many
-/// children there were.
+/// said "This conversation is open in another app" (2026-12-26). Claude is launched in
+/// its shell's OWN group, which no group kill may name, so it outlived the stop as well
+/// and read the next line typed here as a message (2026-12-26): what is below the shell
+/// in a group of the terminal's is ended by number. Returns how many children there were.
 async fn kill_pane_jobs(shell: i32) -> usize {
-    let Some(out) = run_cmd("pgrep", &["-P", &shell.to_string()], OP_TIMEOUT).await else { return 0 };
-    let kids: Vec<i32> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).filter(|p| *p > 1).collect();
+    let Some(out) = run_cmd("ps", &["-axo", "pid=,ppid=,pgid="], OP_TIMEOUT).await else { return 0 };
+    let (kids, below) = pane_jobs(&String::from_utf8_lossy(&out.stdout), shell);
+    #[cfg(unix)]
+    for pid in &below {
+        // SAFETY: a plain signal, to a process below this pane's shell.
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
     #[cfg(unix)]
     for kid in &kids {
         // SAFETY: plain signals. A child that leads no group has none by its number (ESRCH).
@@ -22019,6 +22033,29 @@ async fn kill_pane_jobs(shell: i32) -> usize {
         }
     }
     kids.len()
+}
+
+/// From `ps` rows of pid, parent and group: the shell's children, and everything under
+/// it that is still in the shell's group or in one a child leads. A program that took a
+/// group of its own further down left the terminal on purpose and is not listed.
+fn pane_jobs(ps: &str, shell: i32) -> (Vec<i32>, Vec<i32>) {
+    let rows: Vec<(i32, i32, i32)> = ps.lines().filter_map(|l| {
+        let mut f = l.split_whitespace().map(|v| v.parse().ok());
+        Some((f.next()??, f.next()??, f.next()??))
+    }).filter(|r| r.0 > 1).collect();
+    let own = rows.iter().find(|r| r.0 == shell).map(|r| r.2);
+    let kids: Vec<i32> = rows.iter().filter(|r| r.1 == shell).map(|r| r.0).collect();
+    let mut under = kids.clone();
+    let mut i = 0;
+    while i < under.len() {
+        let p = under[i];
+        for r in rows.iter().filter(|r| r.1 == p) {
+            if !under.contains(&r.0) { under.push(r.0); }
+        }
+        i += 1;
+    }
+    let below = rows.iter().filter(|r| under.contains(&r.0) && (Some(r.2) == own || kids.contains(&r.2))).map(|r| r.0).collect();
+    (kids, below)
 }
 
 /// A stopped worker's terminal needs no process: it writes the screen and
@@ -40918,6 +40955,13 @@ pub(crate) async fn retry_model_change(state: &AppState, name: &str, model: &str
     now
 }
 
+/// The command was typed and Enter pressed, but it had not left the box within the send's
+/// 0.6 s. On a busy Mac Claude took it a moment later, and the switch had already become a
+/// restart (2026-12-26). The wait for the answer decides instead.
+fn may_still_land(msg: &str) -> bool {
+    msg.starts_with("not submitted")
+}
+
 /// Deliver one config slash command to a pane that is not mid-turn and wait
 /// for its acknowledgement (answering the confirmation dialog).
 async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &str, before: String) -> HotOutcome {
@@ -40929,7 +40973,8 @@ async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &s
     // the switch became a restart, which closed the dialog with "Kept model" (2026-12-26).
     let asked = !sent && config_switch_confirm_key(&tmux_capture(name, 40).await).is_some();
     tracing::info!(session = name, cmd, sent, asked, result = %msg, "hot config: delivered");
-    if !sent && !asked {
+    let slow = !sent && may_still_land(&msg);
+    if !sent && !asked && !slow {
         return HotOutcome::Failed(msg);
     }
     // send_text says exactly "sent" only when the keys landed and Enter was
@@ -40937,7 +40982,7 @@ async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &s
     // (steering) …", "sent (auto-woke)", "sent (waiting for in-flight boot)")
     // means delivery is deferred, so there is nothing to confirm yet — and
     // claiming a verdict we cannot see is what rule 4 forbids.
-    if msg != "sent" && !asked {
+    if msg != "sent" && !asked && !slow {
         spawn_switch_confirm_watcher(name);
         return HotOutcome::Queued;
     }
@@ -66600,6 +66645,51 @@ mod fast_start_and_send_tests {
         assert_eq!(out.next().unwrap().unwrap(), "gone", "the pane's own shell goes on");
         let _ = shell.kill();
         let _ = shell.wait();
+    }
+
+    /// The tree a Claude worker has: shell, `sh -c` and the agent, all in the shell's group.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hard_stop_ends_an_agent_that_shares_the_shells_group() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::CommandExt;
+        let mut shell = std::process::Command::new("bash")
+            .args(["-c", "sh -c 'sleep 300 & echo $!; wait' & wait; echo gone; read _"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(shell.stdout.take().unwrap()).lines();
+        let agent: i32 = out.next().unwrap().unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(agent, 0) == 0 };
+        assert!(alive());
+        assert_eq!(kill_pane_jobs(shell.id() as i32).await, 1);
+        for _ in 0..100 {
+            if !alive() { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "the agent outlived the stop");
+        assert_eq!(out.next().unwrap().unwrap(), "gone", "the pane's own shell goes on");
+        let _ = shell.kill();
+        let _ = shell.wait();
+    }
+
+    #[test]
+    fn a_hard_stop_leaves_the_shell_and_what_left_the_terminal() {
+        // 10 shell, 11 sh and 12 agent in its group; 13 a job leading its own, 14 under it;
+        // 15 detached by the agent, 16 under that; 20 somebody else's in the same table.
+        let ps = "10 1 10\n11 10 10\n12 11 10\n13 10 13\n14 13 13\n15 12 15\n16 15 15\n20 1 10\nbad row\n";
+        assert_eq!(pane_jobs(ps, 10), (vec![11, 13], vec![11, 12, 13, 14]));
+        assert_eq!(pane_jobs("", 10), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_switch_claude_was_slow_to_take_is_waited_for_not_restarted() {
+        assert!(may_still_land("not submitted — text is sitting in the input box (autocomplete popup ate the Enter?)"));
+        for m in ["sent", "queued (steering)", "the worker is not running"] { assert!(!may_still_land(m), "{m}"); }
     }
 }
 
