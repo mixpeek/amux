@@ -16308,7 +16308,12 @@ async function _viewLand() {
     try {
       const want = h.slice(4).trim().toLowerCase();
       const l = ((await _facJson('/api/page-links')).links || []).find(x => String(x.title || '').trim().toLowerCase() === want && !x.pending);
-      if (l) { switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(l.id); else location.hash = '#view=apps&open=' + l.id; return true; }
+      if (l) {
+        switchView('pages');
+        await _pubList();   // it opens from this list, which the tab itself loads too late: the app never opened (2026-12-26)
+        _pubOpenInternal(l.id);
+        return true;
+      }
       console.warn('[view] home app not found', h);
     } catch (e) { console.warn('[view] home app not opened', e); }
     return false;

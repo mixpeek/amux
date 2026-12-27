@@ -7,6 +7,18 @@ import { ownView } from './view-prefs';
 import * as fs from 'fs';
 import * as path from 'path';
 
+test('a view whose first screen is an app opens that app', async ({ page }) => {
+  await ownView(page, { home: 'intent', tabs_shown: '["pages","sessions"]', view_home: 'app:Front desk' });
+  const id = 'f'.repeat(32), link = { id, kind: 'internal', title: 'Front desk', port: 8900, pending: false, path: `/i/${id}/`, worker: 'desk', api_allow: [], aliases: [] };
+  await page.route('**/api/page-links', async r => { await new Promise(done => setTimeout(done, 400)); return r.fulfill({ json: { links: [link], public_url: 'https://amux.example.test', measured: true, n_considered: 1 } }); });
+  await page.route(`**/api/page-links/${id}/open`, r => r.fulfill({ json: { url: new URL(`/i/${id}/`, r.request().url()).href } }));
+  await page.route(`**/i/${id}/**`, r => r.fulfill({ contentType: 'text/html', body: '<h1>The front desk</h1>' }));
+  await page.goto('/');
+  await expect(page.locator('#pages-open')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#pages-title')).toHaveText('Front desk');
+  await expect(page.locator('#pages-list-wrap')).toBeHidden();
+});
+
 test('the view is checked as YAML before it is applied, and a mistake names itself', async ({ page }) => {
   await ownView(page, { home: 'fleet' });
   await page.goto('/');
