@@ -46,6 +46,7 @@ sys.path.insert(0, HERE)
 HOME = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_HOME", "~/.amux/land-gate"))
 LOG = os.path.expanduser("~/.amux/logs/land-gate.log")
 RECEIPT_TTL_S = 14 * 86400
+RECEIPT_REUSE_LOOK_S = 86400   # how old a receipt may be and still be named in the log as too old to reuse
 MAX_LOCAL_SPECS = int(os.environ.get("AMUX_LAND_GATE_MAX_SPECS", "12"))
 # 5400, measured (GitHub #526): a full amux-server leg took 4087s on this
 # host while it was strained, so 2400 read rust_unmeasured on changes that
@@ -4241,6 +4242,77 @@ def touches_generated(repo, commit, conf):
     return any(is_generated(f, conf) for f in git(repo, "show", "--format=", "--name-only", "--no-renames", commit).splitlines())
 
 
+# ---------- a runner's pass, kept past a review nobody finished ----------
+# (2026-12-26.) Two gates whose tests had passed on the runners ended on a review that ran out of time,
+# and the next try of each ran every test again, over an hour. The next gate of the same lane takes
+# that pass. Log: verdict=land_pool_reuse. AMUX_LAND_GATE_POOL_REUSE_H=0 turns it off.
+POOL_REUSE_H = float(os.environ.get("AMUX_LAND_GATE_POOL_REUSE_H", "4"))
+POOL_RULES = ("scripts/land_gate.py", "scripts/land-runner", "scripts/ci-affected.mjs", "scripts/review-tiers.txt",
+              "scripts/git-hooks", *(".github/workflows/" + w for w in (POOL_WORKFLOW, "land-light.yml", "land-hosted.yml")))
+
+
+def gate_rules(repo, main):
+    """A digest of what decides a runner's verdict, as main has it. "" when git could not say."""
+    r = sh(["git", "-C", repo, "ls-tree", main, "--", *POOL_RULES], timeout=60)
+    return hashlib.sha256(r.stdout.encode()).hexdigest() if r.returncode == 0 and r.stdout.strip() else ""
+
+
+def change_lines(repo, cpids, conf):
+    """exact_lines of each commit, in order. A patch-id leaves whitespace out, and Python does not."""
+    return [exact_lines(repo, c, conf["globs"]) for c in cpids]
+
+
+def pool_pass_stands(repo, rec, main, cpids, conf, now):
+    """"" when the pass in receipt `rec` answers for these commits on `main`, else why it does not."""
+    pool, review = ((rec.get("legs") or {}).get(k) or {} for k in ("pool", "review"))
+    if pool.get("verdict") != "pool_pass":
+        return "not_a_pass"
+    if rec.get("blocked_by") != ["review"] or review.get("verdict") != "review_unmeasured":
+        return "more_than_the_review_was_missing"
+    if now - (pool.get("measured_at") or 0) > POOL_REUSE_H * 3600:
+        return "too_old"
+    if not rec.get("rules") or rec["rules"] != gate_rules(repo, main):
+        return "gate_rules_changed"
+    lines = change_lines(repo, cpids, conf)
+    if not lines or not all(lines) or lines != rec.get("lines"):
+        return "other_lines"
+    if rec.get("main") == main:
+        return ""
+    # Main moved: each commit is the gated one by the receipts' own rule.
+    cov = {pid: "" for pid in rec.get("commit_patch_ids") or []}
+    left = [c for c, pid in cpids.items() if pid not in cov]
+    return "main_changed_around_it" if set(left) - set(covered_by_replay(repo, left, cov, conf)[0]) else ""
+
+
+def kept_pool_pass(repo, main, cpids, conf, now=None):
+    """The runners' pass from this lane's last gate of the same commits, or None. Only the newest
+    receipt that could be this change's is asked; the log says why it was not taken."""
+    now, me, found = now or time.time(), lane(), []
+    if POOL_REUSE_H <= 0 or not me:
+        return None
+    lines = set(change_lines(repo, cpids, conf)) - {""}
+    for e in os.scandir(receipts_dir()):
+        try:
+            if e.name.endswith(".json") and now - e.stat().st_mtime <= RECEIPT_REUSE_LOOK_S:
+                rec = _ci_read(e.path) or {}
+                if rec.get("lane") == me and (rec.get("legs") or {}).get("pool") and lines & set(rec.get("lines") or []):
+                    found.append(rec)
+        except OSError:
+            continue
+    if not found:
+        return None
+    rec = max(found, key=lambda r: r.get("at") or 0)
+    why, pool = pool_pass_stands(repo, rec, main, cpids, conf, now), (rec.get("legs") or {}).get("pool") or {}
+    log("verdict=land_pool_reuse result=%s why=%s run=%s age_s=%d main=%s was_main=%s lane=%s" % (
+        "no" if why else "reused", why or ("same_main" if rec.get("main") == main else "main_moved_beside_it"),
+        pool.get("run_url") or "-", now - (pool.get("measured_at") or 0), main[:12], str(rec.get("main"))[:12], me))
+    if why:
+        return None
+    print("land gate: the runners passed this change %d min ago and only its review was missing, so that pass stands: %s"
+          % ((now - pool["measured_at"]) / 60, pool.get("run_url") or ""), flush=True)
+    return dict(pool, reused_from=rec.get("head"))
+
+
 # ---------- the two entry points ----------
 
 # ---------- flaky quarantine ----------
@@ -4406,7 +4478,8 @@ def gate(a):
             return base_cache["t"]
 
     light = not (skip or a.no_rust or a.no_e2e) and light_hosted(repo, tiers, files, legs["owner"])
-    if light:
+    kept = None if skip or a.no_rust or a.no_e2e else kept_pool_pass(repo, main, cpids, conf)
+    if light and not kept:
         why = light_server(repo, main)
         if why:
             light = False
@@ -4415,7 +4488,7 @@ def gate(a):
     # One weighed `build` that did not join the CI line above compiles nothing after all: the same rule.
     weights = ("light",) if CI_RUST_MODE in ("off", "0", "false", "no") else ("light", "build")
     may_run_here = skip or a.no_rust or a.no_e2e or os.environ.get("AMUX_LAND_GATE_WEIGHT") not in weights or one_build()
-    away = light or (not may_run_here and light_waits("pool"))
+    away = kept or light or (not may_run_here and light_waits("pool"))
     # The CI line compiles nothing here, so it does not wait for the host.
     legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to other machines"} if skip or away
                     else {"verdict": "load_ci_line", "pressure": "critical"} if ci_line() else wait_for_load())
@@ -4472,11 +4545,15 @@ def gate(a):
                 side.setdefault(n, {"verdict": n + "_unmeasured", "detail": str(e)})
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
-    if not may_run_here:
+    if kept:
+        pool = kept
+    elif not may_run_here:
         pool = light_route(repo, main, composed, light, legs)
     elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
         pool = pool_wait(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
+        if not kept:
+            pool["measured_at"] = time.time()
         legs["pool"] = pool
         side.update(pool_side(pool))
         legs["rust"] = side.pop("rust")
@@ -4510,11 +4587,12 @@ def gate(a):
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values()) | written), "head": head, "base": base,
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),
-           "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad, "out_of_memory": oom}
+           "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad, "out_of_memory": oom,
+           "rules": gate_rules(repo, main), "lines": change_lines(repo, cpids, conf)}
     path = write_receipt(rec)
     try:
         pool_named = [dict(e, why=why) for why in ("flaky", "inherited")
-                      for e in ((legs.get("pool") or {}).get(why) or []) if isinstance(e, dict)]
+                      for e in ((not kept and legs.get("pool") or {}).get(why) or []) if isinstance(e, dict)]
         rec["quarantine"] = dict(zip(("added", "released"), quarantine_update(legs, extra=pool_named)))
     except Exception as e:  # the list is a record, never the gate's crash
         log("verdict=land_quarantine_unmeasured error=%s" % str(e)[:200])
@@ -4576,6 +4654,8 @@ def render(legs):
     pl = legs.get("pool") or legs.get("light") or {}
     if pl:
         out.append("%s: %s %s" % ("on GitHub's machines" if pl.get("via") in ("light", "hosted") or "light" in legs else "runner pool", pl["verdict"], pl.get("run_url") or ""))
+        if pl.get("reused_from"):
+            out.append("  that run was for this change's last gate, which only lacked a review")
         out += ["  FAIL      " + str(x) for x in pl.get("failing") or []]
         for k, l in sorted((pl.get("legs") or {}).items()):
             if str(l.get("verdict") or "").endswith("_fail") and l.get("detail"):

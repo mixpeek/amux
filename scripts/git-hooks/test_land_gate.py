@@ -19,7 +19,7 @@ fixtures, so the round logic is tested without a model:
 
 Run: python3 scripts/git-hooks/test_land_gate.py   (exit 0 = pass)
 """
-import contextlib, http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, http.server, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(ROOT, "scripts", "git-hooks", "pre-push")
@@ -374,6 +374,7 @@ def main():
     review_is_retried_once(tmp)
     the_gate_drops_its_test_programs(tmp)
     compose_replays_like_rebase(tmp)
+    a_runner_pass_outlives_a_silent_review(tmp)
     compose_survives_a_killed_gate(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
@@ -1451,6 +1452,104 @@ def the_gate_drops_its_test_programs(tmp):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def a_runner_pass_outlives_a_silent_review(tmp):
+    """The runners passed and only the review gave no answer: the lane's next gate takes that pass, for the
+    same lines, by the same rules, on the same main or one that moved beside it, for some hours."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    d = os.path.join(tmp, "kept")
+    repo, home = os.path.join(d, "r"), os.path.join(d, "home")
+    os.makedirs(repo), os.makedirs(home)
+    saved = lg.HOME, lg.LOG, lg.POOL_REUSE_H, os.environ.get("AMUX_SESSION")
+    lg.HOME, lg.LOG, os.environ["AMUX_SESSION"] = home, os.path.join(d, "log"), "lane-a"
+    git = lambda *a: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+    conf, now = {"globs": [], "inputs": [], "cmds": []}, time.time()
+
+    def put(name, text):
+        os.makedirs(os.path.dirname(os.path.join(repo, name)), exist_ok=True)
+        with open(os.path.join(repo, name), "w") as f:
+            f.write(text)
+        git("add", "-A"), git("commit", "-qm", name)
+        return git("rev-parse", "HEAD")
+    body = ["l%d" % i for i in range(1, 12)]
+    text = lambda **k: "\n".join(k.get(l, l) for l in body) + "\n"
+    try:
+        git("init", "-q", "-b", "main")
+        put("scripts/land_gate.py", "rules 1\n")
+        main = put("f", text())
+        mine = put("f", text(l6="    mine"))
+
+        def receipt(**change):
+            cp = lg.commit_patch_ids(repo, main, mine)
+            rec = {"patch_id": "p", "commit_patch_ids": sorted(cp.values()), "head": mine, "main": main, "lane": "lane-a", "at": now,
+                   "pass": False, "blocked_by": ["review"], "rules": lg.gate_rules(repo, main), "lines": lg.change_lines(repo, cp, conf),
+                   "legs": {"pool": {"verdict": "pool_pass", "measured_at": now - 60, "run_url": "u", "legs": {"push_hooks": {"verdict": "push_hooks_pass"}}},
+                            "review": {"verdict": "review_unmeasured"}}}
+            for k, v in change.items():
+                leg, _, field = k.partition("__")
+                if field:
+                    rec["legs"][leg][field] = v
+                else:
+                    rec[k] = v
+            lg.write_receipt(rec)
+
+        def asked(on, head):
+            open(lg.LOG, "w").close()
+            got = lg.kept_pool_pass(repo, on, lg.commit_patch_ids(repo, on, head), conf, now)
+            m = re.search(r"result=(\S+) why=(\S+)", open(lg.LOG).read())
+            return bool(got), m.group(2) if m else ""
+        receipt()
+        check("kept pass: the same commits on the same main", asked(main, mine), (True, "same_main"))
+        kept = lg.kept_pool_pass(repo, main, lg.commit_patch_ids(repo, main, mine), conf, now)
+        check("  its age still counts from the run", kept["measured_at"], now - 60)
+        check("  and its push checks are the runner's", lg.pool_side(kept)["push_hooks"]["verdict"], "push_hooks_pass")
+        for name, change, why in (
+                ("a failed run", {"pool__verdict": "pool_fail"}, "not_a_pass"),
+                ("a run with a part missing", {"pool__verdict": "pool_unmeasured"}, "not_a_pass"),
+                ("a gate something else blocked too", {"blocked_by": ["revert", "review"]}, "more_than_the_review_was_missing"),
+                ("a review that found something", {"review__verdict": "review_blocking"}, "more_than_the_review_was_missing"),
+                ("a run past its hours", {"pool__measured_at": now - 4 * 3600 - 1}, "too_old"),
+                ("a run nobody dated", {"pool__measured_at": None}, "too_old"),
+                ("a receipt that names no rules", {"rules": ""}, "gate_rules_changed"),
+                ("another lane's", {"lane": "lane-b"}, "")):
+            receipt(**change)
+            check("kept pass: not from " + name, asked(main, mine), (False, why))
+        receipt()
+        lg.POOL_REUSE_H = 0
+        check("kept pass: 0 hours turns it off", asked(main, mine), (False, ""))
+        lg.POOL_REUSE_H = saved[2]
+        more = put("g", "one more\n")
+        check("kept pass: not for a commit more", asked(main, more), (False, "other_lines"))
+        git("checkout", "-q", "--detach", main)
+        spaced = put("f", text(l6="  mine"))
+        check("  the patch-id is blind to an indentation", *[list(lg.commit_patch_ids(repo, main, c).values()) for c in (spaced, mine)])
+        receipt(lines=lg.change_lines(repo, [mine], conf) + ["x"])
+        check("kept pass: not for fewer commits", asked(main, mine), (False, "other_lines"))
+        both = put("g", "one more\n")
+        receipt(lines=lg.change_lines(repo, [mine, both], conf))
+        check("kept pass: not for another indentation", asked(main, both), (False, "other_lines"))
+        receipt()
+        # Main moves: far from the edit, then beside it, then in the gate's own rules.
+        for name, edit, noted, want in (
+                ("elsewhere", {"l1": "far"}, False, (True, "main_moved_beside_it")),
+                ("beside it, and nobody recorded the replay", {"l4": "near"}, False, (False, "main_changed_around_it")),
+                ("beside it, in a replay amux land recorded", {"l4": "near"}, True, (True, "main_moved_beside_it"))):
+            git("checkout", "-q", "--detach", main)
+            on = put("f", text(**edit))
+            git("cherry-pick", mine)
+            new = git("rev-parse", "HEAD")
+            with open(os.path.join(home, "replays"), "w") as f:
+                f.write("%s %s %d\n" % (new, mine, now) if noted else "")
+            check("kept pass: main moved " + name, asked(on, new), want)
+        git("checkout", "-q", "--detach", main)
+        on = put("scripts/land_gate.py", "rules 2\n")
+        git("cherry-pick", mine)
+        check("kept pass: not under other gate rules", asked(on, git("rev-parse", "HEAD")), (False, "gate_rules_changed"))
+    finally:
+        lg.HOME, lg.LOG, lg.POOL_REUSE_H = saved[:3]
+        os.environ.pop("AMUX_SESSION") if saved[3] is None else os.environ.update(AMUX_SESSION=saved[3])
 
 
 def compose_replays_like_rebase(tmp):
