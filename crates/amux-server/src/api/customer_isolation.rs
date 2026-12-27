@@ -262,9 +262,9 @@ pub(crate) fn safe_name(s: &str) -> String {
 }
 
 /// The folder that is `/tmp` inside the boundary.
-pub fn private_tmp(home: &Path, b: &Boundary, lane: &str) -> PathBuf {
-    let key = b.group.clone().unwrap_or_else(|| format!("worker-{lane}"));
-    home.join("isolation").join(safe_name(&key)).join("tmp")
+/// One worker's, in a group too: Claude Code keeps a socket in /tmp that types into the agent it belongs to.
+pub fn private_tmp(home: &Path, lane: &str) -> PathBuf {
+    home.join("isolation").join(safe_name(&format!("worker-{lane}"))).join("tmp")
 }
 
 /// Directories on `path_env` that live under `roots`, plus the real homes of
@@ -318,7 +318,7 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
     if !home_n.starts_with(hd) {
         push("hide", &home_n, "amux's home: absent except what is mounted below".into());
     }
-    push("tmp", &private_tmp(home, &boundary, lane), format!("/tmp, private to this boundary ({})", boundary.layer));
+    push("tmp", &private_tmp(home, lane), "/tmp, this worker's own".into());
     push("hide", Path::new("/var/tmp"), "/var/tmp: empty".into());
     // The system's sockets. Through the user manager's (`systemd-run --user`) a worker started a program outside
     // the boundary, which read the owner's proof (measured on Ubuntu 24.04, 2026-12-25). A read-only mount does
@@ -603,7 +603,7 @@ pub fn wrap_with(
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "bwrap".into() }, Some(p))
         }
         Runner::Docker { image } => {
-            if let Err(e) = std::fs::create_dir_all(private_tmp(home, &p.boundary, lane)) {
+            if let Err(e) = std::fs::create_dir_all(private_tmp(home, lane)) {
                 tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "the boundary's private tmp could not be created");
             }
             let mut args = docker_args(&p, image);
@@ -1229,7 +1229,12 @@ pub mod counters {
 pub fn report() -> Value {
     let c = counters::snapshot();
     // The settings say what a new worker gets; the running ones say what they have (sealed_live.rs).
-    let (nets, keys, live) = super::sealed_live::measured().unwrap_or((true, true, json!({ "measured": false, "why": "this system has no /proc" })));
+    // Null, never true, when the running ones could not be read.
+    let (nets, keys, live) = match super::sealed_live::measured() {
+        Some((n, k, v)) => (Some(n), Some(k), v),
+        None => (None, None, json!({ "measured": false, "why": "this system has no /proc" })),
+    };
+    let agrees = |set: bool, running: Option<bool>| if set { json!(running) } else { json!(false) };
     json!({
         "mode": mode().as_str(),
         "measured": true,
@@ -1237,11 +1242,11 @@ pub fn report() -> Value {
         "counts": c,
         // A worker that can drop its name is not held to its list of routes.
         "git_sealed": git_sealed(&crate::config::amux_home()),
-        "workers_hold_no_model_key": super::model_relay::on() && keys,
+        "workers_hold_no_model_key": agrees(super::model_relay::on(), keys),
         "running_workers": live,
         // False while the line above is true: sealed workers have no model.
         "model_relay_listening": super::model_relay::listening(),
-        "workers_have_a_network_of_their_own": mode() == Mode::Enforce && super::sealed_net::wanted() && matches!(runner(), Runner::Bwrap) && nets,
+        "workers_have_a_network_of_their_own": agrees(mode() == Mode::Enforce && super::sealed_net::wanted() && matches!(runner(), Runner::Bwrap), nets),
         "holds": mode() == Mode::Enforce && super::worker_identity::mode() == super::worker_identity::Mode::Enforce
             && super::loopback_trust::mode() == super::worker_identity::Mode::Enforce,
         "needs": ["AMUX_CUSTOMER_ISOLATION=enforce", "AMUX_WORKER_IDENTITY=enforce", "AMUX_LOOPBACK_TRUST=enforce"],
@@ -1308,7 +1313,7 @@ mod tests {
         assert!(!p.mounts.iter().any(|m| m.path.ends_with("key.pem")), "the certificate's key is absent: {p:?}");
         assert!(!p.mounts.iter().any(|m| m.path.ends_with("sessions") || m.path.ends_with("auth_token")), "{p:?}");
         assert!(has(&p, "hide", ".claude/projects"), "{p:?}");
-        assert!(p.mounts.iter().any(|m| m.kind == "tmp" && m.path.contains("isolation/acme/tmp")), "{p:?}");
+        assert!(p.mounts.iter().any(|m| m.kind == "tmp" && m.path.contains("isolation/worker-") && m.path.ends_with("/tmp")), "{p:?}");
     }
 
     /// A boundary worker's shell schedule ran outside its boundary: `cat ~/.amux/front-door-owner` in one

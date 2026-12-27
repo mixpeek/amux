@@ -290,6 +290,12 @@ mod tests {
         let p = |relay| leads_to(relay).into_iter().find(|(n, _)| *n == "proxy").unwrap().1;
         assert_eq!((p(true), p(false)), (3129, 3128));
         assert_eq!(leads_to(true)[..2], doors()[..2]);
+        // The proxy listens where egress.sh says. The two are one number.
+        let sh = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud/desktop/egress.sh")).unwrap();
+        for (name, port) in [("PORT", PROXY_PORT), ("NO_MODEL", PROXY_NO_MODEL)] {
+            let there = sh.lines().find_map(|l| l.strip_prefix(&format!("{name}="))).and_then(|v| v.split_whitespace().next());
+            assert_eq!(there, Some(port.to_string().as_str()), "{name} in cloud/desktop/egress.sh");
+        }
     }
 
     #[test]
