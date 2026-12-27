@@ -111,6 +111,9 @@ if [ "$rc" = 10 ] && [ "${#RACE[@]}" -gt 0 ]; then
   rm -f "$TARGET/hosted/prebuild"
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
   say "done elapsed_s=$(( $(date +%s) - t0 )) source=hosted verdict=prebuild_done"
+elif [ "$rc" = 11 ] && [ "${#RACE[@]}" -gt 0 ]; then
+  # A newer green commit's hosted file is here: nothing was built, and nothing failed.
+  say "given up elapsed_s=$(( $(date +%s) - t0 )) for a newer hosted build verdict=prebuild_superseded"
 elif [ "$rc" = 0 ]; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
   say "done elapsed_s=$(( $(date +%s) - t0 )) verdict=prebuild_done"

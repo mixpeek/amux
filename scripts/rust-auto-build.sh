@@ -1276,6 +1276,11 @@ fi
       10) BUILD_OK=1; BUILT_BIN="$DEPLOY_TARGET/hosted/amux-server"; DEPLOY_KIND=prebuilt ;;
     esac
     grep -aE '^== .*verdict=deploy_|^== deploy hosted detail' "$BUILD_OUT" || true
+    if [ "$_rc" = 11 ]; then
+      # Not a failure of this commit: no retry stamp, no cooldown. The next pass deploys the newer one.
+      echo "== $(date '+%F %T') SUPERSEDED $built_sha: a newer commit's hosted build is ready verdict=deploy_build_superseded"
+      exit 0
+    fi
   else
     if (cd "$WORK" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$DEPLOY_TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$DEPLOY_JOBS" nice -n "$DEPLOY_NICE" "$REPO/scripts/safe-cargo.sh" build --profile deploy -p amux-server) > "$BUILD_OUT" 2>&1; then
       BUILD_OK=1

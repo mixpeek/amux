@@ -7,8 +7,9 @@
 .github/workflows/mac-server.yml builds every main commit that changes the server for
 aarch64-apple-darwin on a GitHub-hosted Linux machine and attests the file. This fetches it
 while the local build runs. Exit 0: the local build won (or was all there was). Exit 10: the
-hosted file won, is verified and is at --out, and the local build was stopped. Any other
-exit is the local build's own.
+hosted file won, is verified and is at --out, and the local build was stopped. Exit 11: a
+newer commit's hosted file is here and verified, so this commit's compile was stopped and
+nothing was installed (`Newer`). Any other exit is the local build's own.
 
 WHAT IS TRUSTED. Only an attestation GitHub signed for: this repository, that workflow at
 that commit, refs/heads/main, the exact commit asked for, on a GitHub-hosted machine
@@ -496,6 +497,79 @@ class Hosted(threading.Thread):
             pass
 
 
+class Newer(threading.Thread):
+    """Ends a local compile that nobody needs any more.
+
+    970be24d8 compiled here for 42 minutes on 2026-12-26 after its hosted build had failed, and
+    held the build lock while main moved 39 commits on. The commit asked about is the one the next
+    builder pass would deploy: the gate's own newest green target, and only when it contains this
+    one. Its file is downloaded and its attestation checked BEFORE the compile is stopped, and it
+    stays in the cache, so that pass finds it there and checks it again. Nothing is installed here.
+    Whatever cannot be read leaves the compile running.
+
+    `coming`: a newer hosted build is on its way, so after a failed one the compile here still
+    waits out the head start, and no longer."""
+
+    def __init__(self, repo, sha, includes, cache, gh=None, gate=None, every=None):
+        super().__init__(daemon=True)
+        self.stop, self.wake, self.asked = threading.Event(), threading.Event(), threading.Event()
+        self.repo, self.sha, self.inc, self.cache = repo, sha, includes, cache
+        self.gh = gh or GitHub(self.stop)
+        self.gate = gate or os.environ.get("AMUX_ACTIVATION_GATE_STATE") or os.path.expanduser("~/.amux/activation-gate.json")
+        self.every = env_s("AMUX_DEPLOY_NEWER_POLL_S", 30) if every is None else every
+        self.ready, self.coming, self.target, self.refused = False, False, "", set()
+
+    def green(self):
+        """The gate's target when it is a later commit than ours, else ''."""
+        try:
+            with open(self.gate) as f:
+                g = json.load(f)
+        except (OSError, ValueError):
+            return ""
+        t = str(g.get("target") or "")
+        if g.get("verdict") not in ("ci_gate_clear", "ci_gate_held_back") or not re.fullmatch("[0-9a-f]{40}", t) or t == self.sha:
+            return ""
+        return t if git(self.repo, "merge-base", "--is-ancestor", self.sha, t).returncode == 0 else ""
+
+    def look(self):
+        runs = [r for r in self.gh.runs() if r.get("head_branch") == "main" and r.get("event") == "push"]
+        ours = [r["created_at"] for r in runs if r.get("head_sha") == self.sha]
+        self.coming = any(r.get("status") != "completed" and r.get("head_sha") != self.sha
+                          and (not ours or r["created_at"] > max(ours)) for r in runs)
+        t = self.green()
+        if not t:
+            return
+        shas = [c for c in candidates(self.repo, t, self.inc) if c != self.sha] if self.inc else [t]
+        for r in runs:
+            c = r.get("head_sha")
+            if c not in shas or c in self.refused or not self.gh.artifact(r["id"], "amux-server-mac-" + c):
+                continue
+            h = Hosted([c], os.path.join(self.cache, ".newer.%d" % os.getpid()), self.cache, self.gh)
+            h.stop = self.stop
+            h.run()                 # downloads, checks the attestation, unpacks; catches its own errors
+            if os.path.exists(h.out):
+                os.unlink(h.out)    # the next pass unpacks its own, after checking again
+            if h.ready:
+                # Asked again: the download took a while, and the gate may have changed its mind.
+                if self.green() == t:
+                    self.target, self.ready = c, True
+                return
+            self.refused.add(c)     # once: a refused file is reported by the pass that wants it
+
+    def run(self):
+        while not self.stop.is_set() and not self.ready:
+            woken = self.wake.is_set()
+            try:
+                self.look()
+            except (Refused, Unavailable, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                pass
+            if woken:
+                self.asked.set()
+            until = time.time() + self.every
+            while time.time() < until and not self.stop.is_set() and (woken or not self.wake.is_set()):
+                time.sleep(0.2)
+
+
 # ---- the local side --------------------------------------------------------------------
 
 def descendants(pid):
@@ -538,12 +612,19 @@ def alive(pid):
         return False
 
 
-def race(hosted, command, head_start, sha):
-    t0, local, local_t0, rc = time.time(), None, None, None
+def race(hosted, command, head_start, sha, newer=None):
+    t0, local, local_t0, rc, over_at = time.time(), None, None, None, None
     hosted.start()
+    if newer:
+        newer.start()
+
+    def halt():
+        hosted.stop.set()
+        if newer:
+            newer.stop.set()
 
     def on_term(*_):
-        hosted.stop.set()
+        halt()
         if local and local.poll() is None:
             stop_tree(local)
         sys.exit(143)
@@ -551,24 +632,41 @@ def race(hosted, command, head_start, sha):
 
     while True:
         if hosted.over.is_set() and hosted.ready:
+            halt()
             if local and local.poll() is None:
                 stop_tree(local)
             return report(hosted, "hosted", 10, local_t0, t0, sha)
+        if newer and newer.ready and (local is None or local.poll() is None):
+            halt()
+            if local:
+                stop_tree(local)
+            say("deploy of %s gives way: %s is newer, green, and its hosted file is here and verified "
+                "verdict=deploy_superseded" % (sha, newer.target))
+            return report(hosted, "superseded", 11, local_t0, t0, sha)
         if local is None:
             # From the push when that is known: a head start already used up is not given twice.
             begin = min(t0, hosted.created or t0) + head_start
-            if hosted.over.is_set() or time.time() >= begin:
+            # Without a hosted file the compile starts at once, unless a newer build is on its
+            # way: then the rest of the head start is left to it. One look answers that; a look
+            # that takes over a minute is not waited for.
+            over = hosted.over.is_set()
+            if over and newer:
+                over_at = over_at or time.time()
+                newer.wake.set()
+                over = not newer.coming if newer.asked.is_set() else time.time() - over_at > 60
+            if over or time.time() >= begin:
                 local_t0 = time.time()
                 local = subprocess.Popen(command)
         elif rc is None and local.poll() is not None:
             rc = local.returncode
             if rc == 0:
-                hosted.stop.set()
+                halt()
                 return report(hosted, "local", 0, local_t0, t0, sha)
             say("deploy local build failed rc=%d; %s verdict=deploy_local_failed"
                 % (rc, "nothing hosted either" if hosted.over.is_set() else "the hosted build may still arrive"))
         if rc is not None and hosted.over.is_set() and not hosted.ready:
-            return report(hosted, "none", rc if rc > 0 and rc != 10 else 1, local_t0, t0, sha)
+            halt()
+            return report(hosted, "none", rc if rc > 0 and rc not in (10, 11) else 1, local_t0, t0, sha)
         time.sleep(0.5)
 
 
@@ -614,7 +712,7 @@ def main(argv):
     cache = os.environ.get("AMUX_DEPLOY_HOSTED_DIR") or os.path.expanduser("~/.amux/hosted-server")
     os.makedirs(cache, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    return race(Hosted(shas, a.out, cache), command, a.head_start, a.sha)
+    return race(Hosted(shas, a.out, cache), command, a.head_start, a.sha, Newer(a.repo, a.sha, inc, cache))
 
 
 if __name__ == "__main__":

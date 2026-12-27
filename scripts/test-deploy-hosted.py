@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import http.server
 import threading
 import zipfile
@@ -278,6 +279,142 @@ class Download(unittest.TestCase):
 
     def test_a_size_that_does_not_match_is_not_put_together(self):
         self.assertEqual(self.fetch(ranges=True, lie=5)[0], 1)
+
+
+class ManyGitHub(FakeGitHub):
+    """Several commits' runs: {sha: (conclusion, or None while it builds)}."""
+
+    def __init__(self, runs, files=None):
+        super().__init__(files)
+        self.by = runs
+
+    def runs(self):
+        return [{"id": n, "head_sha": s, "head_branch": "main", "event": "push",
+                 "created_at": "2026-12-26T23:%02d:00Z" % n, "status": "completed" if c else "queued", "conclusion": c}
+                for n, (s, c) in enumerate(self.by.items(), 1)]
+
+    def artifact(self, run_id, name):
+        s = name[len("amux-server-mac-"):]
+        return {"id": 1} if self.by.get(s) == "success" else None
+
+
+class GivesWay(unittest.TestCase):
+    """A compile here ends for a newer commit only when that one is the gate's green target and
+    its file is already downloaded and verified."""
+    gh_says, tearDown = Race.gh_says, Race.tearDown     # its stand-ins, not its tests again
+
+    def setUp(self):
+        Race.setUp(self)
+        self.repo, env = self.d + "/repo", {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+        def git(*a):
+            return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                  check=True, capture_output=True, text=True, env=env).stdout.strip()
+        os.makedirs(self.repo)
+        git("init", "-q", "-b", "main")
+        def commit(m):
+            git("commit", "-q", "--allow-empty", "-m", m)
+            return git("rev-parse", "HEAD")
+        self.old, self.new = commit("one"), commit("two")
+        git("checkout", "-q", "--detach", self.old)
+        self.side = commit("not after two")
+        self.gate(self.new)
+
+    def gate(self, target, verdict="ci_gate_clear"):
+        with open(self.d + "/gate", "w") as f:
+            json.dump({"verdict": verdict, "target": target}, f)
+
+    def go(self, runs, local, head_start=0.0, says=None, sha=None):
+        sha = sha or self.old
+        self.gh_says(0, answer(sourceRepositoryDigest=self.new) if says is None else says)
+        gh = ManyGitHub(runs, self.good)
+        h, n = H.Hosted([sha], self.out, self.cache, gh), H.Newer(self.repo, sha, [], self.cache, gh, self.d + "/gate", 0.3)
+        buf, t = io.StringIO(), time.time()
+        with redirect_stdout(buf):
+            rc = H.race(h, ["/bin/sh", "-c", local], head_start, sha, n)
+        return rc, buf.getvalue(), time.time() - t
+
+    def test_a_newer_verified_build_ends_this_compile(self):
+        pidf = self.d + "/pid"
+        rc, log, took = self.go({self.old: "failure", self.new: "success"}, "echo $$ > '%s'; sleep 300 & wait" % pidf)
+        self.assertEqual(rc, 11, log)
+        self.assertLess(took, 60)
+        self.assertRegex(log, "verdict=deploy_superseded")
+        self.assertIn("source=superseded", log)
+        self.assertFalse(os.path.exists(self.out), "something was put in place")
+        self.assertEqual(os.listdir(self.cache), [self.new], "the newer file is not there for the next pass")
+        if os.path.exists(pidf):
+            self.assertFalse(H.alive(int(open(pidf).read())))
+
+    def stays(self, runs, **k):
+        rc, log, _ = self.go(runs, "sleep 4", **k)
+        self.assertEqual(rc, 0, log)
+        self.assertNotIn("deploy_superseded", log)
+
+    def test_what_does_not_end_it(self):
+        ready = {self.old: "failure", self.new: "success"}
+        self.stays(ready, says="[]")                        # its attestation is not good
+        self.stays({self.old: "failure", self.new: "failure"})
+        for target, verdict in ((self.side, "ci_gate_clear"), (self.old, "ci_gate_clear"), (self.new, "ci_gate_no_green"), ("", "ci_gate_clear")):
+            self.gate(target, verdict)
+            self.stays(ready)
+        os.unlink(self.d + "/gate")
+        self.stays(ready)
+
+    def test_the_file_is_verified_and_the_gate_asked_again_before_the_compile_is_touched(self):
+        gate, seen = self.d + "/gate", []
+        real = H.verify
+        def verify(*a, **k):
+            seen.append("verified")
+            real(*a, **k)
+            self.gate(self.new, "ci_gate_no_green")     # the gate turns while the file is checked
+        with unittest.mock.patch.object(H, "verify", verify):
+            self.stays({self.old: "failure", self.new: "success"})
+        self.assertIn("verified", seen)
+        self.gate(self.new)
+        order = []
+        stop = H.stop_tree
+        def verified(*a, **k):
+            real(*a, **k)
+            order.append("verified")
+        with unittest.mock.patch.object(H, "verify", verified), \
+                unittest.mock.patch.object(H, "stop_tree", lambda p, **k: (order.append("stopped"), stop(p, **k))):
+            rc, log, _ = self.go({self.old: "failure", self.new: "success"}, "sleep 300", head_start=0)
+        self.assertEqual(rc, 11, log)
+        self.assertEqual(order[0], "verified")
+        self.assertNotIn("verified", order[1:])
+
+    def test_the_pass_after_it_installs_that_file_or_compiles(self):
+        """Never neither: the next pass has the file, and when it is no good, a compile."""
+        ready = {self.old: "failure", self.new: "success"}
+        self.assertEqual(self.go(ready, "sleep 300")[0], 11)
+        rc, log, _ = self.go(ready, "sleep 300", head_start=60, sha=self.new)
+        self.assertEqual(rc, 10, log)
+        self.assertTrue(os.access(self.out, os.X_OK))
+        os.unlink(self.out)
+        rc, log, _ = self.go(ready, "true", head_start=60, sha=self.new, says="[]")
+        self.assertEqual(rc, 0, log)
+        self.assertIn("source=local", log)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_after_a_failed_hosted_build_a_newer_one_on_its_way_keeps_the_head_start(self):
+        rc, log, took = self.go({self.old: "cancelled", self.new: None}, "true", head_start=0)
+        self.assertEqual(rc, 0, log)
+        n = H.Newer(self.repo, self.old, [], self.cache, ManyGitHub({self.old: "cancelled", self.new: None}), self.d + "/gate", 0.3)
+        n.look()
+        self.assertTrue(n.coming)
+        n = H.Newer(self.repo, self.new, [], self.cache, ManyGitHub({self.old: None, self.new: "failure"}), self.d + "/gate", 0.3)
+        n.look()
+        self.assertFalse(n.coming, "an older build still running is no reason to wait")
+        t = time.time()
+        rc, log, took = self.go({self.old: "failure"}, "true", head_start=600)
+        self.assertEqual(rc, 0, log)
+        self.assertLess(took, 30, "nothing is coming, so the compile starts at once")
+
+    def test_the_builders_take_11_as_no_failure(self):
+        for f, word in (("rust-prebuild.sh", "prebuild_superseded"), ("rust-auto-build.sh", "deploy_build_superseded")):
+            s = open(os.path.join(HERE, f)).read()
+            i = s.index(word)
+            self.assertRegex(s[max(0, i - 420):i], r'rc" = 11')
 
 
 class WhichCommit(unittest.TestCase):
