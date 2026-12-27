@@ -1,5 +1,5 @@
-//! Storage tiers, file by file: old conversation transcripts move to the cold
-//! drive one at a time.
+//! Storage tiers, file by file: old conversation transcripts, and large media in
+//! a repository, move to the cold drive one at a time.
 //!
 //! `~/.claude/projects` held 74 GB in 17,000 folders on 2026-12-18, and the big
 //! folders are never idle: each holds months of finished conversations beside
@@ -12,6 +12,15 @@
 //! the files), not written for the place's idle days, that is not a worker's
 //! current conversation. Reads do not count: the ledger and the archive read
 //! transcripts, and a slow read of an old one is fine.
+//!
+//! In a git repository the same holds for videos, archives and model files: they
+//! sit beside the code that uses them, so no folder of theirs can move. There
+//! only a file git ignores moves (a tracked one would show as changed), reads
+//! count as use, and transcripts are left alone.
+//!
+//! Nothing here deletes a copy from the drive except by bringing it back. A link
+//! may have been renamed along with its folder, so a copy whose first path is
+//! gone is not known to be unwanted.
 //!
 //! A moved transcript still works: Claude Code resumes it by id and appends
 //! through the link (tried with a real conversation, 2026-12-26). One written
@@ -43,6 +52,9 @@ const MIN_IDLE_S: i64 = 86_400;
 /// A conversation written on the drive comes back after this long without a write.
 const QUIET_S: i64 = 600;
 const PART: &str = ".amux-tier-part";
+
+/// Written once and read from start to end, so a slower disk does not matter.
+const MEDIA: &[&str] = &["mp4", "mov", "webm", "mkv", "m4v", "wav", "aiff", "flac", "tar", "tgz", "zip", "gguf", "safetensors", "pt", "onnx", "psd"];
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -188,6 +200,35 @@ fn bring_back(link: &Path, target: &Path, md: &std::fs::Metadata) -> Result<bool
     Ok(true)
 }
 
+/// Whether this place moves files of `p`'s kind.
+fn wanted_kind(p: &Path, in_repo: bool) -> bool {
+    let ext = p.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if in_repo { MEDIA.contains(&ext.as_str()) } else { ext == "jsonl" }
+}
+
+/// Which of `files`, all under `root`, git ignores. Asked once for all of them:
+/// one question loads the whole index.
+fn ignored(root: &Path, files: &[(PathBuf, std::fs::Metadata)]) -> Result<BTreeSet<PathBuf>, String> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    if files.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut child = std::process::Command::new("git")
+        .args(["--no-optional-locks", "-C"]).arg(root).args(["check-ignore", "-z", "--stdin"])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
+        .spawn().map_err(|e| format!("could not run git: {e}"))?;
+    let asked: Vec<u8> = files.iter().flat_map(|(p, _)| p.as_os_str().as_bytes().iter().copied().chain([0])).collect();
+    let mut to = child.stdin.take().ok_or("could not write to git")?;
+    // Written from another thread: git answers as it reads, and a full pipe each way would hang both.
+    let writer = std::thread::spawn(move || to.write_all(&asked));
+    let out = child.wait_with_output().map_err(|e| format!("git check-ignore: {e}"))?;
+    // 0: some are ignored. 1: none is. Anything else is a failure, not an answer.
+    if !matches!(out.status.code(), Some(0 | 1)) || !matches!(writer.join(), Ok(Ok(()))) {
+        return Err(format!("git could not say which files it ignores under {}", root.display()));
+    }
+    Ok(out.stdout.split(|b| *b == 0).filter(|b| !b.is_empty()).map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec()))).collect())
+}
+
 pub(super) struct Pass<'a> {
     pub now: i64,
     pub files_root: &'a Path,
@@ -210,23 +251,21 @@ impl Pass<'_> {
     /// drive ends the moving and not the counting.
     pub fn run(&self, root: &Path, blocked: &dyn Fn(u64) -> Option<String>) -> FilesReport {
         let mut r = FilesReport { at: self.now, ..Default::default() };
-        if root.ancestors().any(|a| a.join(".git").exists()) {
-            r.why = Some(format!("{} is inside a git repository, where links would show as changes", root.display()));
-            return r;
-        }
+        let in_repo = root.ancestors().any(|a| a.join(".git").exists());
         let mut stack = vec![root.to_path_buf()];
+        let mut found: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
         let mut stopped = false;
         while let Some(dir) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             for e in rd.flatten() {
                 let (p, Ok(t)) = (e.path(), e.file_type()) else { continue };
                 if t.is_dir() {
-                    if !p.join(".git").exists() {
+                    if !p.join(".git").exists() && !matches!(e.file_name().to_str(), Some(".git" | "node_modules" | ".venv")) {
                         stack.push(p);
                     }
                     continue;
                 }
-                if p.extension().is_none_or(|x| x != "jsonl") {
+                if !wanted_kind(&p, in_repo) {
                     continue;
                 }
                 let Ok(lmd) = std::fs::symlink_metadata(&p) else { continue };
@@ -249,36 +288,65 @@ impl Pass<'_> {
                         }
                     })
                 } else {
-                    let idle = self.now - lmd.mtime() >= self.idle_s.max(MIN_IDLE_S);
-                    let wanted = self.move_files && !stopped && lmd.len() >= MIN_BYTES && idle && !self.is_claimed(&p);
-                    if let Some(why) = wanted.then(|| blocked(lmd.len())).flatten() {
-                        r.why = Some(why);
-                        stopped = true;
-                    }
-                    if !wanted || stopped {
+                    let used = if in_repo { lmd.mtime().max(lmd.atime()) } else { lmd.mtime() };
+                    let idle = self.now - used >= self.idle_s.max(MIN_IDLE_S);
+                    if !(self.move_files && lmd.len() >= MIN_BYTES && idle && !self.is_claimed(&p)) {
                         r.on_mac += lmd.len();
-                        continue;
-                    }
-                    let out = move_out(&p, &super::dest_for(self.files_root, &p), &lmd);
-                    if matches!(out, Ok(true)) {
-                        r.moved_files += 1;
-                        r.moved += lmd.len();
-                        r.on_drive += lmd.len();
-                        r.on_drive_files += 1;
+                    } else if in_repo {
+                        found.push((p, lmd));
                     } else {
-                        r.on_mac += lmd.len();
+                        self.send(&p, &lmd, blocked, &mut stopped, &mut r);
                     }
-                    out.map(|_| ())
+                    continue;
                 };
                 if let Err(why) = done {
-                    r.failed += 1;
-                    tracing::warn!(path = %p.display(), error = %why, verdict = "tier_file_failed", "tiering: a transcript could not be moved; it stays where it is");
-                    r.why = Some(why);
+                    failed(&mut r, &p, why);
                 }
+            }
+        }
+        let ignored = ignored(root, &found).unwrap_or_else(|why| {
+            r.why = Some(why);
+            BTreeSet::new()
+        });
+        for (p, md) in found {
+            if ignored.contains(&p) {
+                self.send(&p, &md, blocked, &mut stopped, &mut r);
+            } else {
+                r.on_mac += md.len();
             }
         }
         r
     }
+
+    /// Move one file, unless the drive has already said no.
+    fn send(&self, p: &Path, md: &std::fs::Metadata, blocked: &dyn Fn(u64) -> Option<String>, stopped: &mut bool, r: &mut FilesReport) {
+        if let Some(why) = (!*stopped).then(|| blocked(md.len())).flatten() {
+            r.why = Some(why);
+            *stopped = true;
+        }
+        if *stopped {
+            r.on_mac += md.len();
+            return;
+        }
+        let out = move_out(p, &super::dest_for(self.files_root, p), md);
+        if matches!(out, Ok(true)) {
+            r.moved_files += 1;
+            r.moved += md.len();
+            r.on_drive += md.len();
+            r.on_drive_files += 1;
+        } else {
+            r.on_mac += md.len();
+        }
+        if let Err(why) = out {
+            failed(r, p, why);
+        }
+    }
+}
+
+fn failed(r: &mut FilesReport, p: &Path, why: String) {
+    r.failed += 1;
+    tracing::warn!(path = %p.display(), error = %why, verdict = "tier_file_failed", "tiering: a file could not be moved; it stays where it is");
+    r.why = Some(why);
 }
 
 fn due(c: &Config, asked: bool, critical: bool, now: i64) -> bool {
@@ -457,8 +525,37 @@ mod tests {
         assert!(!t.is_link("p/old.jsonl"));
         let off = Pass { move_files: false, ..t.pass() }.run(&t.root, &|_| None);
         assert_eq!((off.moved_files, off.on_mac), (0, BIG as u64), "automatic moves are off");
-        fs::create_dir_all(t.root.join(".git")).unwrap();
-        assert!(t.pass().run(&t.root.join("p"), &|_| None).why.unwrap().contains("git"));
+    }
+
+    #[test]
+    fn in_a_repository_only_idle_media_git_ignores_moves_and_git_sees_nothing() {
+        let t = setup();
+        let git = |a: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(&t.root).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).output().unwrap();
+            assert!(o.status.success(), "{a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8(o.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        fs::write(t.root.join(".gitignore"), "*.mp4\n*.jsonl\n").unwrap();
+        for rel in ["p/old clip.mp4", "p/tracked.mp4", "p/used.mp4", "p/not-ignored.mov", "p/data.jsonl"] {
+            write(&t.root.join(rel), BIG, 30);
+            let old = std::time::SystemTime::now() - Duration::from_secs(30 * DAY as u64);
+            let read = if rel == "p/used.mp4" { std::time::SystemTime::now() } else { old };
+            fs::File::options().append(true).open(t.root.join(rel)).unwrap().set_times(fs::FileTimes::new().set_modified(old).set_accessed(read)).unwrap();
+        }
+        git(&["add", "-f", ".gitignore", "p/tracked.mp4"]);
+        git(&["commit", "-qm", "x"]);
+        // Adding it read it.
+        let old = std::time::SystemTime::now() - Duration::from_secs(30 * DAY as u64);
+        fs::File::options().append(true).open(t.root.join("p/tracked.mp4")).unwrap().set_times(fs::FileTimes::new().set_modified(old).set_accessed(old)).unwrap();
+        let before = git(&["status", "--porcelain"]);
+        let r = t.pass().run(&t.root.join("p"), &|_| None);
+        assert_eq!((r.moved_files, r.failed, r.why.clone()), (1, 0, None), "{r:?}");
+        for (rel, link) in [("p/old clip.mp4", true), ("p/tracked.mp4", false), ("p/used.mp4", false), ("p/not-ignored.mov", false), ("p/data.jsonl", false)] {
+            assert_eq!(t.is_link(rel), link, "{rel}");
+        }
+        assert_eq!(git(&["status", "--porcelain"]), before);
+        assert_eq!(fs::metadata(t.root.join("p/old clip.mp4")).unwrap().len(), BIG as u64);
     }
 
     #[test]

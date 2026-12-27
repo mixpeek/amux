@@ -82461,10 +82461,12 @@ function _tierRefresh() {
   const el = document.getElementById('tier-status');
   // This redraws every 2 s while a check runs; a half-typed place survives it.
   const was = document.getElementById('tier-place-new');
+  const one = !!document.getElementById('tier-place-files')?.checked;
   const typed = was?.value || '', focused = !!was && document.activeElement === was, at = was?.selectionStart;
   if (el) el.outerHTML = _tierStatusHtml();
   const now = document.getElementById('tier-place-new');
   if (now && typed) now.value = typed;
+  if (now && one) document.getElementById('tier-place-files').checked = true;
   if (now && focused) { now.focus({preventScroll: true}); now.setSelectionRange(at, at); }
   _dskDrawn.delete('dsk-tiers');
 }
@@ -82539,14 +82541,15 @@ function _tierPlacesHtml(t) {
     </div>`;
   });
   return h + `<div class="reclaim-actions-row"><input class="input tier-grow" id="tier-place-new" placeholder="~/Dev/*/runs" aria-label="New place" spellcheck="false" autocapitalize="off" onkeydown="if(event.key==='Enter')_tierPlaceAdd()">
-    <button class="btn" id="tier-place-add" onclick="_tierPlaceAdd()">Add place</button></div></div>`;
+    <button class="btn" id="tier-place-add" onclick="_tierPlaceAdd()">Add place</button></div>
+    <label class="reclaim-safe-text tier-inline"><input type="checkbox" id="tier-place-files"> Move large files one by one, for videos and archives git ignores, or old conversations</label></div>`;
 }
 
-// A place whose transcripts move one by one has sizes to show, not folders found.
+// A place whose files move one by one has sizes to show, not folders found.
 function _tierFilesText(p, running) {
   const r = p.last_pass, now = running ? ' Checking now.' : '';
-  if (!r) return ', old conversations. ' + (now.trim() || 'Not checked yet.');
-  return `, old conversations: ${_tierBytes(r.on_drive)} on the cold drive, ${_tierBytes(r.on_mac)} on this Mac.${now}${r.why ? ` <span class="tier-unreadable">${esc(r.why)}</span>` : ''}`;
+  if (!r) return ', file by file. ' + (now.trim() || 'Not checked yet.');
+  return `, file by file: ${_tierBytes(r.on_drive)} on the cold drive, ${_tierBytes(r.on_mac)} on this Mac.${now}${r.why ? ` <span class="tier-unreadable">${esc(r.why)}</span>` : ''}`;
 }
 
 async function _tierPlacesSave(places) {
@@ -82569,9 +82572,9 @@ function _tierPlaceSet(i, change) {
 async function _tierPlaceAdd() {
   const pattern = (document.getElementById('tier-place-new')?.value || '').trim();
   if (!pattern) { showToast('Type the place first, like ~/Dev/*/runs'); return; }
-  if (!(await _tierPlacesSave([...(_tier?.places || []), {pattern, idle_days: 14, on: true}]))) return;
+  if (!(await _tierPlacesSave([...(_tier?.places || []), {pattern, idle_days: 14, on: true, files: !!document.getElementById('tier-place-files')?.checked}]))) return;
   const el = document.getElementById('tier-place-new');
-  if (el) el.value = '';
+  if (el) { el.value = ''; document.getElementById('tier-place-files').checked = false; }
 }
 
 // A folder that keeps growing: it never moves itself, each subfolder does.

@@ -291,11 +291,13 @@ test('old conversations move one by one, and still read and grow through their p
   const t = Date.now() / 1000 - 30 * DAY;
   fs.utimesSync(old, t, t);
   const pattern = path.dirname(proj);
-  const put = (places: unknown[]) => request.put('/api/tiering/config', {data: {places}});
-  expect((await put([{pattern, idle_days: 14, on: true, files: true}])).ok()).toBe(true);
-
   await openDisk(page);
+  await page.fill('#tier-place-new', pattern);
+  await page.check('#tier-place-files');
+  await page.click('#tier-place-add');
   const place = page.locator(`[data-tier-place="${pattern}"]`);
+  await expect(place).toContainText('file by file');
+  await expect(page.locator('#tier-place-files')).not.toBeChecked();
   await expect(async () => {
     if (!fs.lstatSync(old).isSymbolicLink()) await page.locator('#tier-run').click({timeout: 1000});
     expect(fs.lstatSync(old).isSymbolicLink()).toBe(true);
@@ -312,9 +314,9 @@ test('old conversations move one by one, and still read and grow through their p
   await place.locator('input[type=number]').fill('20');
   await place.locator('input[type=number]').blur();
   await expect(page.locator('#toast')).toContainText('Places saved');
-  const now = await (await request.get('/api/tiering')).json();
-  expect(now.places).toMatchObject([{pattern, idle_days: 20, files: true}]);
-  expect((await put([])).ok()).toBe(true);
+  await expect.poll(async () => (await (await request.get('/api/tiering')).json()).places).toMatchObject([{pattern, idle_days: 20, files: true}]);
+  await place.locator('[data-tier-act="place-remove"]').click();
+  await expect(place).toHaveCount(0);
 });
 
 test('refusals are specific and never read as success', async ({page}) => {
