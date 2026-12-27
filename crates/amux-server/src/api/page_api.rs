@@ -377,6 +377,9 @@ struct JwtClaims {
     /// Signed in with amux: the person (people.rs), the same in every app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     person: Option<String>,
+    /// The same person in every workspace, when single sign-on said who they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    global_person: Option<String>,
 }
 
 fn jwt_secret(dir: &Path) -> anyhow::Result<String> {
@@ -538,6 +541,7 @@ fn handle_auth_request(
                 ver: 0,
                 amux_session: None,
                 person: None,
+                global_person: None,
             };
             match sign_jwt(&secret, &claims) {
                 Ok(token) => Json(json!({
@@ -599,6 +603,7 @@ fn handle_auth_request(
                         ver,
                         amux_session: None,
                         person: None,
+                        global_person: None,
                     };
                     match sign_jwt(&secret, &claims) {
                         Ok(token) => Json(json!({
@@ -635,6 +640,7 @@ fn handle_auth_request(
                             "user": {
                                 "id": claims.sub,
                                 "person_id": claims.person,
+                                "global_person_id": claims.global_person,
                                 "email": claims.email,
                                 "name": name,
                                 "role": role,
@@ -715,7 +721,7 @@ pub(crate) async fn app_sign_in(
 async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query: &str, headers: &HeaderMap, base: &str, here: &str) -> Response {
     let q: HashMap<String, String> = super::fs::parse_qs(query).into_iter().collect();
     let st = sign_in_state(query);
-    let (email, session, person) = match super::org::signed_in_member(state, headers, here).await {
+    let super::org::SignedIn { email, session, person, global_person } = match super::org::signed_in_member(state, headers, here).await {
         Ok(Some(m)) => m,
         Ok(None) => return see_other(&format!("/sso/login?next={}", crate::integrations::email::urlencode(here))),
         Err(owed) => return *owed,
@@ -746,7 +752,7 @@ async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query:
         let conn = open_page_db(&d)?;
         let Some((sub, role, ver)) = amux_user(&conn, &person, &email)? else { return Ok(None) };
         let exp = usize::try_from(chrono::Utc::now().timestamp())? + 86400 * 7;
-        sign_jwt(&jwt_secret(&d)?, &JwtClaims { sub, email, page, role, exp, ver, amux_session: Some(session), person: Some(person) }).map(Some).map_err(|e| anyhow::anyhow!(e))
+        sign_jwt(&jwt_secret(&d)?, &JwtClaims { sub, email, page, role, exp, ver, amux_session: Some(session), person: Some(person), global_person }).map(Some).map_err(|e| anyhow::anyhow!(e))
     })
     .await;
     match token {
@@ -803,7 +809,7 @@ fn amux_user(conn: &rusqlite::Connection, person: &str, email: &str) -> rusqlite
 // ── SQL direct handler ──
 
 /// Params a request may never set: they come from the user's JWT or not at all.
-pub(super) const IDENTITY_PARAMS: [&str; 4] = ["user_id", "user_email", "user_role", "person_id"];
+pub(super) const IDENTITY_PARAMS: [&str; 5] = ["user_id", "user_email", "user_role", "person_id", "global_person_id"];
 
 /// The named params a SQL route binds, lowest precedence first: query string,
 /// then body, then path params, then the JWT claims. The identity params
@@ -853,6 +859,7 @@ fn sql_params(
         params.insert("user_role".into(), json!(claims.role));
         // Empty for an account made in this app: it proves no address, so it is nobody elsewhere.
         params.insert("person_id".into(), json!(claims.person.clone().unwrap_or_default()));
+        params.insert("global_person_id".into(), json!(claims.global_person.clone().unwrap_or_default()));
     }
     (params, refused)
 }
@@ -2291,8 +2298,8 @@ pub(crate) fn api_contract_section(routes: &[RouteSpec]) -> String {
         Routes with `handler: \"sql\"` execute their `sql_template` directly against page.db.\n\
         Named params (`:user_id`, `:title`, etc.) bind from JWT claims, path params,\n\
         request body and query string, in that order of precedence: a path param beats\n\
-        the body, the body beats the query. `:user_id`, `:person_id`, `:user_email` and\n\
-        `:user_role` come only from the signed-in user's JWT; the body or query cannot set them.\n\
+        the body, the body beats the query. `:user_id`, `:person_id`,\n\
+        `:global_person_id`, `:user_email` and `:user_role` come only from the signed-in user's JWT; the body or query cannot set them.\n\
         No worker delivery needed.\n\
         Set `typed_params: true` beside `routes` in a new app: JSON numbers bind as numbers and\n\
         a missing value is NULL. Without it every value is text and a missing one is `''`.\n\n\
@@ -2310,7 +2317,9 @@ pub(crate) fn api_contract_section(routes: &[RouteSpec]) -> String {
         ### Auth routes\n\n\
         Lead with \"Sign in with amux\" (`/auth/amux`): one person then has the same `person_id`\n\
         in every app, and no password to make. Key data shared between apps on `:person_id`; it\n\
-        is empty for someone who signed up with a password. Offer signup and login as well only\n\
+        is empty for someone who signed up with a password. For data shared with another amux\n\
+        server use `:global_person_id`, the same on every server the person enters through the\n\
+        same single sign-on, and empty when they came by an invite alone. Offer signup and login as well only\n\
         when people with no amux account use the app.\n\n\
         Users table created automatically.\n\
         - POST /auth/signup: { email, password, name } -> { token, user }\n\
@@ -2513,7 +2522,7 @@ mod sql_param_tests {
     use super::*;
 
     fn claims() -> JwtClaims {
-        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None }
+        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None, global_person: None }
     }
 
     #[test]
@@ -2644,7 +2653,7 @@ mod tests {
     #[tokio::test]
     async fn what_a_caller_sends_never_replaces_who_they_signed_in_as() {
         let d = page("CREATE TABLE t (user_id TEXT, title TEXT); INSERT INTO t VALUES ('me','mine'), ('victim','theirs');");
-        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None };
+        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None, global_person: None };
         let route = sql_route("SELECT title FROM t WHERE user_id = :user_id");
         let path = HashMap::from([("user_id".to_string(), "victim".to_string())]);
         for (body, query, path) in [(r#"{"user_id":"victim"}"#, "", HashMap::new()), ("", "user_id=victim", HashMap::new()), ("", "", path)] {
@@ -2690,6 +2699,12 @@ mod tests {
         let person = extract_user_jwt(d.path(), &h, "p").unwrap().person.unwrap();
         assert!(person.starts_with("per_"), "{person}");
         assert_eq!(sql_params(&json!({"person_id": "per_other"}), "", &HashMap::new(), extract_user_jwt(d.path(), &h, "p").as_ref(), &Default::default(), false).0["person_id"], person);
+        let bound = |c: Option<&JwtClaims>| sql_params(&json!({"global_person_id": "gpr_other"}), "", &HashMap::new(), c, &Default::default(), false).0.get("global_person_id").cloned();
+        let mut mine = extract_user_jwt(d.path(), &h, "p").unwrap();
+        assert_eq!(bound(Some(&mine)), Some(json!("")), "an invite alone names nobody elsewhere");
+        mine.global_person = Some("gpr_me".into());
+        assert_eq!(bound(Some(&mine)), Some(json!("gpr_me")));
+        assert_eq!(bound(None), None, "nobody signed in, and the caller cannot say");
         assert_eq!(super::super::page_admin::live_role(d.path(), "squat", 0), None, "whoever signed up with it before is signed out");
         assert!(!verify_password("x", NO_PASSWORD));
         let me = || handle_api_request(&state, "p", d.path(), &Method::GET, "auth/me", "", &h, b"", "anonymous", "");

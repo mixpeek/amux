@@ -331,11 +331,13 @@ pub fn verify_id_token(
     if !verified && !allow_unverified_email {
         return Err("the provider did not say this email address is verified".into());
     }
+    // An empty subject would make everyone from this provider one person.
+    let subject = c["sub"].as_str().filter(|s| !s.trim().is_empty()).ok_or("the provider sent no subject")?.to_string();
     let mfa = c["amr"].as_array().is_some_and(|a| a.iter().filter_map(|v| v.as_str()).any(|m| MFA_AMR.contains(&m)));
     Ok(Identity {
         email,
         name: c["name"].as_str().unwrap_or("").chars().take(80).collect(),
-        subject: c["sub"].as_str().unwrap_or("").to_string(),
+        subject,
         mfa,
     })
 }
@@ -841,6 +843,9 @@ mod tests {
         assert!(check(with("aud", json!("someone-else"))).unwrap_err().contains("id token"), "audience");
         assert!(check(with("exp", json!(1000))).unwrap_err().contains("id token"), "expiry");
         assert!(check(with("nonce", json!("other"))).unwrap_err().contains("nonce"), "nonce");
+        for sub in [json!(""), json!(" "), json!(7), Value::Null] {
+            assert!(check(with("sub", sub.clone())).is_err(), "subject {sub}");
+        }
         assert!(check(with("email_verified", json!(false))).unwrap_err().contains("verified"), "verified email");
         assert!(!check(with("amr", json!(["pwd"]))).unwrap().mfa, "a password alone is not a second factor");
         // a tampered payload fails the signature

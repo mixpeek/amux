@@ -11,6 +11,9 @@
 //! already has another subject at that issuer: the address was given to someone
 //! else, and they are a new person. An app's own email sign-up proves nothing
 //! about an address, so it makes no person at all.
+//!
+//! The person's id is this workspace's own. [`global_id`] is the one every
+//! workspace works out alike, from the pair itself, with nothing to exchange.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -77,6 +80,23 @@ pub(crate) fn resolve(conn: &Connection, p: &Proof<'_>, at: i64) -> rusqlite::Re
     Ok(id)
 }
 
+/// The id `person` has in every workspace they enter through the same issuer,
+/// from the way they signed in last. `None` for someone who only ever came by
+/// an invite: a member id means nothing outside this workspace.
+pub(crate) fn global_id(conn: &Connection, person: &str) -> rusqlite::Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    let pair: Option<(String, String)> = conn
+        .query_row(
+            "SELECT issuer, subject FROM person_identities WHERE person_id = ?1 AND issuer <> ?2 AND subject <> ''
+             ORDER BY last_at DESC, issuer LIMIT 1",
+            [person, MEMBER],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    // The length keeps one pair's bytes from spelling another's.
+    Ok(pair.map(|(iss, sub)| format!("gpr_{}", &hex::encode(Sha256::digest(format!("{}:{iss}{sub}", iss.len())))[..40])))
+}
+
 /// The person behind a member session, for one that names none yet: the member
 /// is the proof. The caller has checked that their address is proven.
 pub(crate) fn of_session(conn: &Connection, token: &str, member_id: &str, at: i64) -> rusqlite::Result<String> {
@@ -128,6 +148,25 @@ mod tests {
         let c = db();
         let a = who(&c, "https://cloud", "s1", "a@x.io", true);
         assert_ne!(who(&c, "https://loose", "z", "a@x.io", false), a);
+    }
+
+    #[test]
+    fn two_workspaces_know_one_person_by_the_same_global_id() {
+        let (here, there) = (db(), db());
+        // Invited here first, straight through the account there.
+        let a = who(&here, MEMBER, "m1", "a@x.io", true);
+        assert_eq!(global_id(&here, &a).unwrap(), None, "an invite says nothing elsewhere");
+        assert_eq!(who(&here, "https://cloud", "s1", "a@x.io", true), a);
+        let b = who(&there, "https://cloud", "s1", "other@x.io", true);
+        assert_ne!(a, b, "each workspace keeps its own id");
+        let global = global_id(&here, &a).unwrap();
+        assert!(global.as_deref().is_some_and(|g| g.starts_with("gpr_") && g.len() == 44), "{global:?}");
+        assert_eq!(global_id(&there, &b).unwrap(), global);
+        for (issuer, subject) in [("https://cloud", "s2"), ("https://else", "s1"), ("https://clouds", "1")] {
+            let other = db();
+            let p = who(&other, issuer, subject, "a@x.io", true);
+            assert_ne!(global_id(&other, &p).unwrap(), global, "{issuer} {subject}");
+        }
     }
 
     #[test]

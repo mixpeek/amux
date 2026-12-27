@@ -213,7 +213,9 @@ their verified sign-in. "Sign in with amux" gives an app that person:
 - The role and the block stay the app's own.
 - A new email address is the same person. The same address with a new subject at the same issuer is
   a new person, who gets nothing of the last one's.
-- A workspace that uses amux Cloud accounts for single sign-on sees the same issuer and subject as
-  every other workspace that does.
+- `person_id` is this workspace's own. `global_person_id` (also `:global_person_id` in a SQL route) is
+  the same in every workspace the person enters through the same provider, amux Cloud accounts
+  included: it is worked out from the issuer and subject, so the workspaces exchange nothing. It is
+  empty for someone who only ever came by an invite, and follows the provider they last used.
 
 Logged as `verdict=person_identity_added`, with `how=new` or `how=linked`.

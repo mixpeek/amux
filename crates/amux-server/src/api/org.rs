@@ -681,15 +681,23 @@ pub(crate) fn local_member_session_token(headers: &HeaderMap) -> Option<String> 
     member_cookie(headers).map(str::to_string)
 }
 
+/// Who [`signed_in_member`] found.
+pub(crate) struct SignedIn {
+    pub email: String,
+    /// Their session's public id.
+    pub session: String,
+    /// The person they are here, and in every workspace (people.rs).
+    pub person: String,
+    pub global_person: Option<String>,
+}
+
 /// The email of the member whose session these headers carry, for a public
 /// route outside [`local_member_identity`] (an app's "Sign in with amux").
 /// `Err` is the step that session still owes (sso, a second factor).
 ///
-/// The answer is the member's email, their session's public id and the person
-/// they are (people.rs), and only
-/// when the address is proven: single sign-on said so, or the owner made the
+/// Answers only when the address is proven: single sign-on said so, or the owner made the
 /// invite for it. An open invite takes any address the person types.
-pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path: &str) -> Result<Option<(String, String, String)>, Box<Response>> {
+pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path: &str) -> Result<Option<SignedIn>, Box<Response>> {
     let Some(token) = member_cookie(headers).map(str::to_string) else { return Ok(None) };
     let Ok(Ok(Some(m))) = lookup_member(state, &token).await else { return Ok(None) };
     if let Some(owed) = super::mfa::member_gate(&Method::GET, path, m.session) {
@@ -707,10 +715,15 @@ pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path
     }
     let (t, member) = (token.clone(), m.id.clone());
     let person = super::mfa::write_value(state, move |c| {
-        super::people::of_session(c, &t, &member, chrono::Utc::now().timestamp()).map(|p| json!({"ok": true, "person": p}))
+        let p = super::people::of_session(c, &t, &member, chrono::Utc::now().timestamp())?;
+        Ok(json!({"ok": true, "global": super::people::global_id(c, &p)?, "person": p}))
     }).await.map_err(|e| Box::new(err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": format!("your account could not be read: {e}")}))))?;
-    let person = person["person"].as_str().unwrap_or_default().to_string();
-    Ok(Some((m.email, super::org_sessions::public_id(&token), person)))
+    Ok(Some(SignedIn {
+        email: m.email,
+        session: super::org_sessions::public_id(&token),
+        person: person["person"].as_str().unwrap_or_default().to_string(),
+        global_person: person["global"].as_str().map(str::to_string),
+    }))
 }
 
 /// The cookie that signs a member in, for a session minted elsewhere (sso.rs).
