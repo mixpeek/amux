@@ -44,7 +44,8 @@ node "$TMP/srv.mjs" > "$TMP/web.port" & WEB_PID=$!
 for _ in $(seq 1 50); do [ -s "$TMP/web.port" ] && break; sleep 0.1; done
 WEB="http://127.0.0.1:$(head -1 "$TMP/web.port")/"
 mkdir -p "$TMP/bin"; printf '#!/bin/sh\n[ "$1" = url ] && echo "%s"\n' "${WEB%/}" > "$TMP/bin/amux"; chmod +x "$TMP/bin/amux"
-cdp() { PATH="$TMP/bin:$PATH" XDG_RUNTIME_DIR="$TMP/run" CDP_PORT= AMUX_PROFILE= CDP_PORT_FILE="$TMP/data/DevToolsActivePort" CDP_NO_RELAY=1 CDP_PROFILE_SYNC=0 AMUX_URL="${WEB%/}" AMUX_SESSION="$1" node skills/chrome-cdp/scripts/cdp.mjs "${@:2}"; }
+# This Chromium stands in for the owner's Chrome, where a worker needs the owner's message.
+cdp() { AMUX_CDP_REASON="MSG-1: a test of the owner Chrome" PATH="$TMP/bin:$PATH" XDG_RUNTIME_DIR="$TMP/run" CDP_PORT= AMUX_PROFILE= CDP_PORT_FILE="$TMP/data/DevToolsActivePort" CDP_NO_RELAY=1 CDP_PROFILE_SYNC=0 AMUX_URL="${WEB%/}" AMUX_SESSION="$1" node skills/chrome-cdp/scripts/cdp.mjs "${@:2}"; }
 check() { if [ "$2" = 0 ]; then PASS=$((PASS+1)); echo "  ok    $1"; else FAIL=$((FAIL+1)); echo "  FAIL  $1  ($3)"; fi; }
 
 launch Default
