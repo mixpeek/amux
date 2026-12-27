@@ -7,6 +7,7 @@
 # guard is removed — the point is that it CAN go red (ethos rule 7).
 set -euo pipefail
 export AMUX_CLEANUP_OPEN_WRITERS_CMD=false   # a disk bundle must not read the live lsof
+export AMUX_CLEANUP_SELF_FEED_PS_CMD=false   # nor may the self-copy sweep read the live ps
 HERE=$(cd "$(dirname "$0")" && pwd)
 TICK="$HERE/mac-cleanup-tick.sh"
 FIX=$(mktemp -d)                      # never a fixed name: /tmp is shared

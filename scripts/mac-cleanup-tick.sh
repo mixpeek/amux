@@ -468,6 +468,8 @@ VM_PS_CMD=${AMUX_CLEANUP_VM_PS_CMD:-docker --context colima-PROFILE ps --format 
 # Prints "S<TAB>name<TAB>blockio" and "I<TAB>/name<TAB>startedAt" lines.
 VM_WRITERS_CMD=${AMUX_CLEANUP_VM_WRITERS_CMD:-vm_writers_raw PROFILE}
 OPEN_WRITERS_CMD=${AMUX_CLEANUP_OPEN_WRITERS_CMD:-open_writers_raw}
+SELF_FEED_PS_CMD=${AMUX_CLEANUP_SELF_FEED_PS_CMD:-ps -axo pid=,ppid=,command=}
+SELF_FEED_LSOF_CMD=${AMUX_CLEANUP_SELF_FEED_LSOF_CMD:-lsof -nP -w}
 VM_IDLE_IGNORE=${AMUX_CLEANUP_VM_IDLE_IGNORE:-gs12-pypi-cache}
 VM_STOP_CMD=${AMUX_CLEANUP_VM_STOP_CMD:-colima stop -p PROFILE}
 # Docker Desktop runs its own VM that `colima list` never shows. On 2026-10-05
@@ -3747,6 +3749,55 @@ stop_self_feeding() { # <pid> <path>
   echo "- stopped pid=$pid: orphaned (parent launchd) and reading its own output $path, so it only copied itself (verdict=self_feeding_writer_stopped). The file is left for its owner to delete."
 }
 
+# The same loop, found on EVERY tick instead of only when a disk verdict
+# fires. Disk RCA 20261227-065106: the report above stopped an orphaned
+# `cat tasks/*.output > tasks/bcvjk7e89.output` (apps-experience-km89), but
+# only after it had run for 5.6h at 11.2G/h and reached 63G, because
+# open_file_writers runs only once the disk is already short. A full lsof costs
+# ~19s on a loaded host, so this starts from ps: an orphan (parent launchd)
+# running a read-and-print tool (cat, grep, sed, ...: SELF_FEED_TOOLS) whose
+# arguments name an existing file over SELF_FEED_MIN_MB, then one `lsof -p -d 1`
+# per candidate to confirm that file is its stdout. A daemon writing a log it
+# was told about by name is none of these, so it is never a candidate.
+# Relative arguments are not resolved (both incidents used absolute paths).
+self_feeding_candidates() { # pid<TAB>path as given<TAB>resolved path (what lsof prints), from ps
+  $SELF_FEED_PS_CMD 2>/dev/null | python3 -c '
+import os, sys
+floor = int(sys.argv[1]) * 2**20
+tools = set(sys.argv[2].split())
+for l in sys.stdin:
+    f = l.split(None, 2)
+    if len(f) < 3 or f[1] != "1":
+        continue
+    argv = f[2].split()
+    if os.path.basename(argv[0]) not in tools:
+        continue
+    for a in argv[1:]:
+        if not a.startswith("/"):
+            continue
+        try:
+            st = os.stat(a)
+        except OSError:
+            continue
+        if os.path.isfile(a) and st.st_blocks * 512 >= floor:
+            print(f[0] + "\t" + a + "\t" + os.path.realpath(a))
+' "${AMUX_CLEANUP_SELF_FEED_MIN_MB:-500}" "${AMUX_CLEANUP_SELF_FEED_TOOLS:-cat grep egrep fgrep rg sed awk sort uniq cut tr head tail jq}"
+}
+sweep_self_feeding() { # stops every orphan copying a file into itself; prints one line each
+  [ "${AMUX_CLEANUP_STOP_SELF_FEEDING:-1}" = 1 ] || return 0
+  local pid path real open
+  while IFS=$'\t' read -r pid path real; do
+    [ -n "$pid" ] || continue
+    open=$($SELF_FEED_LSOF_CMD -a -p "$pid" -d 1 -Fn 2>/dev/null | awk -v p="$real" '/^n/{if (substr($0,2)==p) print "yes"}')
+    [ "$open" = yes ] || continue
+    if [ "${DRY:-0}" = 1 ]; then echo "- would stop pid=$pid: orphaned and copying $path into itself (verdict=self_feeding_writer_dry_run)"; continue; fi
+    stop_self_feeding "$pid" "$path"
+  done <<EOF
+$(self_feeding_candidates)
+EOF
+  return 0
+}
+
 # Burn rate from the host-metrics history (5-minute samples), by least squares
 # over the window. Two readings 15 minutes apart are noise: round 2 of DESKT-57
 # read 65 G/h off exactly that while a peer's delete sat in the window. Prints
@@ -4995,6 +5046,7 @@ swap_used=$(printf '%s' "$swap_line" | sed -E 's/.*used = ([0-9.]+)M.*/\1/'); ca
 swap_free=$(printf '%s' "$swap_line" | sed -E 's/.*free = ([0-9.]+)M.*/\1/'); case "$swap_free" in ''|*[!0-9.]*) swap_free=-1 ;; esac
 
 echo "mac-cleanup: measured=$measured pressure=$level free=${free_gb}G inactive=${inactive_gb}G compressor=${compressor_gb}G swap_used=${swap_used}MB swap_free=${swap_free}MB dry_run=$DRY"
+sweep_self_feeding   # every tick: a self-copying orphan fills the disk at 11-242G/h (RCA 20261227-065106)
 # Right after the reading, because the schedule keeps only the head of this output:
 # the disk consumer is the line a reader needs during an emergency.
 lima_disks_report "$LIMA_ROOT" "$LIMA_SHOW_KB"

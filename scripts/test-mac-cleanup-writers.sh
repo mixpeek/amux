@@ -77,6 +77,27 @@ check "it is gone" "no" "$(kill -0 "$OP" 2>/dev/null && echo yes || echo no)"
 check "an orphan that does not read its output keeps running" "yes" "$(kill -0 "$OP2" 2>/dev/null && echo yes || echo no)"
 check "a writer naming its output but with a live parent keeps running" "yes" "$(kill -0 "$child" 2>/dev/null && echo yes || echo no)"
 kill "$OP2" "$child" 2>/dev/null || true
+echo "3c. the every-tick sweep stops a self-copying orphan before any disk verdict (RCA 20261227-065106)"
+head -c 2097152 /dev/zero > "$FIX/big.out"; head -c 2097152 /dev/zero > "$FIX/big2.out"
+( perl -e 'sleep 300' "$FIX/in.a" "$FIX/big.out" </dev/null >>"$FIX/big.out" 2>/dev/null & echo $! > "$FIX/s1.pid" )
+( perl -e 'sleep 300' "$FIX/big2.out" </dev/null >/dev/null 2>&1 & echo $! > "$FIX/s2.pid" )
+perl -e 'sleep 300' "$FIX/big.out" </dev/null >>"$FIX/big.out" 2>/dev/null & s3=$!
+sleep 1; S1=$(cat "$FIX/s1.pid"); S2=$(cat "$FIX/s2.pid")
+mine_ps() { ps -o pid=,ppid=,command= -p "$S1,$S2,$s3" | sed 's/^ *//'; }
+SELF_FEED_PS_CMD=mine_ps
+export AMUX_CLEANUP_SELF_FEED_MIN_MB=1
+out=$(AMUX_CLEANUP_SELF_FEED_TOOLS="cat" sweep_self_feeding)
+check "a tool outside the read-and-print list is never a candidate" "yes" "$( [ -z "$out" ] && kill -0 "$S1" 2>/dev/null && echo yes || echo no)"
+out=$(DRY=1 AMUX_CLEANUP_SELF_FEED_TOOLS="perl" sweep_self_feeding)
+check "a dry run names it and stops nothing" "yes" "$(printf '%s\n' "$out" | grep -q "would stop pid=$S1: .*verdict=self_feeding_writer_dry_run" && kill -0 "$S1" 2>/dev/null && echo yes || echo no)"
+out=$(AMUX_CLEANUP_SELF_FEED_TOOLS="perl" sweep_self_feeding)
+check "the sweep stops the orphan whose stdout is its own argument" "1" "$(printf '%s\n' "$out" | grep -c "stopped pid=$S1: .*verdict=self_feeding_writer_stopped")"
+check "it is gone" "no" "$(kill -0 "$S1" 2>/dev/null && echo yes || echo no)"
+check "an orphan naming a big file that is not its stdout keeps running" "yes" "$(kill -0 "$S2" 2>/dev/null && echo yes || echo no)"
+check "the same shape with a live parent keeps running" "yes" "$(kill -0 "$s3" 2>/dev/null && echo yes || echo no)"
+check "and the sweep said nothing else" "1" "$(printf '%s\n' "$out" | grep -c .)"
+kill "$S2" "$s3" 2>/dev/null || true
+unset AMUX_CLEANUP_SELF_FEED_MIN_MB
 OPEN_WRITERS_CMD=false
 check "no lsof answer lists nothing"               "" "$(open_file_writers 0)"
 
