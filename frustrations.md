@@ -116,36 +116,6 @@ FIX: The install path should refuse, or at minimum announce, a build made from a
   from `strings`. Related to the shared-checkout push rule, same root: on a shared
   checkout, one session's routine action ships another session's in-flight work.
 
-## A worker whose pane died at launch reports `running: true` / `idle`
-AREA: instruments
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-08-09
-SESSION: amux (cloud rust image, AMUX-2619)
-CARD: AF-784
-ORIGINAL_CARD: AMUX-2644
-SYMPTOM: Started a worker in the new cloud container. `GET /api/workers/<id>` returned
-  `{"status":"idle","running":true,"state":{"state":"idle"}}` — a healthy-looking lane.
-  `peek` showed what had actually happened: `--dangerously-skip-permissions cannot be
-  used with root/sudo privileges for security reasons` … `Pane is dead (status 1)`.
-  The tmux SESSION still exists after the pane dies (`remain-on-exit on`), so "the
-  session is there" is true and "the agent is running" is false, and the status field
-  reports the first while reading like the second.
-COST: This is the single blocking defect of the cloud rust cutover — every agent lane in
-  every workspace would have died at launch — and the worker list said nothing was wrong.
-  It was found only because I peeked at a lane I had no reason to suspect. On the live
-  host the same failure would present as "the fleet is idle", which is the one shape
-  nobody investigates. `idle` is also what a correctly-waiting lane reports, so no
-  amount of watching the status column can distinguish them.
-FIX: `idle` must not be reachable when the pane is dead. tmux already knows
-  (`#{pane_dead}` / `#{pane_dead_status}` are one `display-message` away, and the peek
-  text carries `Pane is dead (status N)`), so this is a state the detector can express
-  and currently does not. A `dead` state — or at minimum `running:false` — with the exit
-  status attached. Related: the browser failure in the same container named its symptom
-  (`CDP never answered within 12s`) and not its cause; both are the ethos rule 4 shape,
-  where the diagnosis is impossible from what the instrument reports.
-
----
 ## Uncommitted migrations reach the LIVE database within minutes, from another agent's server
 AREA: instruments
 SEVERITY: slows
@@ -277,35 +247,6 @@ FIX: STILL OPEN — the hazard is live. AF-69 (the INVESTIGATION) was signed off
   periodic job a disable for free, including ones written later. Requires a test proving a
   0 knob stops the sweep while a normal value still ticks, and that a disabled job stays
   REGISTERED (inert, not invisible) so it does not become a silent skip.
-
-## Deleting 450GB freed 8GB, because hourly Time Machine snapshots pin every deleted block
-AREA: instruments
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-08-10
-SESSION: storage-audit
-AUTHOR_PROVENANCE: Original label preserved; exact originating-session identity remains unconfirmed. First published in e188b0eb86a3d5406d2b29e53f0e6889d0c8e100. Committer identity is not author validation.
-CARD: AF-790
-ORIGINAL_CARD: AMUX-2701
-SYMPTOM: With the volume at 741MB free, ~450GB of stale cargo target dirs was deleted and
-  `df` moved to 9.0GB free — about 8GB recovered from 450GB deleted. Deleting a further
-  26.8GB moved free space DOWN (8.1Gi -> 6.6Gi). The cause was 24 hourly APFS local Time
-  Machine snapshots spanning 2026-08-09 13:18 to 2026-08-10 12:18: a snapshot pins the
-  blocks of every file deleted after it was taken, so deletion frees nothing until the
-  snapshots age out (24h) or are thinned. They had accumulated because the Time Machine
-  destination ("My Book") is not connected, so nothing ever thinned them. macOS eventually
-  purged all 24 on its own under pressure and free space jumped to 418Gi.
-COST: A wrong conclusion that was already corroborated: two sessions independently read
-  "deleted a lot, freed nothing" as "we deleted the wrong things", whose remedy is deleting
-  MORE — the one action that could not work. It also produced an owner alert asking for a
-  root password (`sudo tmutil thinlocalsnapshots`) that turned out not to be needed, which
-  is a fire alarm spent on a self-resolving condition.
-FIX: Partly fixed: the new autofix `disk` detector puts `tmutil listlocalsnapshots / | wc -l`
-  in the card's evidence with an explicit "READ THIS BEFORE DELETING ANYTHING" note, so the
-  next session sees the discriminator in the place it is already looking rather than having
-  to know APFS semantics. Still open: nothing warns that the TM destination has been absent
-  for long enough to accumulate a full day of local snapshots, which is the actual upstream
-  condition and is invisible until it interacts with a disk-full event.
 
 ## The shared cargo target dir served a stale rlib, so `cargo test` blamed three innocent files
 AREA: instruments
@@ -458,32 +399,6 @@ FIX: Not applied — choosing which job is canonical can take the dashboard down
   (ethos rule 8). Needed: decide, `launchctl bootout` the loser, delete its plist,
   correct CLAUDE.md's launchd note.
 
-## The two causes behind that outage are not amux bugs, and amux had nothing to say about either
-AREA: instruments
-SEVERITY: annoys
-STATUS: open
-DATE: 2026-08-18
-SESSION: amux-errors-and-bugs
-CARD: AF-656
-ORIGINAL_CARD: AEAB-28
-SYMPTOM: The machine was up and on the network at 15:18; amux did not start until the
-  console login at 18:28 — 3h10m later. All four amux units are user LaunchAgents in
-  `~/Library/LaunchAgents` with no `LimitLoadToSessionType`, so they are `Aqua`: they
-  load at GUI LOGIN, not at boot. `ls /Library/LaunchDaemons | grep -i amux` -> none.
-  `RunAtLoad=true` is doing exactly what it says; "load" just never happened. Separately,
-  the machine died in the first place from a hardware undervoltage fault
-  (`Boot faults: uv,vdd_boost_uvlo`, `Boot failure count: 2`) — AEAB-30.
-COST: Turned a ~75-minute hardware outage into a 4h26m amux outage. On a headless box
-  this is unbounded: it ends when a human happens to sit down.
-FIX: Owner's call, and genuinely a trade — `LimitLoadToSessionType = Background` starts
-  at boot but leaves the login keychain locked, so lanes needing provider credentials
-  may fail in a way that looks like a broken lane rather than a locked keychain;
-  automatic login is simpler but is incompatible with FileVault and is a posture change
-  on a Tailscale-reachable machine. Filed rather than chosen (ethos rule 8). What is NOT
-  the owner's call and should ship regardless: `install.sh` says nothing about this
-  property, so every amux install has it and no operator has been told.
-
----
 ## `amux board done --outcome-stdin` printed a warning about the outcome and silently applied NOTHING
 AREA: cli
 SEVERITY: slows
@@ -633,45 +548,6 @@ FIX: add `amux board desc <ID> [--stdin|--file|<text>]` alongside the existing s
   reusing the `--outcome` plumbing that already writes desc as its own PATCH. One verb closes
   the gap for every card state, not just `done`.
 
-## A stale second `amux` CLI shadows the real one on any PATH that puts /usr/local/bin first, and silently ate a card title
-AREA: cli
-SEVERITY: slows
-STATUS: open
-DATE: 2026-08-23
-SESSION: desktop
-CARD: AF-798
-ORIGINAL_CARD: DESKT-22
-SYMPTOM: `amux board add --stdin <<'EOF' ... EOF` created a card whose TITLE IS THE
-  LITERAL STRING `--stdin`, and threw the real title away. Exit 0, a full JSON card body
-  echoed back, nothing wrong-looking. The identical command an hour earlier had worked
-  and printed `DESKT-21 -> todo`.
-  Cause: there are TWO amux CLIs on this machine.
-    ~/.local/bin/amux -> ~/Dev/amux/amux   (live, tracks the repo, 89 stdin refs)
-    /usr/local/bin/amux                     (standalone POSIX-sh copy, dated Aug 6, NO
-                                             --stdin support anywhere in it)
-  Default login PATH has ~/.local/bin at position 1, so normally you get the live one.
-  I had prepended `/usr/local/bin` to PATH for an unrelated reason (`networksetup` and
-  `ifconfig` are not on the sandboxed default PATH), which silently swapped the CLI
-  under me mid-session. The two calls in this transcript differ ONLY in PATH order.
-  The output shape is the tell nobody would think to look at: the live CLI prints
-  `DESKT-21 -> todo`, the stale one dumps raw JSON. Same verb, same flags, same exit code.
-COST: one card created with a garbage title and its real title destroyed, caught only
-  because I re-read the card afterwards to get its ID. Worse than the lost title: the
-  global CLAUDE.md mandates `--stdin` as the FLEET CONVENTION specifically to stop the
-  shell evaluating backticks and $(...) in titles (AMUX-1888 — a garbled message, a
-  leaked credential, and a stray `git rebase --quit`). On the stale CLI that mandated
-  form silently discards your text, and the natural recovery is to fall back to inline
-  quoting, which walks straight back into AMUX-1888. The safety convention degrades into
-  the hazard it was written to prevent, with no error at any step. That is the
-  AMUX-2140 shape: following the sanctioned instruction exactly is what produces the
-  failure, and it returns success.
-FIX: remove /usr/local/bin/amux — install.sh owns ~/.local/bin and nothing should be
-  shipping a second copy to /usr/local/bin. Belt and braces, since a stale copy can
-  reappear: have `amux` print its own resolved path and repo sha on any parse error, and
-  make an unrecognised leading `--flag` on `board add` a hard error rather than a title.
-  A CLI that accepts an unknown flag AS DATA cannot fail loudly, which is why 17 days of
-  drift produced no signal.
-
 ## A shared checkout has ONE git index, so a peer's `git commit` shipped MY staged work under THEIR message
 AREA: attribution
 SEVERITY: blocks
@@ -724,66 +600,6 @@ FIX: the index is the shared resource nobody is arbitrating. Either (a) take a l
   staged files may ride out under someone else's commit" is the half it cannot say.
 
 ---
-## The browser guard is absent against the one lane the dashboard is hardcoded to impersonate
-AREA: attribution
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-08-23
-SESSION: amux-frustrations
-CARD: AF-183
-SYMPTOM: A session is handed "a browser is already running under session '(unattributed)' —
-  starting yours would DESTROY its state (staged logins included)". It names no owner, so there
-  is nobody to ask and the only safe move is to do nothing. Measured: 451 of 535
-  /api/browser/start rows all-time (84%) carry no X-Amux-Session, so the guard's whole safety
-  property, naming the owner you are about to destroy, is unavailable for most collisions.
-  Worse, app.js:32951 hardcodes `let _bwSession = 'amux'` with the deeplink as its only setter,
-  so a browser a human opens from the Browser tab is recorded as owned by the `amux` LANE. The
-  guard's same-session shortcut then treats that lane's start as the human's own restart:
-  no refusal, no takeover flag, staged logins gone.
-COST: A blocked browser for whoever hits the refusal, and a live path for an agent to silently
-  destroy a human's signed-in session. The text is also verbatim the text of AF-181, an
-  auto-captured card that was DISCARDED and then folded into an unrelated card, so it recurs
-  and the discard is what let it recur.
-FIX: Put the recoverable facts in the SENTENCE (pid, started_at, profile are already in the
-  body but not the string) and let the refusal consult _amux_request_log for the start row, so
-  "started 10h ago from 127.0.0.1 by curl/8.7.1" replaces "(unattributed)". Separately, and
-  routed to Ethan because it is an identity decision, the dashboard must stop calling itself
-  `amux`. AF-183.
-NOTE: this is AMUX-1768's class one layer up. browser.rs:104-113 removed the SERVER-side default
-  constant in writing, for exactly this reason ("framing that lane for every anonymous call ...
-  and worse, the guard's same-session shortcut let any TWO anonymous callers stomp each other").
-  The client-side constant survived the fix. Fourth member of the 2026-08-23 misattribution
-  cluster with AF-179 and AF-182; the other three name a WRONG owner, which is recoverable, and
-  this one names none.
-STATUS-2026-09-01: HALF SHIPPED, and the half that is left is not code. The
-  request-log lookup this entry asks for EXISTS and is wired: api/browser.rs
-  carries `StartOrigin` with three states (Found / NotFound / NotLooked, so "we
-  looked and found nothing" cannot collapse into "we did not look"),
-  `lookup_start_origin` reads client_ip and user_agent off `_amux_request_log`,
-  and the refusal consults it. So the caller now gets "127.0.0.1 + curl/8.7.1" or
-  "100.66.26.84 + Mozilla/5.0 (Macintosh...)" instead of "(unattributed)", which
-  is the discrimination the COST line names: an agent on this box against a human
-  at a browser.
-  The TITLE's claim is still true. `let _bwSession = 'amux';` is live at
-  app.js:34858, so a browser a human opens from the Browser tab is still recorded
-  as owned by the `amux` LANE, and the guard's same-session shortcut still treats
-  that lane's start as the human's own restart. The entry stays open on that
-  clause alone.
-  Not fixable from here without deciding what the dashboard should call itself,
-  which is whose identity it is (ethos rule 8). AF-183 is in `needsyou` with the
-  question in one sentence and a recommendation.
-STATUS-2026-09-10: the card was silently DISCARDED at 13:48 by an unaudited fleet-wide
-  event ("bulk-migrated needsyou -> discarded by amux-3", zero trace in server-rs.log,
-  "amux-3" not a registered session) that hit 58 cards across 22 sessions, several
-  touching money, revenue and security. cold-outbound found and restored its own
-  7 first (CO-266); this lane's sweep found 14, this one among them, restored and
-  verified by read-back, reported to mixpeek-funnel who is coordinating the
-  fleet-wide tally. Re-checked the underlying defect while restoring it: `let
-  _bwSession = 'amux';` is still live (app.js:38230, confirmed against
-  origin/main@634e5a86) — a setter for the #browser= deeplink case (AMUX-3073) was
-  added since this entry was filed, but the ordinary Browser-tab default is
-  unchanged. The entry stays open on the same clause it always was.
-
 ## A peer's mid-edit fails MY test run, and a rerun is the only way to tell
 AREA: attribution
 SEVERITY: slows
@@ -1235,40 +1051,6 @@ FIX: Two halves, and only the first is shipped.
 
 ---
 
-## Runtime hook copies drift from HEAD silently — install.sh has no supervision
-AREA: instruments
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-02
-SESSION: amux
-CARD: AF-670
-ORIGINAL_CARD: AMUX-99
-SYMPTOM: GET /api/health/invariants showed hooks.report_hook_matches_committed
-  and hooks.shared_guard_matches_committed both failing — runtime hook sha
-  differs from the sha baked into the running binary. ~/.amux/hooks/
-  git-shared-guard.py and ~/.amux/hook-report.sh were both installed 2026-08-30
-  20:48 and never reinstalled since, while their source kept getting real
-  commits — most notably e782b68a (AMUX-3932), a genuine guard-BYPASS fix
-  ("command substitution inside a quoted argument bypassed the shared-checkout
-  guard"). That fix passed every CI gate and sat in git history, never live on
-  this box, because nothing re-runs install.sh's hook-install step
-  automatically. AMUX-28/AMUX-29 already covered this exact invariant pair and
-  are marked done with no evidence recorded on either — the drift came back
-  because the underlying gap (install.sh only runs manually, unlike the Rust
-  binary auto-builder / amux-builder.timer) was never closed the first time.
-COST: a real security-relevant fix (a shared-checkout guard bypass) sat
-  undeployed for days on a box running unsupervised agents against a shared
-  checkout, with the health invariant correctly flagging it the whole time and
-  nothing consuming that signal. Discovered only because this session was
-  sweeping GET /api/health/invariants for other reasons.
-FIX: manually re-ran install.sh's own install_hook_from_head sequence for both
-  files (git show HEAD:<rel> + chmod +x + sha256 sidecar). Confirmed live:
-  invariant failures dropped from 6 to 4, both hooks.* entries cleared.
-  NOT fixed: the durable gap. AMUX-99 is the recurrence card and names the two
-  real options (a systemd timer polling install.sh's hook block the way
-  amux-builder.timer polls the Rust build, or the invariant self-healing since
-  it already computes the right bytes) — a design choice, not made here.
-
 ## Claude completion notifications could precede the subagent's actual completion
 AREA: provider-integration
 SEVERITY: slows
@@ -1427,53 +1209,6 @@ NOTE: distinct from AF-435 (checks that ran, passed and could not have failed). 
   the wrong granularity or over the wrong property, produces a TRUE result that supports a
   false conclusion — and a mutation drawn from the same understanding confirms it.
 
-## staged-guard blocks on an edit-ownership record that a plain `git diff` is enough to create
-AREA: attribution
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-03
-SESSION: amux
-CARD: AF-808
-ORIGINAL_CARD: AMUX-4083
-SYMPTOM: Two independent blocks in one hour, both false, both naming a session
-  that had only READ the file.
-  (1) mixpeek-oss went to commit two browser.rs paths and staged-guard refused,
-  reporting that session `amux` had an edit record on both files 3 minutes
-  prior. What `amux` had actually done in that window was `git diff` and
-  `grep` on those paths, to describe them accurately in a message ASKING
-  mixpeek-oss to commit them. No write. They cleared it with
-  AMUX_VERIFIED_SOLO=1 after checking the diff content and line counts were
-  identical before and after.
-  (2) Fifteen minutes later the guard blocked `amux` from running
-  `git checkout --theirs` on app.css and sw.js to resolve a MERGE CONFLICT,
-  naming amux-homepage: "discarding a file ANOTHER SESSION HAS ALSO EDITED ...
-  UNRECOVERABLE". Reconstructing the ours-side of the conflict and diffing it
-  against HEAD gave 0 differing lines for sw.js, and every app.css difference
-  traced to #184's own auto-merged hunks. No peer content existed in either file.
-COST: About 25 minutes across two sessions, and a cross-session round trip that
-  existed only to clear the first block. The second one is worse than the time:
-  the refusal text says UNRECOVERABLE and instructs you to stash or ask the named
-  peer, so the honest response to a false positive is to stop and ask a session
-  that has nothing to do with the file. It also teaches the wrong lesson, since
-  the way past it is an override flag, and a guard whose normal resolution is its
-  own bypass stops being read.
-FIX: Do not derive edit ownership from mtime alone. CLAUDE.md already states the
-  rule the guard violates: "An owner derived from mtime is not evidence ...
-  reports whoever was ACTIVE, not whoever WROTE, because every lane shares the
-  cwd." Record ownership from an actual WRITE — the PostToolUse hook already sees
-  Edit/Write tool calls and could stamp content identity (a hash of the file
-  before and after) instead of a timestamp. AMUX-3954 is the same defect stated
-  as "an observed co-edit record carries no content identity, so it names a
-  session for a write it did not make"; this entry is two measured specimens of
-  it, one of which blocked a peer rather than the recorder. Second, a file in
-  CONFLICTED state is a distinct case the guard does not model: its content is
-  git-generated, so "another session also edited it" cannot be inferred from the
-  working copy at all.
-CO-SIGNED: mixpeek-oss, who hit specimen (1) from the blocked side and
-  independently verified it the same way ("read-only git diff/grep during
-  message composition, flagged as an edit ... a signal with no way to
-  distinguish read from write").
-
 ## An archived card is listed as actionable and refuses every closing action
 
 AREA: board
@@ -1549,27 +1284,6 @@ FIX: Workspace switching is now explicitly non-replayable, requires a real
  `via_god_mode`, so inherited access remains in Settings without becoming an
  invite banner. chrome-cdp now scopes targets/sockets by profile or port and
  selects the requested profile from the multi-browser status array.
-
-## Three-user cloud test saturated on minute-long workspace requests
-AREA: cloud
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-04
-SESSION: amux-codex
-CARD: AF-811
-ORIGINAL_CARD: AC-416
-SYMPTOM: The Gmail workspace stayed on "Starting your workspace" for several
- minutes while board/session reads in the other two profiles took 50-135s.
- The local 8824 control plane simultaneously repeated its known failure mode:
- TCP accepted, but TLS `/health` handshakes timed out until the watchdog or a
- manual launchd restart replaced the process.
-COST: A browser-created Backlog canary existed only in Ethan's optimistic page
- state; after more than a minute the owner profile still had an empty board, so
- real cross-user observation and actor attribution could not be certified.
-FIX: AC-416. The saved profiles and exact three-identity browser path now
- reproduce it without credentials, and the watchdog/server log records the TLS
- hang. Diagnose tenant wake latency and the local request-path stalls before
- claiming realtime multiplayer from a cached shell.
 
 ## Staged-guard attributed this Codex task's files to two peer lanes and blocked its commit
 AREA: attribution
@@ -1733,78 +1447,6 @@ FIX: Open. Reproduce with explicit onboarding/configured-install controls and
   do not treat retries or a global removal of onboarding as a product fix.
 
 ---
-## Numbered terminal output detached its source gutters on phones and reparsed loaded history while streaming
-AREA: browser
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-09
-SESSION: amux-testing-e2e
-CARD: AF-821
-ORIGINAL_CARD: AF-640
-SYMPTOM: Ethan's phone terminal squeezed split diff/tool output into unreadable
-  columns, wrapped code away from its line numbers and overlaid controls on output.
-  The live/history split still reparsed all history on each changed snapshot and
-  replaced its DOM; live ticks also walked all loaded prompt descendants.
-COST: The worker terminal was unusable for reviewing changes at phone widths.
-  Large active transcripts added avoidable parsing and scrolling work while typing.
-FIX: Initial attempt 69490b05 introduced gutter/code cells, unified split rows below 600px,
-  a separate controls row, stable ANSI-aware chunks and animation-frame burst
-  coalescing. Render counters and slow-update client-debug expose regressions.
-  81/81 browser scenarios and 26/26 Node tests passed; cache and mobile-layout
-  mutations failed named assertions. Exact live build 9f259f186724b394/app
-  0.9.853 was viewed at 390x844 and 1280x844. A 1.038MB/6000-row live synthetic
-  stream kept scrollTop 1800 and chunk identity; eight active updates changed
-  16 chunks, parsed 67,492 characters and preserved typed 01234567 plus focus.
-  Screenshots: /private/tmp/af640-live-mobile-diff.png and
-  /private/tmp/af640-live-desktop-diff.png. No claim of server pool health.
-  CORRECTION 2026-09-09, originating session amux-testing-e2e: the rendering
-  acceptance above was too narrow. Plain grep context such as 38- background
-  matched the numbered-row heuristic, including its space-only split fallback.
-  A scroll-lock badge in the toolbar flow moved the terminal each time it toggled.
-  The unrelated chips pan-x pan-y change was also reverted. Authoritative amux
-  commits cd8c7bfc and 91091e28 remove those parts and retain the chunk cache,
-  ANSI/OSC-8 carry and frame coalescing. Do not restore the removed renderer from
-  the old fixture proof. Mobile diff presentation remains unvalidated; the
-  performance measurements only support the retained incremental-render path.
-  The Node suite still required the removed helpers (8/8 failed before repair).
-  Corrected coverage preserves literal grep/column text, measures geometry across
-  repeated lock transitions at 390px and 1280px, and tests horizontal chip touch
-  policy. Against the committed pre-revert source, the three text contracts fail
-  for rendered-output mismatches while the five cache/coalescing tests pass.
-  FURTHER CORRECTION 2026-09-09, originating session amux-testing-e2e:
-  c3183a27 supersedes those partial reverts and removes the entire renderer
-  rewrite, including the cache, ANSI/OSC-8 carry and frame coalescing. The amux
-  worker reports a live prompt-highlight wrapper covering 44.2% of a
-  106,680-character pane. Parsing input fragments let document constructs cross
-  parser boundaries; the earlier passing fixtures did not establish structural
-  correctness. All renderer/performance acceptance above is withdrawn, not
-  evidence for re-landing that implementation. The deleted renderer suites stay
-  deleted. e2e1e643 adds worker lifecycle coverage; a future renderer must also
-  prove markup boundaries and visible layout, beyond preserving textContent.
-  The independent 5abadb51 session-read recovery and horizontal chip gesture
-  remain. The original mobile/readability and performance request stays open.
-  Integration then found merges 9461039b/a29882d1 had resurrected the parser,
-  inferred diff markup and deleted suites. Reconcile the authoritative revert
-  with 22d1561f's tab persistence, compact controls, prompt attribution and
-  history/live overlap protection; retain the later menu/path fixes and move
-  314fd8b6's pane-width cap into the restored HTTP refresh path. The
-  existing peek-poll client-debug beacon now reports whether the input chunk
-  parser is present. Product/lifecycle tests assert the removed wrappers stay
-  absent, and product checks deliver updates through refreshPeek's HTTP path.
-  CI's terminal-render.mjs argument goes with the removed suite. Before the
-  merge, Node 22 silently ignored that missing file and both commands passed
-  the 18 surviving outage-recovery tests; that was stale wiring, not a failing
-  gate. Lifecycle fixture failures also exposed a 250ms entrance-animation
-  measurement, column-default rather than exact-card acknowledgements, an
-  artifact refusal masking the acknowledgement checks, and a bare API DELETE
-  that correctly lacked the dashboard UI token. The fixture now waits for the
-  named entrance transition, distinguishes those gates, and confirms deletion
-  through the dashboard. It imports the shared candidate-asset fixture so the
-  installed API binary cannot silently substitute its embedded dashboard.
-  No server code changes or renewed mobile/performance acceptance.
-
-
----
 ## The outage test still treated a refused write as a lost connection
 AREA: tests
 SEVERITY: blocks
@@ -1829,18 +1471,6 @@ ORIGINAL_CARD: AMUX-4416
 SYMPTOM: During host ENOSPC, heartbeat repeatedly reported "writer thread is gone" and request-log rows were dropped, while /health returned store:"ok" from a read-only probe. The browser retained 26 queued operations. Failure injection also showed journal and COMMIT errors poisoning the next transaction.
 COST: Hours of failed writes could look healthy to the watchdog and an empty request-log analysis; cache deletion did not free snapshot-retained blocks. Recovery required explicit snapshot-reclamation approval and an API restart. Separate reader-pool exhaustion during recovery is not attributed to a specific borrower by these tests.
 FIX: Guard every write transaction through commit, catch mutation unwinding without killing the writer, emit failure verdicts, and include a bounded no-op writer transaction in health. Four baseline regressions failed before the change; panic, journal, commit, unwritable-writer and stalled-writer cases now cover recovery. Keep the detailed read failure in the Sync error modal and update it on recovery. See docs/incidents/2026-09-11-offline-sync.md for the causal limits.
-
-## Network-first bypass reintroduced a blocking composer and noisy sync sequence
-AREA: ux
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-11
-SESSION: codex-server-sync
-CARD: AF-824
-ORIGINAL_CARD: AMUX-4416
-SYMPTOM: Send/Queue bypassed local persistence and waited on the API, then fell back into Queued/Syncing. An optimistic follow-up cleared draft text and uploads before durable acceptance.
-COST: A slow mobile connection became a composer delay; failed local storage could lose the working draft. Automatic retries opened delivery progress during ordinary sends.
-FIX: Restore both modes through the existing durable local outbox, clear only the accepted draft/files, retain newer edits, and run automatic replay quietly. Tests exercise held responses, refusal, quota failure, reload and retry on desktop/mobile/WebKit. Two contract controls reproduce the old behavior on 091bc3a9. Historical causes are recorded in docs/incidents/2026-09-11-offline-sync.md.
 
 ## Gemini idle terminal cannot receive the worker's first queued task
 AREA: scheduler
@@ -2210,18 +1840,6 @@ SYMPTOM: Reconnect requested a quiet sync and failures immediately hid the step 
 COST: Users could not follow which saved operations had succeeded.
 FIX: Reconnect shows per-operation progress, only acknowledged changes receive checkmarks, and failed steps remain reviewable. LC-SYNC-PROGRESS holds three real edits at successive boundaries, injects one conflict and verifies explicit recovery.
 
-## Composer cleared before durable local acceptance
-AREA: browser
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-12
-SESSION: codex-server-sync
-CARD: AF-855
-ORIGINAL_CARD: AMUX-4417
-SYMPTOM: The recent fire-and-forget path cleared the editor before local persistence and restored text later on refusal.
-COST: A failed local write or intervening edit could create misleading success feedback.
-FIX: Clear only after the fetch interceptor durably accepts the intent; delivery remains asynchronous. Existing composer_locally_accepted and composer_unconfirmed diagnostics identify the boundary. Newer text and files survive refusal.
-
 ## Quoted Gemini picker blocked an idle worker's steering boundary
 AREA: steering
 SEVERITY: blocks
@@ -2258,41 +1876,6 @@ SYMPTOM: Visual review of the passing iPhone sync-progress screenshot showed the
 COST: The requested per-operation evidence was temporarily obscured exactly when it changed.
 FIX: Use the visible checklist as reconnect feedback when saved work exists, cancel the lingering queue toast animation and clear its visible state when it opens, and remove its redundant completion toast. Reconnect without queued work still has its usual toast. Existing sync-step status and outbox diagnostics identify acknowledgements and failures.
 
-## CLI launch negative control stopped reproducing its claimed fault
-AREA: testing
-SEVERITY: annoys
-STATUS: fixed
-DATE: 2026-09-12
-SESSION: codex-server-sync
-CARD: AF-859
-ORIGINAL_CARD: AMUX-4417
-SYMPTOM: GitHub check 103564599963 passed workspace tests and clippy, then failed the CLI launch smoke: deleting the local AMUX_API declaration still launched successfully because the CLI now also initializes it globally.
-COST: The negative control no longer established an unset variable and kept the overall check red.
-FIX: In the isolated mutant only, replace that declaration with an explicit unset so both local and inherited initialization are absent at the real inject. The unmodified CLI must still launch; the mutant must fail with the real unbound-variable error. The smoke output names the forced-unset precondition and its pass/failure verdict.
-
-### 2026-09-12 — Busy composer falsely acknowledged; board recovery vetoed by current claims
-
-User: workers still fail to drain backlog/todo/done and queued steering is not picked up. Live debug measured an empty server steering queue, but this is not provider completion evidence. The submission loop explicitly returned Confirmed for StillThereGenerating, bypassing its own bare-Enter retry. Require composer release or fresh provider transcript/native enqueue evidence instead; log generating_composer_unsubmitted.
-
-Live board-drive showed mixpeek-cicd holding two Doing cards untouched 11–14 hours with 18 eligible todos. The current-generation exact-claim guard returned before the canonical stale-reclaim selector could execute. Permit that guarded recovery and the existing capture-shell WIP exemption; revalidate the reclaim on the serialized writer. Log stalled_claim_yields_to_canonical_pickup.
-
-Board reminders also discarded enqueue errors and stamped cooldowns anyway. All reminder paths now check queue acceptance before recording budgets; failures log board_nudge_enqueue_failed and retry next tick. Verification was globally throttled for 24 hours after each eight-card batch; finishing a batch now re-arms the next one, without repeating an unchanged batch. Log verify_batch_queued. Dedicated driver tests and a real tmux capture replay cover these boundaries; fresh model-worker admission remains a separate live prerequisite.
-
-### 2026-09-12 — Incoming mobile CSS guard inspected its comment instead of its rule
-
-Integrating 5eaf25e0 made dashboard_assets fail despite the fixed positioning declaration being present. The test read only 500 characters after a long rationale; the declaration was outside that window. Inspect the mobile selector's declaration block instead. This changes the test only; the visual fix and version remain intact.
-
-### 2026-09-12 — Cargo resource growth and cleanup could feed repeated rebuilds
-
-The two-invocation throttle did not bound compiler/test parallelism, RSS, elapsed runtime, or target growth. Full debug data and incremental artifacts repeatedly crossed the release builder's 10 GiB cleanup threshold; unchanged failing build inputs also retried every minute. The wrapper now defaults to two compiler/test threads, disables routine dev/test DWARF and incremental output, and supervises owned Cargo groups with measured RSS/time/disk ceilings. JSON cargo_budget_* records explain refusals, stops and unmeasured probes. Idle debug cleanup moves to 32 GiB; unchanged failures back off 15 minutes and changed build inputs retry immediately (cargo_build_backoff).
-
-The hourly stale-target sweep bypassed the shared Cargo guard with remove_dir_all, including for arbitrary old target names. Route every discovered target through that guard, preserving active leases and native lock files; cargo_reclaim_deferred identifies refusals. The consolidated lifecycle now exercises resource budgets, failed-build retries, active-target preservation and normal completion. Worker-created evidence folders and persistent profiles remain explicitly documented outside these cache quotas rather than being silently deleted.
-
-The final entry-point audit also found unbuilt-commits.sh --build invoking bare Cargo for each historical revision. It now resolves the current safe wrapper before entering an old worktree, so historical replay receives the same budgets and diagnostics.
-
-Make targets and the installer also invoked bare Cargo. They now use the same wrapper, with the installer's explicit target/jobs preserved. make run delegates to the committed signed atomic builder instead of overwriting the running binary from a checkout-local target. make dev bounds compilation and then runs the requested development server normally.
-
-
 ## Hourly cleanup omitted diagnostic folders and could mistake a failed reference query for no references
 AREA: instruments
 SEVERITY: slows
@@ -2322,18 +1905,6 @@ SYMPTOM: The first deployed sweep reported unmeasured run/evidence/audit directo
 COST: Directory cleanup deferred; 14 old log files were removed and five linked uploads were protected, but no diagnostic folders were examined.
 FIX: Resolve macOS's /usr/sbin/lsof explicitly and include the executable in spawn-failure diagnostics. A native test restricts PATH to /usr/bin:/bin and checks that the probe observes a real held file; reverting to bare lsof must fail that test.
 
-## Isolated worker peer boundary could be bypassed through Queue
-AREA: workers
-SEVERITY: breaks
-STATUS: fixed
-DATE: 2026-09-12
-SESSION: codex-server-sync
-CARD: AF-862
-ORIGINAL_CARD: none — user requested isolated-worker consolidated lifecycle coverage
-SYMPTOM: The expanded LC-ISOLATED-BOUNDARY browser case received HTTP 200 from a same-group peer's POST /steer, although the identical peer's POST /send correctly returned 403 for the isolated target.
-COST: Peer messages could enter a raw worker through the steering queue, violating the same isolation boundary enforced on Send.
-FIX: Share an early isolated-peer refusal across direct and queued sends before dedupe/history/queue mutation. Preserve owner and authenticated member access; an explicit peer allowance cannot bypass isolation. Each refusal emits send.isolated_refused and a WARN with verdict=isolated_target. Rust controls verify no rejected message/history rows and exactly one owner queue/history row across retries; lifecycle browsers cover same/outside groups, UI toggles, reloads and cached discovery.
-
 ## Cached board cards could not be edited offline, and retries covered Save
 AREA: board
 SEVERITY: blocks
@@ -2345,18 +1916,6 @@ ORIGINAL_CARD: none — run-owned offline lifecycle fixture cards are deleted af
 SYMPTOM: A real network-off browser run retained only two message operations out of five expected writes: the three cached card edits failed the hydration guard. After enabling complete offline snapshots, automatic retry failures painted the sync banner over the third card's Save button while the browser was still explicitly offline.
 COST: The earlier 90-case outage/upload/checklist suite passed while the cold offline UI journey failed; task edits were not enqueued and a visible failure panel blocked further editing.
 FIX: Persist complete authoritative task snapshots in the existing IDB mirror and hydrate offline with identity/revision guards. Refuse incomplete snapshots and explicit HTTP refusals. Avoid replay while navigator.onLine is false, then resume through the real online event. File uploads now share the per-operation acknowledgement checklist and retry scheduling. Cache failures emit card-cache-write-failed; offline hydration names its verdict, and unconfirmed file replay emits upload-storage sync-unconfirmed.
-
-## Retrying sync erased file checkmarks that had already been acknowledged
-AREA: notices
-SEVERITY: annoys
-STATUS: fixed
-DATE: 2026-09-12
-SESSION: codex-server-sync
-CARD: AF-864
-ORIGINAL_CARD: none — consolidated offline lifecycle acceptance
-SYMPTOM: The cold offline run restored seven operations. Two files finished while earlier network failures retried; the next checklist showed only five synced, despite all seven operations reaching their destination. A startup history migration could add a separate import operation to that list.
-COST: The final checklist did not account for every queued action. Terminal/history diagnostics also reported duplicate-history text when optimistic local message history was imported ahead of queued messages.
-FIX: Retain acknowledged rows across visible retries using stable operation keys. Removed operations are skipped without an acknowledgement checkmark. Background history imports bypass the user outbox, require an actual successful response, and defer while messages remain pending. LC-OFFLINE-ROUNDTRIP verifies every stable key and server result; negative controls fail if completed-row retention or acknowledgement guards are removed.
 
 ## Completed mobile sync still showed a stale offline toast over its checkmarks
 AREA: notices
@@ -2413,17 +1972,6 @@ CARD: AF-657
 SYMPTOM: A loopback HTTP fixture returned non-JSON after accepting evidence/outcome writes. The CLI printed NOT recorded, continued to the status PATCH, and printed raw HTML for its unreadable response. Exit 1 prevented a success claim but did not tell the caller which writes were unknown; a mixed success could still invite repeating an already-applied append.
 COST: The caller must rediscover whether prose and status landed independently before safely retrying.
 FIX: Shared acknowledgement validation rejects malformed or non-object JSON, stops before a dependent status transition, and explicitly says the write outcome is unknown. It retains a measured board_ack_unknown event in the existing durable CLI diagnostic spool, delivered on the next invocation. Five real-CLI tests deliberately apply writes before corrupting replies, cover each stage plus success/refusal controls, and verify spool delivery; four failed before the fix and all five pass after. Existing transport checks also pass (11/11).
-
-## Codex Terminal showed only Working while its saved conversation still existed
-AREA: browser
-SEVERITY: slows
-STATUS: open
-DATE: 2026-09-12
-SESSION: amux-frustrations
-CARD: AF-740
-SYMPTOM: Mobile screenshot MSG-58672 showed the Codex Working/input footer and empty space. The structured transcript endpoint resolved 92 events, but Terminal discarded history for non-Claude alternate screens and depended on raw tmux paint otherwise. Load earlier output also bypassed the structured Codex reader. An isolated pre-fix API probe returned history absent/0 characters for a pinned, existing rollout.
-COST: User reported missing logs and could not inspect earlier work from Terminal; diagnosis required tracing two provider-specific paths despite the saved conversation already being readable elsewhere.
-FIX: AF-740 routes Codex/Ollama full peek and paginated earlier history through the existing provider projection, preserves independent tool results across byte cursors, keeps live polls separate, and emits measured peek_history_loaded/peek_history_unavailable signals. Native audit also found array-shaped input_text tool results were silently ignored by the shared Codex projection; those now decode alongside strings/objects, exclude image payloads, and are counted as tool_output_arrays in page logs. The terminal contract tests now initiate real wheel/touch intent before positioning earlier text: direct scrollTop assignments had left follow-bottom enabled and produced six false user-scroll failures across three engines, while native touch scrolling passed. Candidate is tested in scratch/frustrations-integration; production deployment remains pending.
 
 ## Archive reason validation rejected a flag the archive operation accepted
 AREA: board
@@ -2870,17 +2418,6 @@ SYMPTOM: Owner screenshot requested a fitting top bar. At 320px parent 9550ba05 
 COST: Repeated owner report and a header consuming an extra 44px row on narrow phones; prior green clipping coverage missed it.
 FIX: AF-779 one-row 44px targets with fitting edge spacing through 600px, removed redundant top padding, and measured header-row-wrapped diagnostic. Browser 9/0 and real iOS Safari 6/0; research/mobile-header-fit-2026-09-13.md.
 
-## Structured board creation waits for a model answer that cannot affect its outcome
-AREA: board
-SEVERITY: slows
-STATUS: open
-DATE: 2026-09-13
-SESSION: amux-frustrations
-CARD: AF-785
-SYMPTOM: Creating explicit ledger fix records waited tens of seconds per request. create_item called semantic plan while holding the lane lock, then always discarded its decision when graph/gate/scheduling metadata required a separate structured record. The branch-order regression measured one comparison invocation where zero was required.
-COST: The ledger mapping paused after three creates instead of repeating this cost across the remaining100 records; an attempted atomic decomposition correctly refused the manually created epic and was not bypassed.
-FIX: Decide the existing structured-create policy before invoking its comparison closure; keep ordinary semantic reconciliation and WIP/ownership guards. Emit measured structured_create with model_called=false and candidate_population_measured=false; do not claim a semantic comparison ran. Red control0/1, corrected intake3/0; release and live adoption still pending under AF-785.
-
 ## Upload storage paths masquerade as repeated instructions across repos
 AREA: instruments
 SEVERITY: slows
@@ -2913,17 +2450,6 @@ CARD: AF-891
 SYMPTOM: After private Rust artifact staging shipped, tests/cli_install.py executed only installer stage3 without the INSTALL_ARTIFACT_DIR created in stage2. It tried mkdir /publish and failed before reaching the real Bash syntax-refusal guard, reddening CI despite the new Rust publication checks passing.
 COST: The checks gate failed on eefc294f and could not test the Bash publisher boundary it claimed to exercise. The isolated fixture had drifted from the caller's required inputs.
 FIX: Supply a private Rust stage and stub only Rust artifact validation in this Bash-boundary fixture; retain the actual guarded Bash publisher and old-installed sentinel checks. The full Rust artifact path remains covered by its separate actual-installer matrix. Existing test and CI refusal output makes a recurrence visible. Origin validation and resolved gates remain required before retirement.
-
-## Peer collaboration is counted as board nudges and terminal closures as all progress
-AREA: instruments
-SEVERITY: slows
-STATUS: open
-DATE: 2026-09-13
-SESSION: amux-frustrations
-CARD: AF-890
-SYMPTOM: The nudge-no-movement theme signal counted 8 board-drive pickup messages plus 8 substantive peer messages as 16 nudges for mixpeek-security. It called zero terminal closures no queue movement even though cards moved to explicit external-wait states.
-COST: A collaboration-heavy lane was presented as a stuck nudge loop, inviting an unsupported fleet mechanism diagnosis and needless inspection of peer work.
-FIX: Count only the actual board-drive pickup producer toward the nudge threshold, retain peer traffic separately, and state that nonterminal movement is unmeasured. Actual SQL tests retain a ten-nudge positive control and a terminal-completion control; friction_nudge_population records both populations. Origin validation and resolved verification gates remain required before retirement.
 
 ## A corruption fixture races the status hook's durable acknowledgement
 AREA: testing
@@ -3103,28 +2629,6 @@ SYMPTOM: MF-1231 retained its captured Prompt envelope after status appends, yet
 COST: The dashboard advertised an umbrella objective as Working now while the concrete tasks and an already-delivered cost report remained in backlog; three generic turns did not repair the state.
 FIX: Use the shared capture predicate for advancement and give its one durable disposition request precedence over generic cooldown/budget. Tell workers how to reuse existing epics/tasks and to inspect refusal bodies. Repair the existing finances graph and record the actual delivered report; leave originator confirmation pending.
 
-## Worker-owned boards regain cross-worker waits through alternate creation paths
-AREA: board
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-17
-SESSION: Ethan via Codex
-CARD: AF-914
-SYMPTOM: Tailspin TSPIN-2461 acknowledged its Doing gate, then the next tick parked it against a Done census mis-typed as code. Old serial-order requirements survived in flat gate overrides and waiting fields after dependency edges had been removed. Active workers had 25 cross-board dependencies, including Studio waiting on paused backend work. Routed requests and peer-message capture bypassed the own-board create rule. Blocker-review identities included appended descriptions, so progress notes could rearm model turns.
-COST: Workers ran without a valid highlighted card, or waited for other workers and repeated reviews instead of completing their own outcomes.
-FIX: Make boards self-contained by default: refuse cross-board assignments/dependency writes, retain peer messages as coordination without minting tasks, and correct fleet guidance. Keep the explicit legacy cooperative opt-in separate from the default. Reject unready Doing transitions atomically using the pickup predicate. Suppress blocker-review repeats on note-only changes. Repair Tailspin's measured census type, preserve outcome requirements in acceptance criteria with per-column gates, and turn active workers' foreign waits into owned next actions while preserving real access, spend and customer-outbound restrictions. Originator confirmation remains pending.
-
-## Studio repeatedly waits for approval of the same variable-path cleanup pattern
-AREA: gates
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-17
-SESSION: Ethan via Codex (studio-plg screenshot)
-CARD: AF-915
-SYMPTOM: Studio's private-worktree resync repeatedly used rm -f "$WT/$f" after checking only existence on origin/main. Claude's native possibly-empty-path protection still prompts in bypass mode. The installed PreToolUse guard returned exit 0 with no corrective decision for the captured command, leaving the worker waiting for a person instead of revising it.
-COST: Four matching Bash tool calls took 3m10, 4m32, 10m35 and 12m29 to reach their tool results. Those intervals include execution as well as any approval wait; the final prompt was captured in Ethan's screenshot.
-FIX: Return a deterministic PreToolUse deny with repair instructions for unchecked variable directory prefixes in direct rm/rmdir calls. Require resolved, owned targets and exact content comparison before deleting landed copies; keep native checks and never auto-approve. Log a bounded measured correction event with a command hash. Install and replay the published hook, including all four captured commands; originator confirmation and a fresh live model retry remain unmeasured while Studio is rate-limited.
-
 ## The pre-commit cargo gate crashes with a Python traceback and refuses a valid commit
 AREA: gates
 SEVERITY: blocks
@@ -3185,71 +2689,6 @@ COST: One wasted live-verification round — the bulk-migrate under test refused
 FIX: Say it in a field the caller already reads. `"created": false` beside the
   id, or a distinct `code` on the append path. A caller that checks nothing
   must not be able to read an append as a create. Keep the dedupe.
-
-## A provider swap strips a flag and writes the same flag back, and nothing can tell
-AREA: providers
-SEVERITY: wrong-state
-STATUS: fixed
-DATE: 2026-09-18
-SESSION: amux
-CARD: AMUX-4785
-SYMPTOM: `PATCH /api/sessions/desktop/config {"provider":"ollama"}` returned 200
-  "provider set to Ollama" and left `CC_FLAGS="--dangerously-skip-permissions"`,
-  which is CLAUDE's yolo flag, on a worker that now launches codex. The swap
-  really did call `strip_provider_yolo_flags` and really did remove the flag;
-  the next line called `provider_yolo_flag("ollama")`, whose match had no ollama
-  arm, so the default handed back the identical string. Strip and re-add
-  cancelled out and the response could not say so.
-COST: Nothing broke, and that is the whole entry. The ollama launch arm tests
-  `PROVIDER_YOLO_FLAGS.iter().any(...)`, which matches all three spellings, so
-  it emitted codex's `--dangerously-bypass-approvals-and-sandbox` and the worker
-  ran correctly. The LAUNCH was right and the STORED value was wrong, so
-  `GET /api/sessions/desktop` reported `flags: "--dangerously-skip-permissions"`
-  for `provider: "ollama"` and every CC_FLAGS-reading view agreed with it. This
-  had been shipping since ollama became a provider and was found only because a
-  human happened to read the env file during an unrelated switch (AMUX-4606). A
-  permissive consumer downstream of a wrong writer does not fix the writer, it
-  removes the only symptom anyone would have noticed.
-FIX: `"codex" | "ollama" => "--dangerously-bypass-approvals-and-sandbox"` — the
-  arm is keyed on the BINARY that gets exec'd, since an ollama worker is a codex
-  process. Plus the signal the two-fix rule owes: the launch arm now WARNs when
-  CC_FLAGS carries a yolo flag codex would reject, naming stored_yolo_flag and
-  launched_yolo_flag, so residual pre-fix workers announce themselves to a
-  `/api/logs` sweep instead of waiting to be read by hand. The general shape
-  worth keeping: when a function answers "which flag does X take", a `_ =>` arm
-  is a wrong answer for every X nobody listed, and it cannot fail loudly.
-
-## The session row said provider ollama and active_model claude-opus-5, in the same payload
-AREA: attribution
-SEVERITY: wrong-state
-STATUS: fixed
-DATE: 2026-09-18
-SESSION: amux
-CARD: AMUX-4788
-SYMPTOM: `GET /api/sessions/desktop` answered `provider: "ollama"`, `model:
-  "qwen3-coder:30b-65k"` and `active_model: "claude-opus-5"` at once, with
-  `tokens.total: 869632` and both `model_source` and `tokens_source` reading
-  `"transcript"`. The transcript was the worker's PRE-SWITCH claude
-  conversation, last written at the minute of the switch and frozen since.
-  `transcript_evidence` parses the Claude Code JSONL shape and had no provider
-  test, so it faithfully reported a conversation that had stopped being that
-  worker's two hours earlier.
-COST: A wrong reading I nearly shipped. Having just switched that worker, the
-  obvious conclusion from `active_model: claude-opus-5` is that the switch did
-  not take — and the tmux argv said it plainly had. Establishing which of the
-  two was lying meant reading three functions across two modules. The token half
-  is worse and I did not measure it firing: `session_report` uses the same value
-  as its context-size fallback, and the comment directly above that call says a
-  wrong count there produces a forced compaction of a healthy lane rather than a
-  wrong badge.
-FIX: Gate the reader on the provider that WRITES the file, derived from
-  `launch_base_binary` rather than restated as a second list, and return the
-  honest empty otherwise. The general shape worth keeping is the disclosure
-  problem, not the missing test: `model_source: "transcript"` was TRUE and
-  useless. It named where the value came from and never asked whether that
-  source could belong to this worker, so the field that existed to make a doubtful
-  value auditable is the field that made it look accounted for. A provenance
-  label is not a provenance CHECK, and the two read identically in a payload.
 
 ## A test that asserts a probe SUCCEEDED is asserting the host is idle
 AREA: tests
@@ -3401,18 +2840,6 @@ CARD: CLA-2
 SYMPTOM: Ephemeral starts recreated detached worktrees; stop forcibly disposed worktrees. Existing fan-outs had no recorded creation base or automatic checked integration. Two legacy worktrees had empty indexes over populated commits, and two running children had no worktree directory.
 COST: Completed child work had no deterministic route to main; stopping or restarting could lose uncommitted work, and malformed workspaces obstructed the board drain.
 FIX: Durable per-child branches, preserve workspaces on stop/restart, whole-board integration admission, separately tested merge candidate and ordinary push, pause cancellation, explicit preserved legacy recovery. Pending originating-user validation.
-
-## Self-contained boards could still acquire outside execution dependencies
-AREA: board
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-19
-SESSION: codex-lifecycle-adherence
-CARD: CLA-3
-SYMPTOM: Active-board audit found seven cross-worker dependency edges on six cards. Delegation opt-in bypassed dependency validation, missing/unassigned references escaped it, and fan-out moved a prerequisite while leaving its dependent on the parent board. The existing fan-out retry test asserted that split ownership as success.
-COST: Repeated owner intervention to remove peer waits; six live cards required explicit ownership/next-action correction and a new regression covering the incoming side of reassignment.
-FIX: Enforce same-board graph writes in storage and API, retain connected work on its owner board during fan-out, and preserve prerequisite evidence when repairing legacy edges. Live verification also found gate refusals recommending peer reviewer/dependency waits; those now teach local completion. No model calls are needed for enforcement.
-
 
 ## Idle board workers lose fallback observation after their hook expires
 AREA: scheduler
@@ -3918,20 +3345,6 @@ FIX: One BoardOwner representation distinguishes durable project ownership from 
 Validation (amux-astra-bootstrap, parent evidence reviewed): fixed in runtime `7ee3eb6f313b3bbbd26a7a31e692dabfff2b256b`. The 50 passing project tests include actual intake reverify after executor retirement and dependency-owner negative controls; the 11-scenario full UI includes the canonical recheck and migration rollback. Evidence: `/private/tmp/amux-astra-20260920/logs/aab3-cadence-parent2-results.json`, `aab3-cadence-preflight-negative-results.json`, and `../extractor-case-run/lifecycle-ui-7ee3eb6f313b/{results,completion-proof}.json`; see [revision validation](docs/refactors/project-lifecycle-validation.md#aab-3-validated-runtime-revision-7ee3eb6f313b). Original implementation-time pending notes and failure prose above are retained as history. This closes this measured harness defect, not the still-verifying extractor project.
 
 
-## Slow legacy starts stretched project progression (AAB-3)
-AREA: runtime scheduling
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-20
-SESSION: amux-astra-bootstrap
-CARD: AAB-3
-SYMPTOM: The full lifecycle fixture passed ten scenarios then exhausted its dirty-checkout observation while a rolled-back legacy source repeatedly failed provider startup. Both project packets and reports were retained; legacy sweeps stretched project ticks to roughly 14 seconds.
-COST: A 90-second acceptance timeout despite successful delivery, plus diagnosis of a misleading reserved-state snapshot.
-FIX: One cancellable legacy sweep with independent configured project cadence, retaining project runner exclusion and pause gates; signal project_tick_during_legacy_wait. Migration-only fixture disables pickup/standing orders via supported config and checks rollback retention without bypassing protected-source refusal. Nonbillable progress/pause/cancellation/serial-negative tests added; parent execution pending.
-
-Validation (amux-astra-bootstrap, parent evidence reviewed): fixed in runtime `7ee3eb6f313b3bbbd26a7a31e692dabfff2b256b`. The project cadence/pause/cancellation tests pass; restoring serial cadence failed the named progress assertion (exit 101), and exact restoration passed all 50 project tests. The full UI now passes dirty-checkout retention as scenario 11. Evidence: `/private/tmp/amux-astra-20260920/logs/aab3-cadence-parent2-results.json`, `aab3-cadence-preflight-negative-results.json`, and `../extractor-case-run/lifecycle-ui-7ee3eb6f313b/{results,completion-proof}.json`; see [revision validation](docs/refactors/project-lifecycle-validation.md#aab-3-validated-runtime-revision-7ee3eb6f313b). Original implementation-time pending notes and failure prose above are retained as history. This closes this measured harness defect, not the still-verifying extractor project.
-
-
 ## Source-checkout command refused after expensive earlier checks (AAB-3)
 AREA: project verification
 SEVERITY: friction
@@ -4042,17 +3455,6 @@ COST: One fresh exact-image UI run stopped before its repair scenario; prior foc
 FIX: One bounded 60-second budget across shell setup/submission, separate entered/completed receipts, no advancement on entry alone, and stage/elapsed diagnostics in shell_command_entered/shell_command_settled plus durable shell_start_failed. Completion after expiry does not recreate or write into disposed receipt storage; later provider submission remains refused. Real shared-helper tests cover delayed entry, a controlled held profile, timeout stage, zero remaining budget, late completion and unchanged exact input/env/cwd guards. Private controlled probes passed; parent Rust/mutation/full UI remain pending. Final docs stay outside the checkout.
 Validation update (2026-09-21): runtime ab2b73576000cd5808e8b583269f9b2e144b65e5 passed startup/cwd/env/pause and 65 project tests, both entry/late mutation controls with exact restoration, workspace check and strict Clippy. Full exact-image isolated UI: 13 PASS, zero uncaught errors, 14 fixture intake/13 execution calls; restart identity and cleanup verified. Evidence: ../extractor-case-run/astra-slow-setup-results.json and lifecycle-ui-ab2b73576000/completion-proof.json. Private post-deploy audit 48/48 and retained-report UI passed; original real acceptance gates remain the 182 run. Prior 424/fb31 failures are retained. This updates measured validation only; no entry retirement or main-merge claim.
 
-## Local certificate failure prevents reaching connection repair (AAB-9)
-AREA: browser
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-21
-SESSION: amux-astra-bootstrap
-CARD: AAB-9
-SYMPTOM: Parent's browser received ERR_CERT_AUTHORITY_INVALID at private localhost:18972 before the app loaded. offline_origin inferred trust from TLS filenames; the only withheld-auth action navigated with the owner token in the query string.
-COST: Parent could not reach the normal configuration UI for the isolated acceptance instance; existing status could not distinguish loaded certificate, saved certificate and browser trust.
-FIX: Native AAB-9 source adds shared Connect recovery via explicit-token POST/HttpOnly session, validated atomic certificate configuration, active resolver metadata and read-only localhost first-access guidance. Shared outbox excludes sensitive security mutations. Focused route/TLS and desktop/mobile regressions authored; parent compilation/browser/OS-trust validation pending. No runtime/trust-store changes by worker. No retirement or production success claimed.
-
 ## Project completion could hide missing evidence and retired executors (AAB-10)
 AREA: project-lifecycle
 SEVERITY: blocks
@@ -4074,17 +3476,6 @@ CARD: AAB-11
 SYMPTOM: Opening a task's Criteria and evidence in Projects closed it again within 2 seconds, because `_projectRender` replaced `#project-cards` innerHTML on every fetch. Project work also had three competing entry points (Projects, global Orchestrations with its own launch, Board Launch priorities), and cards carried raw JSON and exception text of tens of kilobytes.
 COST: Evidence could not be read while a project was running, focus and drafts were at risk on every tick, and users had to understand orchestrator/fan-out topology to start work the project harness already schedules with disposable executors.
 FIX: Native AAB-11 source renders the board with a keyed, signature-checked patch that leaves unchanged nodes alone, adds one task inspector whose open state, scroll, focus and selection persist per project, aborts and ignores stale cross-project reads, and keeps unsaved settings until Save or Cancel. The Orchestrations tab and Board launch form are removed as creation paths (history and APIs kept; Board labelled Legacy; retired tab ids cannot be recreated by saved tab state). Refresh failures log `project_refresh_failed` with `measured:false` and stop polling after 3 consecutive failures until the visible Retry is used. Parent browser validation and screenshots pending; no retirement claimed.
-
-## Long referenced goal specs silently lost their tail and collapsed into one executor (AAB-10)
-AREA: project-lifecycle
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-22
-SESSION: codex-amux-project-lifecycle
-CARD: AAB-10
-SYMPTOM: The single-minimal-image request referenced a 30,111-character goal spec with twenty indexed outcomes, but project intake exposed only a 16,000-character preview to decomposition. T12 through T20 disappeared, and a model response that put the visible scope into one task was accepted, so the project produced one executor instead of accountable parallel outcomes.
-COST: A project presented incomplete work as a complete decomposition; nine named outcomes had no card, owner, worker or terminal gate, and the single-image case had to be reconstructed manually.
-FIX: 8eefc9f0 indexes every Tn heading from the full referenced file outside the token-bounded preview, requires every marker exactly once, rejects more than one indexed outcome on a task, records the source file and covered section on each task, and keeps model context conservative. A 20-section, greater-than-16k regression proves T20 cannot disappear or duplicate.
 
 ## Runtime prose and task verification could publish before human review (AAB-10)
 AREA: project-lifecycle
@@ -4141,17 +3532,6 @@ SYMPTOM: `amux send` produced no output on either stream and stored no row. `_se
 COST: The entire evidence of a dropped message was an absent line, which is indistinguishable from never having run the command. Fleet-wide over 2h40m the beacon recorded 12 transport failures across 3 lanes, so every refusal landing on the retry path has been silent for as long as the path has existed.
 FIX: a7bd6c14. Both arms print to stderr, and the retry arm names the attempt and the wait because by then two different things have gone wrong. `scripts/test-send-retry-annotation.sh` grew 6 cells over the shipped block's own bytes.
 
-## A schedule failing on every fire reached nobody, and no cross-board route exists
-AREA: scheduler
-SEVERITY: slows
-STATUS: open
-DATE: 2026-09-23
-SESSION: amux
-CARD: AMUX-5034
-SYMPTOM: SCHED-410 recorded `status=error` with a Python traceback in `note` on every 30-minute fire. Nothing counted it and nothing surfaced it; I found it by accident while chasing an unrelated invariant. All three routes to its owner were closed at once: `amux send coaching` -> "worker 'coaching' is not running"; `POST /api/board` on their board -> 403 `cross_board_create_forbidden`; `amux board request coaching` -> `cross_board_delegation_forbidden`.
-COST: A scheduled job produced nothing for an unknown number of days while reporting faithfully into a table nobody reads. The refusals are correct policy, so the gap is that a RECORDED failure with a named owner has no route when that owner is absent, and recording is treated as sufficient.
-FIX: The policy's own answer is "implement it yourself", and I did (Vault/Leadership 8895ce4; SCHED-410 now records `ok` on two consecutive runs). The remaining fix is surfacing: queue an `amux send` for a stopped lane's next start, or let the finder file on ITS OWN board naming the owner, or carry schedules erroring for N consecutive fires in the digest.
-
 ## Restart abandoned its start after durable queued stop
 AREA: worker lifecycle
 SEVERITY: blocks
@@ -4206,17 +3586,6 @@ CARD: AF-946
 SYMPTOM: Receipt recovery became permanently blocked after ten minutes or an unavailable transcript. A forgotten reservation returned accepted:false forever. Concurrent retries removed the original send's in-flight marker when the retry finished first, and confirmed identities were pruned after 30 days.
 COST: Four recovery gaps reproduced in regression tests; users were asked to resend without knowing whether the first message reached the worker.
 FIX: Keep bounded receipt polling alive; restore previously blocked uncertain messages; explicitly release absent reservations; retain durable identities; reference-count concurrent sends. Codex rollout evidence can positively reconcile exact recent user text without interpreting absence as permission to resend. TCP outage/reload/lost-ACK/restart/flapping regression and live cheap Codex transport test retain their evidence in docs and the local message-chaos test artifacts.
-
-## Explicit isolated steering created board tasks after delivery
-AREA: board
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-09-23
-SESSION: codex-amux-project-lifecycle
-CARD: AF-946
-SYMPTOM: The status-hooks-luna connection chaos test delivered two owner steering messages literally, but the queue delivery tick minted SHL-1 and SHL-2 afterward. Enqueue-time history already suppressed intake for isolated workers; the independent delivery-time capture bypassed that guard.
-COST: Final live board audit caught two unexpected cards after the transport tests passed; required another deployment and live steering check.
-FIX: Extract delivery-time board intake into a tested function that returns before any planning, card lookup or capture when isolated. Retain normal message delivery receipts and history. Archive the two disposable test cards, and verify subsequent owner queue delivery creates none.
 
 ## A worker committing to main had no session record, so every discovery path said it did not exist
 AREA: attribution
@@ -4420,17 +3789,6 @@ SYMPTOM: Live hook-review recovery logged ok=false: key '3' not in allowed set. 
 COST: Workers remained at the startup menu until the transport mismatch was fixed.
 FIX: Admit the exact option key 3 and assert the parser's selected key belongs to the sender's actual allowed set. Name the event a safe-choice request, not a completed decline; success remains subject to subsequent pane observation and normal task delivery confirmation.
 
-## Worktree breadcrumb displayed another directory's files
-AREA: ux
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: Clicking the project worker checkout opened the correct worktree breadcrumb, but Files showed the parent repository's .git directory, credentials and node_modules. The actual worktree has a .git file and different entries.
-COST: A user could inspect or act on files believing they belonged to another checkout.
-FIX: Give shared directory navigation a generation token. Superseded network, error and offline-cache responses cannot repaint the current directory; delayed initial preferences cannot replace an explicitly navigated path. Regression resolves old network and cache requests after newer navigation and checks the displayed path/data remain current.
-
 ## Host-capable Docker execution stalled on sandbox wording and absent candidate
 AREA: reliability
 SEVERITY: blocks
@@ -4530,17 +3888,6 @@ SYMPTOM: The goal-03 planner emitted T1 through T23, but each single-card create
 COST: Downstream work repeatedly rediscovered missing foundational outputs and consumed repairs before foundational tasks were attempted.
 FIX: Preserve decomposition order for each new project batch; reconcile only the exact untouched reverse-insertion pattern from a durable all-new intake receipt. Keep explicit manual ordering and mixed existing-task updates unchanged. Record the one-time reconciliation in the intake receipt so a later manual full reversal is never undone. Log project.intake_order_preserved and test order, idempotency, and manual-order protection.
 
-## Operational retry retained a stale wait category
-AREA: reliability
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: POG-22 and POG-24 finished their third attempt with matching durable report files, yet stayed working for more than 15 minutes. Claim cleared waiting but retained wait_category=operational, so every report-ingestion guard refused them.
-COST: Both executor slots remained occupied by finished workers and the project stopped draining.
-FIX: A newly claimed attempt clears its previous wait category while retaining failure history. Reconcile already-active attempts with no wait and stale operational classification without replaying their prompts. Move authorization and suspended holds ahead of stale-requirement recovery; test that changed requirements cannot bypass spend approval.
-
 ## Failed integrated acceptance had no implementation recovery path
 AREA: reliability
 SEVERITY: blocks
@@ -4562,17 +3909,6 @@ CARD: AF-947
 SYMPTOM: POG-24 mapped its approved image lifecycle command to both the contract marker and two prose criteria. Only the contract-labelled copy was deferred, so the image would build once on a partial task branch and again on the integrated project candidate.
 COST: Redundant expensive runtime checks on incomplete project code.
 FIX: Defer byte-equivalent commands already bound to an approved execution criterion together, while retaining all criterion mappings and always running the explicit task gate. Whole-project acceptance still runs the full fresh runtime proof. Regression includes repeated prose and contract labels. The project UI now calls such tasks Candidate ready while integrated runtime verification is pending, and keeps the whole-project verdict separate.
-
-## Reserved project executors looked like missing historical workers
-AREA: ux
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: After autonomous recovery on 8824, newly reserved POG-2/3 workers briefly showed Evidence only, No worker env remains, or Stopped while their checkouts and providers were still being created. Worker task rows also bypassed the candidate/runtime distinction shown on the board. On mobile the duplicate project sidebar pushed the task view below 585px.
-COST: Normal launch progress looked like premature deletion or another failed launch; mobile users saw project navigation twice before their work.
-FIX: Project workers show Preparing worker for a reserved, not-yet-running executor, preserving paused/archived/expired truth. Mark the configured model as Planned until observed and use the shared task display for provided worker rows. On narrow screens use the existing project selector and compact header instead of repeating the full sidebar. Validate the state transitions and inspect the mobile layout on 8824.
 
 ## Redundant gate check caused a needless paid report repair
 AREA: efficiency
@@ -4607,17 +3943,6 @@ SYMPTOM: The bucket-objects project overview said Failed / Work is held before v
 COST: Normal bounded concurrency looked like a stalled or failed project.
 FIX: Exclude executor_capacity, like same-project output waits, from the outcome hold summary. Preserve actual authorization holds and acceptance failures. Regression covers running capacity queues, authorization, and a real acceptance failure.
 
-## A runtime check variation exhausted candidate retries before host acceptance
-AREA: efficiency
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: POG-4 reported its approved runtime command plus a prose-criterion variation with cd server and a private-token flag. The variation ran early and exhausted generic retries on missing API credentials despite its report explicitly deferring runtime proof.
-COST: An owned local-fixture implementation became an unnecessary credential hold.
-FIX: Keep exact commands mandatory. For this measured missing-credential failure on a non-contract candidate check bound to an execution contract, grant one preparation retry through the existing bounded, budgeted path. Explain exact runtime-command reuse or genuine local unit checks and root entry points. Never supply production credentials, waive checks, broaden access, or reclassify assertion failures. Human authorization holds remain untouched.
-
 ## Project checkout link preferred an idle task over current work
 AREA: ux
 SEVERITY: hurts
@@ -4628,17 +3953,6 @@ CARD: AF-947
 SYMPTOM: The bucket-objects project card linked to waiting POG-16 while POG-4 and POG-6 were actively running. Waiting and Working shared the same workspace priority, leaving alphabetic worker order to choose the primary checkout.
 COST: Opening the project directory showed unrelated idle work instead of its current implementation.
 FIX: Rank Working/Verifying, then Ready/Intake, then Waiting, then retained Verified work consistently in the server inventory and client context. Keep worker-specific links to every historical checkout. Cover active-versus-waiting priority and unavailable-checkout fallback.
-
-## Existing repository hook failures stranded otherwise repairable work
-AREA: reliability
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: POG-8 stopped on a pre-commit workflow dependency check; other workers bypassed it. A read-only rerun independently confirmed 16 unmet PyYAML claims across 174 workflows and 225 resolved script invocations.
-COST: A repository-local prerequisite became a permanent operational hold, or validation was bypassed.
-FIX: Consolidate owned-output, premature-runtime-check and repository-gate preparation into one bounded path. An operational commit-hook failure gets one ordinary repair turn with explicit instructions to repair the check/source, retain before/after evidence and rerun the unchanged gate. Forbid SKIP/core.hooksPath bypass in every task packet. Preserve real authorization and budget holds; exhausted preparation produces no repeated grants or model calls.
 
 ## Publish preflight hooks could inspect the wrong checkout
 AREA: reliability
@@ -4684,17 +3998,6 @@ SYMPTOM: POG-16 fixed a missing root verifier, committed a new candidate, and re
 COST: Measurable implementation progress still required a manual retry.
 FIX: Permit at most three automatic recovery grants; after the first, require both a changed candidate SHA and a distinct verifier failure not seen in the retained recovery history. Unchanged failures, missing reports, exhausted bounds, explicit holds, pauses and budget stops remain blocked. Recheck eligibility under the writer and emit project.measured_repair_granted. Regression covers progression, repeat failure, same head, suspension, spend and cap exhaustion.
 
-## Runtime task packets omitted the receipt producer protocol
-AREA: reliability
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: The standalone task submitted a verifier that writes build metadata without the Amux execution schema, run identity or timestamps, and deletes its image before independent attestation. The task packet supplied stage names and assertions but omitted the exact receipt protocol and complete runtime evidence paths.
-COST: Workers had to guess an undocumented interface, guaranteeing avoidable integrated-verification failures and repair calls.
-FIX: Attach the consumer-owned wire schema, environment mapping, required receipt fields, fresh raw-evidence rules and Docker witness contract to execution task packets. Carry all runtime evidence paths separately from task-produced assets. Do not run privileged checks early, synthesize proof, waive validation or auto-approve. Packet regression confirms that unasserted text logs as well as receipt/JSON paths reach the worker.
-
 ## Workers repeated repairs already checked in the same project
 AREA: reliability
 SEVERITY: hurts
@@ -4705,17 +4008,6 @@ CARD: AF-947
 SYMPTOM: POG-20 repeated the 16 workflow dependency repairs already included in checked POG-8. The default task catalog supplied only IDs and titles; reusable local candidate commits and repair summaries were absent.
 COST: Duplicate implementation consumed model turns and created avoidable integration risk.
 FIX: Enrich the existing same-project catalog with current verified candidate SHAs and bounded summaries. No new dependency, wait, fetch, worker, or prompt is created. Tell executors to inspect and reuse local commits while preserving their work and rerunning their checks; distinguish candidate checks from runtime proof and approval. Exclude stale, unverified, archived and foreign candidates; emit project.candidate_catalog_delivered.
-
-## Human review input preparation was omitted from project intake
-AREA: reliability
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: The bucket project requires acceptance.md, decisions.md and budget/scale review artifacts, but intake omitted human criteria entirely. Producer reports therefore omitted required review inputs, and missing human evidence was excluded from owner repair.
-COST: A completed implementation could strand acceptance on missing files despite a preserved human approval gate.
-FIX: Separate review-evidence ownership from contract approval. Include preparable paths in the intake catalog and executor packet, exclude automated-run-owned outputs, require exact retained assets, and route missing review evidence to its bounded owning task repair. Neither preparation nor repair records human approval. Regression rejects missing files, unknown/automated review IDs and worker approval, while proving missing review inputs trigger repair. Deterministically create one ordinary evidence-preparation task only for unowned preparable contract inputs; deduplicate on exact markers, defer to pending intake and preserve pauses and explicit archive/delete decisions. Emit project.review_inputs_catalogued and project.review_preparation_reconciled. Evaluate human evidence after automated checks regardless of contract order, and retain runtime-produced review files through the generated-artifact path. A real verifier regression proves fresh receipt/raw files remain reviewable and false raw measurements still fail.
 
 ## Assigned project tasks claimed Working now during provider startup
 AREA: reliability
@@ -4738,17 +4030,6 @@ CARD: AF-947
 SYMPTOM: POG-25's review report marked T20 unavailable and shifted multiple Tn mappings, although POG-21 owns spec T20 and has a checked SDK/MCP candidate. The harness candidate catalog omitted acceptance criteria and source section markers.
 COST: Human-facing review material misrepresented coverage even while correctly withholding runtime and production approval.
 FIX: Include exact criteria, parsed source_sections, board status, execution stage and checked report commands/assets in the existing candidate catalog. Explicitly forbid deriving spec IDs from board numbers or ordering. Extend the catalog regression with a deliberately unrelated board ID and T20 marker. The existing project.candidate_catalog_delivered event covers this packet; correctness is rechecked through normal project review feedback rather than editing produced artifacts or marking them approved.
-
-## Disposable API fixture setup became a permanent credential dependency
-AREA: reliability
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: POG-20 stopped on a missing disposable test credential after a separate source-deliverable recovery had already consumed its preparation retry. Its approved contract requires nonzero API fixture readbacks.
-COST: An implementable local setup investigation was never attempted; completing a source check could not prove the runtime gate.
-FIX: Make reproducible local fixture setup explicit in every executor packet. For an owned executable fixture contract with an operational missing-credential diagnostic, admit one distinct fixture-preparation attempt per input through existing retry admission and budget/authorization guards. Preserve history and the exact command/assertions; forbid production-secret discovery, permission changes, mock runtime proof and implicit verifier downgrades. Log project.fixture_preparation_granted. Regression covers a prior source repair, one-shot exhaustion, stale generation, paused project, suspended worker, unknown contract and authorization holds. This is a bounded repair opportunity, not proof that an environment has been provisioned or that the original runtime gate passed.
 
 ## Edited project criteria did not refresh their owned worker packets
 AREA: reliability
@@ -4793,17 +4074,6 @@ CARD: AF-947
 SYMPTOM: Open peek raced full and live responses without ordering, session invalidations launched redundant full requests, and the serial polling loop waited for history. Codex live polls also retransmitted 300 rows of tmux scrollback instead of the viewport used by the full endpoint.
 COST: Delayed history could freeze or rewind a current terminal. A sampled Codex response was 144144 serialized bytes at 300 rows versus 24044 for its viewport; this is a single-worker observation, not a fleet benchmark.
 FIX: Coalesce one request per channel/open identity; let history run beside live polling, retain newer frames when older requests finish, abort requests on close/switch, and request untrimmed live frames for client-side overlap removal. Codex live captures use the viewport. Input/session updates nudge the serial live loop. A stalled live body has a 3-second deadline; history retains 15 seconds and bounded retry cadence. Log first-frame latency, stale-live suppression and existing request-failure evidence. Ten executable regressions cover held history, out-of-order responses, deduplication, switches, timeout recovery, selection, conditional responses and session/input nudges.
-
-## Approval-gated rollout stranded independent local implementation
-AREA: reliability
-SEVERITY: hurts
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-947
-SYMPTOM: GS3 POG-13 stopped before producing a local implementation because production backfill requires spend approval. The project had 23 checked task candidates but no whole-project acceptance; its remaining implementation was parked with the production action. Ordinary model-interpreted task refinement could also clear execution.stage and thereby accidentally erase a spend hold.
-COST: Safe local code/tests did not advance; the only apparent escape was manual retry or weakening authorization.
-FIX: Discover one independent local-preparation task for an approval-held code task with no candidate. Preserve the original task/hold/criteria, use the existing bounded project executor and verification path, and never create human messages. Discovery respects project pause, budget, pending intake, suspension, terminal tasks and archived/deleted preparation; preparation cannot recursively create preparation. Log project.authorization_preparation_created with both task identities. Decomposition/executor instructions separate safe local preparation from gated rollout; normal refinement preserves authorization. Local evidence never substitutes for production parity or whole-project acceptance. The inspector now exposes the full authorization cause instead of the scheduler token; unfinished task counts no longer imply execution.
 
 ## Board census and settled project review discovery slow unrelated requests
 AREA: scheduler
@@ -4892,74 +4162,6 @@ CARD: AF-949
 SYMPTOM: Real UI send LAT24-RACE1 reached Codex, then launchctl bootout interrupted the server before receipt/history persistence. Codex answered while Amux was offline. On restart its text hash and authoritative rollout matched, but send_receipt_resolving refused even positive evidence until the reservation was 120 seconds old. Three later queued messages waited behind it.
 COST: A completed owner message and three valid follow-ups stayed pending for roughly two minutes, despite a healthy server and readable acceptance proof.
 FIX: Reconcile exact hash-bound positive transcript evidence immediately when no live send owns the ID. Preserve the age requirement for negative evidence/release, live-send exclusion and unknown reservations; offload transcript reads to the blocking pool and log early recovery.
-
-## Project workers multiply worktrees instead of sharing one project checkout
-AREA: board
-SEVERITY: slows
-STATUS: open
-DATE: 2026-09-24
-SESSION: codex-project-lifecycle
-CARD: AF-951
-SYMPTOM: bucket-objects-gs3 has 25 clean worker worktrees and 24 independent tips. Project dispatch creates a new checkout per task, and UI labels advertise plural worktrees.
-COST: Review and integration span 25 directories rather than one project result; independent task heads require later composition and conflict repair.
-FIX: One project-owned checkout and branch, serialized claims and direct starts, preserved original commit/receipt imports, and review-gated project cleanup. Verification in progress.
-
-### 2026-09-24 — external Claude hooks delayed a Codex project dispatch (AF-951)
-
-- **Symptom:** the single-checkout UI lifecycle probe queued PCE-2 for 172 seconds while its CLI was visibly idle.
-- **Root cause:** hook-report.sh recovered an absent worker identity with an untargeted tmux query, which named the last selected unrelated project worker. Its false active report held delivery until freshness recovery expired it.
-- **Fix:** recover identity only from a present TMUX_PANE and target that exact pane, including rename recovery. The existing status decision event records source, age, application, and the eventual delivery delay.
-- **Verification:** scripts/test-status-hooks.sh includes an external-helper fixture that must never query tmux or emit a status report. Live project lifecycle validation is retained with AF-951.
-- **Status:** fixed; live lifecycle validation in progress.
-
-### 2026-09-24 — shared project checkout lost Codex usage ownership (AF-951)
-
-- **Symptom:** the live one-checkout probe showed 2,282,982 tokens from Claude despite using a Codex Luna worker. Its real Codex rollout was unattributed.
-- **Root cause:** the old ledger recognized only per-worker workspace paths; cwd-only ownership cannot distinguish workers sharing a project. An unrelated Claude helper hook also adopted foreign conversation IDs before native ownership checks.
-- **Fix:** validate project workspace aliases, bind usage to native CLI SessionStart identity plus cwd, and retain ownership after worker retirement. Provider-labelled hooks are refused before conversation adoption on a mismatch. Bounded recovery unbinds only proven foreign-transcript Claude rows inside a Codex project launch, preserving token totals, older history, and a durable ownership-repair event.
-- **Verification:** exact-session/shared-cwd, ambiguous identity, cwd mismatch, historical token preservation and idempotent recovery regressions; full live project proof remains in progress.
-
-- **Checked:** 132 focused project, ownership, and recovery tests passed (one real-Docker fixture explicitly ignored); status-hook durability suite passed. Repository path aliases resolve through the existing repository-identity helper; unrelated per-worker aliases remain ambiguous.
-
-### 2026-09-24 — pre-project conversation history inflated project budgets (AF-951)
-
-- **Symptom:** after correctly recovering shared-checkout usage, the live probe inherited 8.15 million unrelated historical tokens outside task windows.
-- **Root cause:** project accounting included every unclaimed ledger row ever named for an executor, including conversation history from before its first project assignment.
-- **Fix:** keep task-claimed usage and scope additional executor usage to its first durable project claim. Retain the original ledger history. The `project_usage_assignment_scoped` log records the boundary policy without exposing messages.
-- **Verification:** add pre-project Claude history to the real project-budget regression; it must remain in the ledger without changing the project total.
-- **Additional case:** delegated Claude transcripts inherit their parent's identity. Recovery now follows that same parent mapping, including subagent records, rather than leaving foreign child usage on the project.
-
-### 2026-09-24 — project checkout reuse displayed as a branch conflict (AF-952)
-
-- **Symptom:** the second project worker showed a conflict warning solely because its completed predecessor shared the same branch.
-- **Root cause:** the generic branch collision check did not distinguish the project's registered shared checkout from unrelated workers on a branch.
-- **Fix:** the Git map identifies validated project checkout ownership; the UI describes intentional project sharing and keeps warnings when an unmanaged or different-project worker also uses the branch. Reclassification logs `project_shared_checkout_classified`.
-- **Verification:** backend registration/branch/isolation tests and UI classification tests cover the intended pair plus outside-worker and different-project collisions.
-
-### 2026-09-24 — copied acceptance prose lost verifier ownership (AF-953)
-
-- **Symptom:** the second task completed, but whole-project verification rejected historical runtime evidence and no repair worker started.
-- **Root cause:** intake copied an approved requirement literally without its contract marker. The executor did not receive the receipt protocol; failure routing could not find the task. Receipt validation errors were also omitted from repair context.
-- **Fix:** reconcile unambiguous exact requirement matches into approved verifier markers on the same task before dispatch. Already-completed owners receive bounded repair through the normal claim/budget path with retained history. Include receipt errors in failure packets. Log `project.contract_ownership_reconciled`.
-- **Verification:** regressions require task reuse, no duplicate board items, normal automatic claiming, retained prior report, idempotence and preserved human approval boundary.
-
-### 2026-09-24 — receipt polling interrupted an unfinished project result (AF-954)
-
-- **Symptom:** the shared-checkout lifecycle probe became held on `asset SHA256 required` while its executor was still replacing placeholder hashes. A corrected first report could not recover because no prior report had been accepted.
-- **Root cause:** receipt polling propagated validation failures before checking current-turn liveness; correction eligibility special-cased one validation message.
-- **Fix:** refuse incomplete receipts without interrupting a live turn. At a confirmed end, classify the invalid receipt for bounded normal repair. A fully validated same-claim first report can recover without another model turn; authorization holds, suspension, generation/input identity and clean-candidate checks remain required. Log `project.report_incomplete_observed` and the existing corrected-receipt recovery event.
-- **Verification:** active-to-stopped observation regression, bounded attempts, and clean corrected-first-receipt recovery without incrementing attempts. Live publication remains a separate gate.
-
-### 2026-09-24 — project said Driving while Codex waited at checkout selector
-
-- **Symptom:** `bucket-objects-gs3` showed Driving and POG-2 working for hours, but the live worker was parked on Codex's resume directory picker. Its queued task packet could not land.
-- **Root cause:** project list and overview treated a durable `working` assignment as live execution; the status join existed only on task cards. After the one-worktree migration, Codex asked whether to use the old session checkout or the current registered project checkout, and the harness did not resolve its own directory choice.
-- **Fix:** join project summaries with current worker observations in the list and overview. For an active project claim, resolve only the exact Codex directory selector to the registered project checkout, with no persistent provider preference or trust change. Record a `project.checkout_selector_resolved` event and measured warning.
-- **Verification:** picker safety and project-card status regressions added; live 8824 retest pending deployment.
-- **Follow-up:** the first deploy moved POG-2 to `repair` after its old claim timed out. The original picker guard covered only `reserved` and `working` claims, so it still could not clear the menu; the project also called a `repair` task Driving. Permit only an exact, planner-approved repair claim to clear the registered checkout selector, and label queued repairs as queued until a worker actually runs. The guard logs `project.checkout_selector_held` if it cannot justify continuation.
-- **Transport check:** the second deploy proved the exact choice was recognized but `send_keys_op` refused digit `2` (`registered_project_checkout_selected ok=false`). Add that key to the existing narrow sender allowlist and assert the actual choice is sendable, as the hook-choice test already does for `3`.
-- **Next observed blocker:** after the directory choice finally sent, Codex displayed its exclusive-conversation Retry screen. The old generation's packet was stale, so delivery's bounded Retry path could not run, while the project driver refused to claim a non-boundary worker. The status correctly changed to Repair queued, but no recovery occurred. The periodic sweep now retries only that exact Codex screen for an enabled, unpaused, planner-claimable repair, at most once per five minutes, then reobserves. It does not change provider permissions or force a new task claim. A focused test covers provider, lifecycle, exact screen, key transport, and cooldown gates.
-- **Live retry result:** port 8824 sent `r` and Codex returned to the same exclusive-conversation screen. A successful key send alone was insufficient. If the screen remains after the bounded retry, the sweep now stops only this locked local worker, clears its old conversation identity, and lets the project's normal claim path start a fresh one from retained files and task packet. It keeps the other app's conversation untouched.
 
 ## A project worktree and the main checkout overwrite each other's crates in the one shared cargo target
 AREA: gates
@@ -5170,17 +4372,6 @@ SYMPTOM: The real parent/child crash replay admitted a passed quota reset, then 
 COST: Recovery reported a queued continuation but the parent remained stuck behind the quota it was resuming.
 FIX: Retain the positively observed passed clock through usage-reset delivery; clear future stamps only for account replacement. The actual process replay must observe one delivered continuation, a surviving child, and restart deduplication before retirement.
 
-## The real worker-start paths bypassed the native architecture launch helper
-AREA: performance
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-08
-SESSION: Codex gs12-live-flow (01a1182c-04ea-7c93-814d-82ec1aad1e41)
-CARD: AF-968
-SYMPTOM: At 07:17Z all twenty live GS12/orchestrator pane shells were translated under an Intel tmux server; sampled children of the native Claude executable were translated too. TmuxBackend::spawn wrapped commands with a native architecture preference, but API start_session and Bash cmd_start constructed provider commands independently and bypassed that helper.
-COST: The existing host census measured a persistent translated tree. Thin-arm64 provider executables do not reset inherited child architecture preference; tool subprocesses retain avoidable Rosetta overhead.
-FIX: Apply the existing native preference at actual provider launch/recovery, preserve explicit opt-out, fallback, cwd, scoped environment and isolation scrubbing, and log native_provider_launch. Use translated private tmux/server and CLI starts with an actual child-architecture probe; do not interrupt live workers to make the census look better.
-
 ## Resume deduplication could permanently suppress a continuation lost before handoff
 AREA: lifecycle
 SEVERITY: blocks
@@ -5291,17 +4482,6 @@ SYMPTOM: The deployed 303be399 process replay held a private SQLite writer and n
 COST: Two failed deployed handoff replays, delayed recovery decisions, and needless serialized writer work on empty fleets.
 FIX: Read whether an unclaimed project packet exists before enqueueing cleanup. Keep the transactional supersession proof and normal delivery guards unchanged. Log the empty-cleanup verdict at debug level without adding recurring production noise. Exercise a genuinely held writer with empty and already-claimed queues, existing stale-packet safety tests, and the unchanged process SIGKILL/lost-acknowledgement handoff replay; preserve the deployed failure.
 
-## Authenticated workers lost edit reports because the Python hook omitted their credential
-AREA: attribution
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-08
-SESSION: Codex gs12-live-flow (01a1182c-04ea-7c93-814d-82ec1aad1e41)
-CARD: AF-969
-SYMPTOM: After the owner's quota reset, gs12-extra-1 and gs12-extra-2 made real edits but POST /api/git/observed-edits returned worker_identity_refused with token=none. The Python post-hook supplied X-Amux-Session but omitted its inherited AMUX_WORKER_TOKEN. Its installed copy was dated September 9 and no normal builder path refreshed it.
-COST: Legitimate edit attribution was discarded, creating avoidable downstream ownership-gate friction while GS12 resumed.
-FIX: Send only the launching worker's inherited credential and log numeric HTTP refusal status without secrets. Refresh existing regular hook files atomically from the exact authorized builder commit on hook-only deployments. Verify real authenticated middleware, actual stored reports, missing/wrong credentials, no duplicate report timestamps, persistent credentials and reports across controller SIGKILL, and actual builder authority/source refusal. Preserve a predecessor-hook negative replay.
-
 ## One long shell schedule stopped later schedule discovery for ten minutes
 AREA: scheduler
 SEVERITY: blocks
@@ -5324,17 +4504,6 @@ SYMPTOM: The owner observed gs12-extra-3 sending a verifier correction to amux. 
 COST: Unsolicited reports interrupted harness work and consumed provider context; recovery could deliver older out-of-group input after the policy changed.
 FIX: Consolidate worker messaging authority into the shared-group check. Apply it to new sends, canonical fanout, routed requests, notifications, queue admission and actual consumers; recheck membership after restart. Refuse obsolete widening and worker-origin membership edits; preserve owner input and multi-group hubs. Retain refused text and origin durably. Exercise real authenticated providers, legacy wildcard/reply/grant/off controls, retired senders, owner and shared-group receipts, and two SIGKILL restarts; preserve the deployed predecessor's confirmed outside-group delivery. File harness bugs in frustrations.md and linked amux-frustrations cards.
 
-## Token source attribution credited queued or refused input that never reached the provider
-AREA: attribution
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-08
-SESSION: Codex gs12-live-flow (01a1182c-04ea-7c93-814d-82ec1aad1e41)
-CARD: AF-972
-SYMPTOM: The GS12 audit found that the canonical prompt-source SQL included undelivered queued and refused cmd_history entries and refused steering_history as candidates for the latest prompt. A durable refusal has a history timestamp but never generated a provider turn.
-COST: Per-trigger token and cost reports could blame a blocked send rather than the input actually consumed; that undermines optimization decisions.
-FIX: Filter the existing shared attribution SQL to actual sent/delivered history and eligible command delivery. Preserve the raw ledger and unknown coverage. Test the actual usage API against queued/refused/uncertain records and a successful callback control; keep legacy delivered history eligible. Do not claim measured token savings from a corrected attribution label.
-
 ## A verification command prepared on a todo card was silently discarded
 AREA: board contracts
 SEVERITY: slows
@@ -5345,39 +4514,6 @@ CARD: MO-4464
 SYMPTOM: GE1-4 PATCH {verify_cmd, reason} in todo returned 200/applied:false. The contract path only consumed these fields when entering or already in doing, and verify_cmd is not a board column.
 COST: Worker and coordinator repeated a legitimate write and needed to combine it with a state transition to make it stick.
 FIX: Prepare a complete frozen contract through the existing freeze path on backlog/todo without changing task status. Missing criteria still produce an actionable refusal; done still requires doing and server verification. Return a failed persistence status when the contract write fails. Exercise preparation, read-back, unchanged todo and refused premature completion through the real route.
-
-## An owner configuration decision was sent back through the credential ladder
-AREA: needsyou
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-08
-SESSION: mixpeek-override; investigated by Codex gs12-live-flow
-CARD: MO-4465
-SYMPTOM: MO-4462 asked the owner for a group-scope reviewer setting. Generic owner-action wording selected the same send-back path as credentials, telling a worker to perform an owner-only scope write.
-COST: The wrong instructions obscured the actual owner action and caused a setting to be changed and reverted on a stale premise.
-FIX: Limit credential-ladder send-backs to the existing structured credential/access ask types. Other owner actions remain with their owner. Preserve budget, production, outbound and owner-voice boundaries; test a group key decision and a genuine sign-in control.
-
-## Failed land startup leaked a locked initializing candidate checkout
-AREA: lifecycle
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-08
-SESSION: mixpeek-override; investigated by Codex gs12-live-flow
-CARD: MO-4463
-SYMPTOM: Three server-owned candidates under ~/.amux/tmp/land remain registered as locked initializing. compose returned from a failed git worktree add before reaching its cleanup closure; ordinary single-force removal also refused initializing locks. Land 119 ultimately merged and 121 was refused by the environment census, so neither terminal row proves a presently hung startup or justifies cancelling a push.
-COST: Failed retries leaked checkouts and registration state, making recovery increasingly expensive and obscuring useful execution versus startup delay.
-FIX: Preserve main's one reused candidate per repository, avoiding repeated full checkouts. Double-force cleanup only the actual failed server candidate, and restrict stale cleanup to this repository's registered candidates. Keep lock release and durable requeue in the existing batch path. Test real failed creation after a locked checkout, no main change, no orphan/held lock, SIGKILL during registered checkout and automatic reuse, then accepted-push and terminal recovery with no duplicate commit. Named signals: land_candidate_start_failed, land_candidate_removed, land_candidate_cleanup_failed. SIGKILL itself cannot run cleanup; ordinary failed-startup intent resumes; accepted-push recovery is tracked separately in the controller crash report below. Historical leaked candidates remain retained evidence until safe cleanup is proven.
-
-## An escalated independent review accepted worker done moves without starting another review
-AREA: board contracts
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-08
-SESSION: Codex gs12-live-flow (01a1182c-04ea-7c93-814d-82ec1aad1e41)
-CARD: AF-973
-SYMPTOM: GD-75 is done, but its review remains escalated after three failures and its owner question persists. The lane and coordinator initially read done as a fourth review resubmission; no fourth review had started. Worker status changes did not answer the required owner decision.
-COST: A false waiting-for-review state stalled proof progress and invited repeated prompts or an accidental review-budget bypass.
-FIX: Refuse worker todo/doing/done/verified writes in the shared board writer while the review is escalated, retaining findings, status, question and quality-round count. Name contract_review_owner_direction_required in the API and logs. Exercise actual escalation and the authenticated process API across controller crashes. Ask the owner separately about reopening for correction; no criteria, review limit or product acceptance changed.
 
 ## Controller crash after accepted rebased push replayed the land and duplicated its commit
 AREA: lifecycle
@@ -5423,17 +4559,6 @@ SYMPTOM: Reviewed head 0a7405e8. worker_group_refusal has no exception besides s
 COST: After the merge, each constraint escalation logs "escalation to amux FAILED (n in a row)" and goes no further. The RCA loop (cause, fix, re-measure, .card file) stops with no lane to drive it, while the tick keeps applying only symptom fixes.
 FIX: Before merge, put desktop and amux in one shared group, or have the tick escalate through an owner-origin or system path the boundary allows. Then replay one escalation against the installed image and confirm it reaches the lane.
 
-## PR #239's land candidate() cannot recover an unregistered cand-<hash> directory
-AREA: land
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-08
-SESSION: amux
-CARD: AMUX-5725
-SYMPTOM: Reviewed head 0a7405e8. When ~/.amux/tmp/land/cand-<hash> exists but is not a registered worktree (admin dir pruned, a half-created directory, a .git file pointing nowhere), `rev-parse --git-dir` fails and candidate() falls through to re-creation. The PR replaced main's `remove_dir_all` with cleanup_candidate(), which is `git worktree remove --force --force` and fails on an unregistered path. `worktree add` into the existing non-empty directory then fails with "already exists". sweep_old_candidates now also skips unregistered c-* directories, so a stale unregistered checkout leaks and is never logged.
-COST: One stray directory fails every land for that repository, one after another, each logging land_candidate_cleanup_failed, until someone removes it by hand. That is the manual-override shape the repo CLAUDE.md treats as an amux defect. On main the same state self-heals.
-FIX: In candidate() only, for the exact cand-<hash> path under ~/.amux/tmp/land, not a symlink and not registered, remove it with remove_dir_all after the worktree remove fails, and log a verdict. Give unregistered old c-* leftovers the same path, or at least one counted WARN. Test: create a plain non-empty cand-<hash> directory, call candidate(), expect land_candidate_created.
-
 ## PR #239 freezes a whole contract from an acceptance_criteria-only PATCH on a backlog or todo card
 AREA: board
 SEVERITY: degrades
@@ -5477,17 +4602,6 @@ CARD: MO-4464
 SYMPTOM: GE1-4 (gs12-extra-1) in todo: PATCH {"verify_cmd": "...", "reason": "..."} returned 200 {"applied": false}. The lane asked the orchestrator to set it; the orchestrator's own write was dropped the same way. The command only lands inside the doing move body ({"status": "doing", "verify_cmd": "...", "reason": "..."}), which nothing in the response says.
 COST: one lane blocked on a contract it could not freeze, plus two orchestrator turns; every curl recipe in CLAUDE.md reads a 200 as success.
 FIX: answer 409 with the recipe (put verify_cmd in the doing move body) instead of a silent 200 with applied:false.
-
-## the needs-input policy bounced a group-scope configuration ask to the worker as a key or sign-in ask
-AREA: needsyou
-SEVERITY: annoys
-STATUS: open
-DATE: 2026-10-08
-SESSION: mixpeek-override
-CARD: MO-4465
-SYMPTOM: MO-4462, a decision card asking the owner for a group-scope setting (the contract review model for gs12-platform), came back with the key/sign-in/grant ladder text ("Mint keys in the UI you reach... Rotate by replacement"). The category match is by keyword, not by the ask type. The only worker route to a group layer is a header-less PUT /api/scope that the server treats as the dashboard, which is the write the scope policy refuses to sessions on purpose.
-COST: a configuration change made and reverted on a false premise, and an owner ask answered by a rule written for credentials.
-FIX: classify the bounce by ask_type and the target (a scope level) rather than by words; a group-scope ask stays with the owner or gets AMUX_SCOPE_WRITE_AGENTS for the orchestrator explicitly.
 
 ## a done request on an escalated contract card skips the server check, so no round-4 review is ever queued
 AREA: board contracts
@@ -5622,17 +4736,6 @@ SYMPTOM: PR #241's iOS Safari shard failed worker-pause.spec.ts after tapping an
 COST: a real mobile tap could vanish, and an unrelated PR lost a 17-minute E2E shard plus review time.
 FIX: Cache the last generated template per menu element and update only when the action definition changes; retain a regression assertion that repeated status refreshes preserve the enabled Resume node. Emit one worker-action-menu decorated_menu_preserved client-debug verdict when the formerly destructive comparison would have replaced a live open menu.
 
-## Connector storage can erase concurrent changes and reuse unconsumed OAuth state
-AREA: instruments
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex PR work
-CARD: none (user authorized PRs only; a live board write is outside this task)
-SYMPTOM: Six private regressions fail on main 964662d7: concurrent credential and pending-state writes lose entries; initial server.env is 0644; unreadable credential bytes and corrupt connector definitions are overwritten; pending_take returns a state even when its removal failed.
-COST: Six new regression tests fail; the 245-second baseline run proves that acknowledgement can follow data loss or failed state consumption.
-FIX: PR candidate serializes updates, commits private synced files atomically, retains corrupt stores, and refuses exchange when consumption cannot commit. No live storage changed; validation and review required before deployment.
-
 ## The shared cargo target dir links another checkout's amux-core, so the pre-commit hook reports false compile errors
 AREA: build
 SEVERITY: degrades
@@ -5643,28 +4746,6 @@ CARD: AA-28
 SYMPTOM: Landing PR #227 from a fresh detached worktree, the pre-commit hook failed four times with a compile error saying a new amux-core enum variant did not exist, though the worktree's source defined it. scripts/safe-cargo.sh builds into the shared ~/.amux/rust-build-target. Cargo fingerprints workspace path dependencies by their path relative to the workspace root, so every checkout on the box shares one amux-core artifact; a peer checkout built it at 18:10 and cargo judged it fresh against that peer's sources. Exporting CARGO_TARGET_DIR=<worktree>/target for the commit made it pass.
 COST: four failed commits and a diagnosis round on one PR. The same mechanism can also PASS the hook on code that does not compile, because the check ran against a peer's amux-core rather than this tree's, and nothing in the output says whose artifact was linked.
 FIX: have the pre-commit hook (and safe-cargo.sh when run from a worktree other than the main checkout) use a per-worktree target dir, or key the shared dir by checkout path, and print the target dir in the hook's result line.
-
-## Connector refresh can discard rotated grants or acknowledge an uncommitted rotation
-AREA: instruments
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex PR work
-CARD: none (user authorized PRs only; no live board changes)
-SYMPTOM: Connector mint and Google/Gmail health refreshes reuse the old refresh token after a provider returns a new one. Concurrent workers exchange the same grant without a lease. Gmail caches successful HTTP refreshes before their best-effort write. Slack tokens with no expiry or refresh token are rejected despite being valid nonexpiring grants.
-COST: Five regression tests fail on storage-only source 0f75eacd (0 passed, 5 failed), confirmed by a second run. The first run cost 141 seconds. After the fixes, 120 focused tests pass, including actual SIGKILL before the Gmail mirror update. Provider calls use private mocks, never live accounts.
-FIX: PR candidate serializes refresh and grant replacement with an account lease, retains rotations and identity metadata, commits before success, and links Gmail compatibility copies by refresh-credential identity. Test SIGKILL after the canonical commit and before mirror update, then recover the committed grant and lease. Review required; no deployment.
-
-## OAuth crash recovery fixture skips its failed-write boundary under root
-AREA: tests
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex PR work
-CARD: none (user authorized PRs only; a live board write is outside this task)
-SYMPTOM: The real OAuth rotation/SIGKILL test passes locally but fails in the root-run bookworm recovery CI container: chmod 0500 does not deny root a compatibility mirror write, so the asserted stale mirror never exists.
-COST: The connector maintenance PR recovery check is red despite its local fault test passing, and the CI fixture does not exercise the intended post-commit copy failure.
-FIX: Run only the permission-fault fixture server as uid/gid 65534 when its Linux controller is root, copy the executable into its owned temporary tree, and assert the actual child uid. Retain the failed-write, committed-token, one-refresh and real SIGKILL assertions; print the fixture identity. No live account or production permissions are changed.
 
 ## Codex worker Chat inherits an unusable global model and omits initial worker context
 AREA: instruments
@@ -5732,28 +4813,6 @@ SYMPTOM: Open raw .mdai file routes back through the normal node dispatch, reope
 COST: The owner cannot inspect the source through the advertised action; attempting it can execute a model instead.
 FIX: PR candidate explicitly selects the generic raw viewer, preserves normal node dispatch, clamps the menu within the viewport, and enables menu scrolling. mdai-raw-view and file-menu-layout record measured verdicts without source text. The real menu action is tested at four sizes with a zero-model-run request assertion.
 
-## Declared OAuth consent and token endpoints return unknown connector
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex connector E2E PR work
-CARD: none (user authorized PRs only; a live board write is outside this task)
-SYMPTOM: A runtime OAuth declaration and saved client credentials both succeed, but /auth and /token return 404 despite advertising the token endpoint. Its connection test also used the client ID as a bearer.
-COST: The pre-fix private specimen could not complete any declared OAuth consent or worker token flow.
-FIX: Route declared OAuth through the existing durable broker, use PKCE and exact pending-request bindings, and run real per-account bearer canaries; emit declared_oauth_started/committed/exchange_refused.
-
-## Worker account pin is checked then discarded before token selection
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex connector E2E PR work
-CARD: none (user authorized PRs only; a live board write is outside this task)
-SYMPTOM: With Alice and Beth grants and a worker scope pinning Beth, a token request without an account query returns 400 several accounts instead of Beth.
-COST: A worker following the advertised token endpoint cannot use its selected account; baseline request and fixed native worker evidence retained.
-FIX: Carry the account returned by connector entitlement into the actual mint request; retain denial logs, enforce explicit other-account 403 and disconnected pinned-account 404.
-
 ## Connector creation and toggles erase other saved connector scopes
 AREA: connectors
 SEVERITY: blocks
@@ -5775,28 +4834,6 @@ CARD: none (user authorized PRs only; a live board write is outside this task)
 SYMPTOM: An actual provider 401 produces families.fixture-oauth=needs_reauth but the account summary reports needs_reauth=false and reconnect=null. Global account expiration also marks unrelated healthy connectors sharing the label expired.
 COST: The synthetic provider revocation produced contradictory worker-facing health until an additional root-cause fix.
 FIX: Include declared OAuth families in reconnect selection, derive expiration per family in the dashboard, emit declared_oauth_needs_reauth, and assert revoked Beth plus healthy Alice and same-label healthy grants.
-
-## Builtin connector Test ignores saved OAuth grants
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex every-connector flow PR work
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: Google and Slack Test paths return needs_auth even after storing a usable user grant; Mattermost tests only the first saved account. HTTP 200 alone also cannot distinguish Slack/Telegram application-level rejection.
-COST: The connector inventory and actual ability to use an account disagree; the matrix needed separate real provider calls for both accounts of every OAuth/login connector.
-FIX: Test every saved account through the existing grant broker and supplied network boundary, validate provider ok fields, publish measured/account results without credentials, and warn connector_provider_test_failed/unreachable. Exercise all eight builtin flows over HTTP and real SIGKILL.
-
-## Telegram ignores credentials saved while the server is running
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex every-connector flow PR work
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: The connector saves and tests TELEGRAM_BOT_TOKEN from server.env, but status/send/poll read only startup process env and require a restart before the same key works.
-COST: A successful credential save and Test do not activate Telegram's operational flow; the required restart is a manual recovery step.
-FIX: Resolve the durable credential file in all Telegram consumers, rediscover every five seconds without contacting Telegram while unconfigured, preserve long-poll timeout, and log telegram_saved_credential_observed. Real HTTP tests cover link/send immediately after save and cursor/mapping survival through SIGKILL.
 
 ## Telegram outbound ignores the worker connector scope
 AREA: connectors
@@ -5820,28 +4857,6 @@ SYMPTOM: Google connector grants use the registered Gmail callback. Its OAuth er
 COST: The single-use state contract holds for successful callbacks but not cancelled consent on the registered redirect path.
 FIX: Consume both the Gmail and delegated connector states before rendering OAuth errors, log gmail_oauth_cancelled, and test cancellation followed by a code on each of the four Google entry points and Slack.
 
-## Declared API-key test persists credential-bearing provider errors
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-09
-SESSION: human Codex every-connector flow PR work
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: A failed declared API-key test returns and persists the provider response body and transport error, which may echo the bearer or include a credential-bearing request URL.
-COST: A connector provider can disclose its credential through inventory/last-test results that workers can read.
-FIX: Use the shared redacted provider canary, retain connector_provider_test_failed/unreachable signals, and test a real HTTP provider that echoes the rejected bearer; assert no full key in the response, inventory or durable result.
-
-## Browser routing driver silently exits when Amux home uses a symlink
-AREA: browser
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-10
-SESSION: human Codex full scenario E2E validation
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: Node canonicalizes import.meta.url but leaves argv[1] using the caller's path spelling. With a symlinked Amux home, the executable guard skips reading stdin and exits zero with no JSON; every route then returns JSON EOF.
-COST: A real Codex browser worker selected the right profile but could not observe or control it; a second fixture was needed to distinguish the path boundary from account routing.
-FIX: Compare the canonical executable path, cover file and directory aliases plus import-only use in CI, and log browser_route_driver_invalid_json with process status and output lengths rather than credential-bearing output. Canonicalize the E2E provider audit's cwd comparison too; otherwise the actual worker's canonical rollout is incorrectly counted as zero records.
-
 ## Browser routing E2E delayed-response controller races its own teardown
 AREA: tests
 SEVERITY: slows
@@ -5852,17 +4867,6 @@ CARD: none (user authorized PRs only; no live board write)
 SYMPTOM: The UI race fixture holds every polling GET and removes the handler before all delayed fulfills finish, aborting a real browser run with Route is already handled. The worker fixture also scores cold CUA provisioning before the driver's supported startup budget expires.
 COST: The Browser tab run stopped after eleven checks; the CUA worker was scored as failed during a still-running first image build.
 FIX: Hold exactly one response and await its fulfillment before unroute, retain a measured failure receipt, test reload restoration, and log a phase-appropriate bounded worker timeout. A private main browser retest completed all seventeen UI checks; the failed receipts are retained separately.
-
-## Idle rotating connector credentials depend on unrelated autofix
-AREA: connectors
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-10
-SESSION: human Codex connector longevity PR work
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: Account health canaries an expired rotating Slack bearer without attempting its saved refresh credential. Idle credential upkeep otherwise depends on the broad autofix loop.
-COST: The new main regression fails with zero refreshes where one is required; an idle connector can appear broken despite a renewable grant, and disabling board maintenance removes its upkeep.
-FIX: Dedicated registered connector-maintenance job, early leased atomic refresh, account/configuration preservation, durable secret-free status, and actual HTTP scheduled-process SIGKILL/restart proof. Provider revocation remains needs_reauth; no account substitution or automatic consent expansion.
 
 ## Concurrent connector Test receipts lose durable history
 AREA: connectors
@@ -5885,50 +4889,6 @@ CARD: none (user authorized PRs only; no live board write)
 SYMPTOM: A real Codex Chat reply linking an absolute local file with Markdown navigates the dashboard to that filesystem path. Plain path links work, but Markdown anchors never enter the file viewer.
 COST: The worker's artifact cannot be read through Chat, and opening it loses the dashboard view.
 FIX: Render Chat Markdown with the worker cwd and bind the existing delegated Markdown file handler. Emit chat-markdown-file-open with measured/count on actual clicks. Desktop/mobile browser regression opens real absolute/relative files including spaces from finished, interrupted and incrementally streamed replies, verifies the visible final line and unchanged URL, and preserves safe external links.
-
-## Corrupt saved connector scope grants a denied worker unrestricted access
-AREA: connectors
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-10-10
-SESSION: human Codex full E2E validation
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: On main 6e794eeb, invalid JSON, a non-object root or an empty stored scope becomes an empty map. A previously disabled worker can then mint a live bearer as though the connector were never scoped.
-COST: A storage fault broadens credential access; four private main fault cases minted a synthetic bearer and successfully used it with an independent provider.
-FIX: Distinguish absent scope from unreadable scope, propagate database/JSON/type errors through every effective layer, reject mint/send with connector_scope_unreadable and a repair path, and emit a measured WARN. Preserve damaged rows until explicit owner repair. Configurations shows unreadable local/inherited layers and direct repair controls; the editor requires explicit replacement JSON instead of offering a blank default. Real process tests cover all three layers, three SIGKILL restarts, immutable grants and exact metadata repair; private endpoint faults assert zero provider access.
-
-## Connector Test leaves the saved health view at its pre-test result
-AREA: browser
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-10
-SESSION: Codex checklist-e2e-20261010
-CARD: none (owner requested PR-only work; no board mutation)
-SYMPTOM: On live main46da, Google Calendar/Drive/Admin and Granola Test clicks wrote fresh durable receipts but the drawer still showed a three-hour-old Last live test. Closing/reopening retained that cached result until Refresh health. Missing Slack/Telegram/Mattermost tests likewise retained fourteen-hour-old timestamps.
-COST: Eight real browser Test clicks required independent API readback and manual Refresh health to reconcile persisted results with the owner's display.
-FIX: Refresh the authoritative connector catalog after Test, rerender cards and the currently selected drawer, and log a measured connector-test-refresh verdict without provider bodies or credentials. Desktop/mobile actual API/provider success-failure-recovery, reopen/reload, switched-drawer and unconfigured-refusal proof is retained; unmodified main negative controls fail. PR-only candidate pending review.
-
-## Forget connector blocks the embedded browser on a native confirm dialog
-AREA: connectors
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-10-10
-SESSION: human Codex full E2E validation
-CARD: none (user authorized PRs only; no live board write)
-SYMPTOM: The declared connector Forget button still uses native confirm(), despite the shared app modal explicitly replacing it for standalone/PWA browsers. The real in-app browser validation loses focus after this action and cannot complete deletion. The text also omits saved-account disconnect and pending-consent cancellation.
-COST: A valid owner deletion cannot be completed/verified reliably through the browser, and its credential consequences are hidden.
-FIX: Use the shared asynchronous danger confirmation, describe the actual account/pending effects and retained environment values, and emit measured connector-forget cancelled/removed/refused/failed receipts. Real browser regression covers Cancel without a DELETE, confirmed deletion, unrelated config/keys preservation, old-grant tombstones, rejected late callback and no resurrection after redeclaration.
-
-## Browser profile reports a dead Google session as live, so every "Continue with Google" stops at a password
-AREA: browser profiles
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-10-13
-SESSION: mixpeek-general (asked by Ethan: "figure out why u weren't able to do it yourself and tell @amux")
-CARD: AF-1022 (filed by amux-frustrations; was: none (workers may create board items only on their own board; amux-frustrations to card it))
-SYMPTOM: `amux browser for https://accounts.google.com` prints "google.com: login-cookie evidence (verify live access), login expires in 399.4 day(s)" for profile ethan, yet myaccount.google.com in that profile lands on the signed-out "About Google Account" page. On 2026-10-12 the CUA sandbox, loaded with the same profile's 811 cookies, showed ethan@mixpeek.com as "Signed out" and asked for the password. zapier.com shows the same false positive ("login-cookie evidence, 390 days") while /app/home redirects to /app/login.
-COST: Every third-party sign-in that goes through Google (OpenAI plugin portal, Zapier, Microsoft Partner Center) ends at a password prompt, so a worker that should finish the job hands it to Ethan instead. Three asks in two days (MG-1988, MG-2071, MG-2079).
-FIX: Judge a session by loading the account page and reporting signed in or signed out, not by a cookie's expiry. The Chrome sync should warn when Google's session arrives dead (likely rotated or device-bound session cookies that do not survive copying).
 
 ## Headless profile browser never passes Cloudflare's check on platform.openai.com
 AREA: browser profiles
@@ -6018,28 +4978,6 @@ COST: 19 lanes stay down until a human raises the threshold or reboots; recovery
   after a crash is exactly when swap is high and lanes most need starting.
 FIX: Gate on current pressure (memory_pressure level, or swapins rate) rather than
   cumulative swap_used, or let swap count only while pressure is warn/critical.
-
-## The email boundary blocks writing a server test that names AppState's token field
-AREA: gates
-SEVERITY: slows
-STATUS: open
-DATE: 2026-10-19
-SESSION: amux-app
-CARD: none (isolated worker: the board refuses its writes)
-SYMPTOM: A Bash heredoc that wrote crates/amux-server/tests/palette.rs and then
-  ran cargo with CARGO_TARGET_DIR under the home .amux directory was refused as
-  "BLOCKED by amux boundary 'email'". The cause is deny rule 5 in
-  boundaries.toml's email boundary: it matches any Bash command containing both
-  `\.amux\b` and `auth[-_]tok`, and every integration test builds
-  `AppState { auth_token: None, .. }`. Nothing about the command touched mail
-  or tokens. Reading the installed registry to find which rule fired is also
-  refused (boundaries-self), so the repo copy was the only way to tell.
-COST: about 10 minutes and a rewrite through the Write tool; the refusal text
-  points at the email API, so the first reading was that something in the test
-  looked like a send.
-FIX: Scope rule 5 to a token file path, as rule 4 does (`\.amux/(auth[-_]token|
-  worker-tokens)`), instead of the two words anywhere in the command; and name
-  the matched rule index and the matched text in the refusal.
 
 ## codex-send.py sent worker relays unsigned, and the owner's Codex chat read them as the owner
 AREA: attribution
@@ -6217,17 +5155,6 @@ SYMPTOM: `amux post p:owner --file /path/report.txt` posted the literal text "--
 COST: 21 of mixpeek-meta-worker's posts to the owner (11-09 03:3xZ to 11-10 16:2xZ) arrived as bare paths, among them two daily reports, decision asks, a capacity ask and a date-slip notice. The owner found out by asking where the DM was. The fix could not be sent back to the reporter: `amux send` refused amux-frustrations [amux] -> mixpeek-meta-worker [admin, infra] at the worker group boundary, though the report came the other way.
 FIX: 8b71e3e62 (CLI: --file and --stdin, an unknown --flag refused, `--` ends the flags; tests/cli_post.py, in checks) and 9a89b6420 (server: a body of only `amux post` flags, --file included, is refused with verdict conversation_post_stale_cli).
 
-## The resource guard refuses heavy commands on pinned swap while memory pressure is low
-AREA: resources
-SEVERITY: slows
-STATUS: open
-DATE: 2026-11-11
-SESSION: amux-security
-CARD: none (amux-security has every board switch off)
-SYMPTOM: from about 18:10 to 19:40 the boundary guard refused a one-crate cargo test at -j 2, the land gate, a `git worktree add` and even a heredoc append to this file with "the machine is critical (swap 97% used)". Over the same window `memory_pressure` reported 68% of memory free, load was 0.34 per core, and `amux resources` printed `level ok`. macOS keeps pages in swap until they are touched again, so swap use can sit near full for hours after the pressure that put it there has gone. The guard and `amux resources` disagreed about the same machine at the same time, and the guard's notion of "heavy" caught commands that use no memory to speak of.
-COST: a security fix (4b7c85965, test servers bind loopback only) waited about 70 minutes and two scheduled resumes, each a full model turn, while three more network-watch alerts fired for the exposure it fixes. It landed only with AMUX_RESOURCES_ACK. The override is recorded, but while swap stays pinned it is the routine path for every heavy command.
-FIX: judge "critical" on current pressure (the kernel memory-pressure level, or free plus compressible memory) rather than on swap used; treat swap as critical only while it is growing. `amux resources` and the guard should read the same verdict.
-
 ## A failing merge-queue batch holds the land lease for every machine while checks that take seconds could have refused it at enqueue
 AREA: land
 SEVERITY: blocks
@@ -6381,17 +5308,6 @@ SYMPTOM: Gemini CLI shows "Queued (press ↑ to edit)" for input typed during a 
 COST: the coordinator had to `amux stop` the worker to prevent an unreviewed land; a stop order arrives after the action it was sent to stop.
 FIX: a STOP or priority send reaches a gemini session mid-turn (Esc first, then delivery), or amux send reports that the message is queued behind a running turn.
 
-## A gemini worker on a new host starts with no usable key, and the wrong key trips production's billing breaker
-AREA: cli
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-11-29
-SESSION: mixpeek-meta-worker
-CARD: AF-1465
-SYMPTOM: mixpeek-optimize-neon (VM) started "Authenticated with gemini-api-key" and stopped at "API key cannot be empty or whitespace only". Gemini CLI reads GEMINI_API_KEY; server.env carries GOOGLE_API_KEY, and the Mac worker works only because its CLI holds a key in its own store.
-COST: a hand step per host. Only the 'amux gemini' key is excluded from mixpeek production's unmetered-caller breaker, which paused production batches at 10:5xZ on 11-28 when a Gemini CLI called on its own key.
-FIX: for provider gemini, amux delivers the excluded key as GEMINI_API_KEY from the vault, and warns at launch when no key is delivered.
-
 ## A detached gemini start stops at Gemini CLI's folder-trust dialog for amux's own include dirs
 AREA: cli
 SEVERITY: blocks
@@ -6436,18 +5352,6 @@ CARD: AF-1463
 SYMPTOM: the worker-group boundary refuses sends between lanes that must coordinate (mvs-infra and mxp-presales, mxp-mongo-migration and mxp-gs12, backend and the canvas lanes, VM lanes and Mac lanes), so each exchange goes through mixpeek-meta-worker.
 COST: about 40 hand relays on 11-28, each a copy, a send and a log line; some answers came back hours late.
 FIX: a lane can reply on a thread the coordinator opened, or a pair named in a plan can message each other. The boundary is the owner's to change.
-
-## Gemini --yolo still stops at "Untrusted Command Flags Detected"
-AREA: cli
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-11-29
-SESSION: mixpeek-meta-worker
-CARD: AF-1464
-SYMPTOM: mixpeek-optimize-neon in --yolo stopped at "CRITICAL SECURITY WARNING: Untrusted Command Flags Detected ... -c ... Allow execution of [Shell]?" for a read-only python3 -c script, right after its first amux-delivered message.
-COST: an orchestrated gemini lane stalls at each one until someone sends keys.
-MECHANISM: Gemini CLI 0.71.1 wraps every shell and MCP tool output in <untrusted_context> (wrapUntrusted); findUntrustedFlags flags a high-risk flag such as -c when the same token appears in that history, and the warning is raised regardless of approval mode. The amux-delivered message is plain user text and is not wrapped, so it is not the taint source. No setting in 0.71.1 turns the check off.
-FIX: open. Options are an upstream setting, or amux answering this one prompt for a worker the owner marks as such (the D2 deviation, which is limited to prompts the owner named).
 
 ## amux send from the VM cannot reach a worker on the Mac
 AREA: cli
@@ -6508,18 +5412,6 @@ COST: the server was blamed for the box's load, and an owner ask went out to fin
 MECHANISM: host_guard::utilization walked every process up to its topmost ancestor, and a job the server spawns has the server as that ancestor, so kind amux_server summed them all.
 FIX: the server is a boundary like systemd: each job it runs is its own row of kind amux_job named by its busiest command, amux_server carries only the server's own CPU, and a job over 100% logs verdict=amux_job_heavy once. Still open: amux_job rows name a command, not the worker or schedule that owns it, and the runaway renice covers only worker panes.
 
-## Gemini turns are unmetered and the warning said they carried a default price
-AREA: instruments
-SEVERITY: costs-money
-STATUS: open
-DATE: 2026-11-29
-SESSION: mixpeek-meta-worker
-CARD: AF-1483
-SYMPTOM: the VM's amux logged verdict=gemini_rows_priced_by_default for gemini-4-neon, "their cost is not [measured]". mixpeek-optimize-neon spent roughly 100 USD of Gemini API from 16Z to 18:16Z 11-29 against a 20 USD daily budget, and nothing in amux saw it until ops-server's cap warning (240 of 300 USD at 18:02Z).
-COST: about a third of the owner's November Gemini cap in two hours, close to Google pausing the Gemini API on the project.
-MECHANISM: price_for_model returns None for a non-Claude model with no table row (AMUX-4806), so its cost is withheld as 0. The warning text still said "DEFAULT price", and amux has no per-worker token-spend budget to act on a cost even when it has one.
-FIX: gemini-4-neon is in the price table at Google's published rate ($3 input, $0.15 cached, $15 output per million) and the warning and its verdict now say unmetered (verdict={provider}_rows_unmetered). Open: a per-worker spend budget that pauses a worker at its limit.
-
 ## The global CLAUDE.md showed graft-push.sh as its example, and lanes took it as a landing path
 AREA: docs
 SEVERITY: costs-a-red-main
@@ -6579,29 +5471,6 @@ COST: every worker on that box sat on a spent account until a lane traced it and
 MECHANISM: scripts/claude-rotate.py called `script -q <file> <cmd...>`, the BSD form. util-linux script refuses extra arguments and wants `-c "<cmd>"`, and its refusal went to stderr, which the switch dropped.
 FIX: script_argv() picks the form per platform, and script's stderr joins cli_tail, so a refused invocation names itself in verdict=claude_rotate_switch_failed. scripts/test-claude-rotate.py runs the host's real script with it (Linux in CI).
 
-## The land gate's review counts a re-run of an unchanged change as a new round, so retries cap it with no review
-AREA: gates
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-12-01
-SESSION: amux-security
-CARD: none (this worker's board is off)
-SYMPTOM: two commits (69f114e93, e72c40f9e) went through land_gate.py five times because its rust leg could not run (target_size, then memory at 17.3G against the 16G per-build cap). Each run only rebased the same diff, and each added a review round. Rounds 1 to 3 found nothing; round 4 returned verdict=review_capped ("Re-evaluate the approach") with no review run, and the gate failed on it.
-COST: about 90 minutes of gate runs, and the commits landed with AMUX_SKIP_LAND_GATE because no honest gate pass was left.
-MECHANISM: land_review.run() takes rnd = len(st["rounds"]) + 1 and finish() appends a round for every non-empty review, whether or not the change's patch differs from the last reviewed head.
-FIX: compare the change's patch-id to the last round's; when equal, reuse that round's verdict and append nothing (verdict=review_unchanged), so only new code spends a round.
-
-## The pre-commit staged re-check reports a killed build (exit 137) as red staged content
-AREA: gates
-SEVERITY: slows
-STATUS: open
-DATE: 2026-12-01
-SESSION: amux-security
-CARD: none (this worker's board is off)
-SYMPTOM: committing a clean discover.rs change, lint-blame named only a peer's file (crm_outbound.rs:1195, already red on main), then the index re-check printed "the staged content is ALSO red (exit 137) — this is not just the peer's edit. Refusing." 137 is SIGKILL; nothing was checked. A cargo check --workspace of the same tree finished clean.
-COST: two refused commits and a wrong lead (my change) before the real cause showed; the only way through was AMUX_SKIP_RUST_GATE.
-FIX: treat 128+ exits from the re-check as unmeasured (say killed, by which budget) and fall back to lint-blame's verdict, never to "ALSO red".
-
 ## An isolated worker's email replies are held as "unattributed" because its shell has no AMUX_SESSION
 AREA: attribution
 SEVERITY: slows
@@ -6613,18 +5482,6 @@ SYMPTOM: mxp-presales replied through /api/email/reply with `X-Amux-Session: $AM
 COST: three drafts on one outside thread with no worker named on them, which is how an owner loses track of who is writing to a customer; one owner question and a peer report.
 MECHANISM: an isolated worker's launch runs `unset AMUX_SESSION AMUX_WORKER AMUX_URL ...; export AMUX_ISOLATED_WORKER=<name>` on purpose, while the email boundary, which applies to isolated workers, tells them to pass their X-Amux-Session header. `amux send` was right only because the CLI recovers the name from the tmux pane; the CLI had `amux email send` and no `reply`, and the server held the draft without telling the caller why.
 FIX: `amux email reply` joins `send`, and both name the worker from AMUX_SESSION or AMUX_ISOLATED_WORKER. A draft held as `unattributed` answers `unattributed: true` with an `attribution_hint` and logs verdict=email_unattributed_caller_told. The boundary text in boundaries.toml still names the header (owner tier).
-
-## claude-rotate on the Linux VM cannot prove, open or resume once Claude Code's screens change
-AREA: lifecycle
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-12-02
-SESSION: mixpeek-meta-worker
-CARD: AF-1539
-SYMPTOM: every mixpeek-dev worker stopped on the weekly limit from about 10:0xZ to 14:28Z 12-02 while switch targets existed. Trials logged "no /usage screen parsed" with a startup modal (the /autocompact threshold choice) in screen_tail, the browser fallback died on "xdg-open: unexpected option '-na'", and after a hand switch seven workers sat on the new /rate-limit-options dialog, skipped as not_on_prompt_or_recent.
-COST: about 4 hours of the VM's CI/CD, GS-13 and Mongo lanes; the owner asked twice; a lane switched the account and resumed seven workers by hand.
-MECHANISM: the rotator read Claude Code's screens as its proof and its prompt list. Proof came only from the /usage screen, which any new modal can cover; the browser opener was macOS-only; resume_action knew two older wordings of the limit prompt.
-FIX: a stored login is proven by the usage API with its own token first (verdict claude_rotate_trial_api_proved); off macOS the tab opens through amux cdp (claude_rotate_tab_via_cdp); the /rate-limit-options dialog, matched with its Enter/Esc footer, is answered with Escape. scripts/test-claude-rotate.py plants each screen.
 
 ## The sent-mail guard refuses a reply to a prospect who wrote back after our last send
 AREA: email
@@ -6661,17 +5518,6 @@ SYMPTOM: `scripts/land_gate.py` failed 8 of 8 tests in a new dashboard spec (e2e
 COST: about 25 minutes reading the gate and serve-head.sh. Worse for others: on this Mac every lane's gate tests the LIVE dashboard, so a new spec can only fail, and a dashboard regression in an existing spec passes the gate unseen.
 FIX: ee1b58f53 (PR #514): `playwright()` drops the inherited variable and logs verdict=e2e_dashboard_dir_dropped; test_land_gate.py pins it.
 
-## The pre-push SPA gate blames a rebased push for tests that already fail on origin/main
-AREA: gates
-SEVERITY: costs-time
-STATUS: open
-DATE: 2026-11-26
-SESSION: pwa-push-prefs
-CARD: AF-1551
-SYMPTOM: re-pushing contrib/pwa-push-prefs after a rebase onto origin/main eb2d4e75f was refused with "2 failing from this push, 0 already failing on the remote": e2e/design-tokens.test.mjs "no visual literal outside the token system" (app.css .pcu-chip 999px / 2px, .mac-set-label gap 2px) and "the lint finds each kind of literal it exists to stop". Neither line is in the branch's diff; a clean origin/main worktree fails the same 2 tests. The hook's baseline is the remote BRANCH's old tip (based on an older main), so anything main gained between the two bases reads as "from this push".
-COST: about 10 minutes proving the failures were inherited; the honest path ends at AMUX_SKIP_SPA_GATES=1, the same override a deliberately red push uses, so the record cannot tell the two apart.
-FIX: baseline the pre-push SPA gates on merge-base(HEAD, origin/main) (or origin/main itself) rather than the remote ref being overwritten, and print "already failing on origin/main" for these.
-
 ## A worker's own meeting note re-fires crm.contact.booked
 AREA: crm
 SEVERITY: costs-time
@@ -6694,17 +5540,6 @@ SYMPTOM: this Mac and the dev box each run a worker named mixpeek-cicd. A Mac la
 COST: a missed answer on an item dated 12-05, and two lanes each believing the other was misattributed.
 FIX: worker names are unique per server only, and no server knows its peers' workers (same root as AF-1470). A peer list in the environment, with a name-only roster from each peer, lets a send or a create say the name also exists on another server. Renaming the Mac lane is the owner's call.
 
-## A detached land outwaits its exported GH_TOKEN and fails the remote lease read at the head of the queue
-AREA: land
-SEVERITY: costs-time
-STATUS: fixed
-DATE: 2026-12-03
-SESSION: mixpeek-meta-worker
-CARD: AF-1575
-SYMPTOM: a detached land (queued 17:06Z) waited 13,240 s, reached position 1, then failed rc 7 at 21:08:10Z with "verdict=land_remote_lease_unavailable: could not read refs/amux/land-lock/main on origin; nothing pushed". The same ls-remote with GH_TOKEN unset read the ref at once. gh's git credential helper prefers an exported token over its stored login, and the App token minted before the land queued expires within the hour. The final push already ran without the variables (MO-4077); the lease reads and writes, and every fetch, did not.
-COST: 3.7 h in the queue lost, and a re-queue at the back of 38 waiters.
-FIX: amux land unsets GH_TOKEN/GITHUB_TOKEN for the whole land and logs verdict=land_env_token_dropped. Nothing in land needs them (_land_mq_gh mints its own). scripts/test-land-remote-lease.sh case 24 lands through a git that refuses the remote while a token is exported; with the unset removed it fails rc 7.
-
 ## The merge-queue push guard judges a `git -C` push by the session's repository
 AREA: hooks
 SEVERITY: costs-time
@@ -6715,28 +5550,6 @@ CARD: AF-1576
 SYMPTOM: `git -C /Users/ethan/Dev/mixpeek-public/mvs-format push -u origin main` was refused with "this repository lands through its merge queue (landMergeQueue = enforce in .amux/land.conf)". mvs-format is a separate repository with no land.conf. The push guard sent the hook process's cwd (the lane's mixpeek checkout) as the policy's tree and never read `git -C`, though the shared-checkout half of the same guard already honors it.
 COST: an owner-requested publish of a repository blocked, with no route that did not evade the guard.
 FIX: the push guard sends the literal `git -C` path (quoted or bare; a shell variable still falls back to the cwd, AMUX-3462), else the hook's cwd, and its refusal names the repository and where it was read from. scripts/git-hooks/test_land_push_guard.py covers -C to another repo, quoted -C, -C to the enforcing repo from elsewhere, a variable, and a commit's -C; sending the cwd instead fails three of them.
-
-## A failed remote-lease read hides git's error
-AREA: land
-SEVERITY: costs-time
-STATUS: fixed
-DATE: 2026-12-03
-SESSION: mxp-decomp
-CARD: AF-1577
-SYMPTOM: three detached lands ended rc 7 with "could not read refs/amux/land-lock/main on origin" the moment each acquired main, after waits of 2.7 h, 2.9 h and 4.2 h. A plain ls-remote from the same checkout read the ref minutes later. _land_rl_ls ran `git ls-remote ... 2>/dev/null`, so the land said a read failed and never why.
-COST: about 10 h of queue time across three lands, each sent back to the end of a 20 to 30 deep queue, with the cause left to guesswork.
-FIX: the credential half is AF-1575 (these lands started before its install). _land_rl_ls now keeps git's last error and logs it as verdict=land_remote_lease_read_error, in the output and land.log, with credentials in a URL masked. scripts/test-land-remote-lease.sh case 25 fails a read with a 401 carrying a token URL; dropping the capture or the mask fails it.
-
-## An owner-approved CRM email touch is held for a second approval
-AREA: email
-SEVERITY: costs-time
-STATUS: fixed
-DATE: 2026-12-04
-SESSION: gtm-campaigns
-CARD: AF-1589
-SYMPTOM: Ethan approved six email touches (TCH-839 to TCH-844) in the CRM at 10:02-10:05Z and expected them sent. An approved email touch is the lane's to send, and the lane's /api/email/send with crm_touch_id parked a second approval for each, so at 11:09 nothing had gone. gtm-engine, not knowing the step, ran crm done on TCH-839 with no email sent.
-COST: an hour's delay on six owner-approved follow-ups, Ethan approving the same emails twice, and one touch marked done that never went.
-FIX: /api/email/send releases an email whose crm_touch_id is approved, due today or earlier, to that touch's person, with the approved words (whitespace, a leading Subject line and the unsubscribe footer aside), without a second hold. It logs crm_touch_email_released_by_touch_approval and records the release as a bypass; otherwise crm_touch_email_held names what differed. A touch dated later stays held, so the owner still picks its send time in Outbound. Test: email::tests::an_owner_approved_crm_touch_is_not_held_a_second_time. Still open on AF-1589: /api/email/reply holds a follow-up touch, and crm done on an unsent email touch is still accepted (six CRM sequence tests treat a worker's done as the normal flow, so refusing it is a contract change).
 
 ## A land holder exits 128 with no message after publishing its ahead ref
 AREA: land
@@ -6793,17 +5606,6 @@ SYMPTOM: AF-1617's land (fcadfe5a7, 4 files in the order-fill path) read rust_fa
 COST: about 60 min of gate time over two runs on a loaded host; AF-1617 and AF-1621 stayed off main.
 FIX: rust_leg records rerun_unmeasured and base_unmeasured with the run's tail, the report prints an "unclassified" line naming which rerun could not judge, and the gate logs verdict=rust_failures_unclassified. It still blocks, since an unmeasured rerun cannot claim a pass. scripts/test-land-gate-rust-classify.py: 8 checks; dropping the record fails 3. The checks step that ran test-land-gate-revert-first.py on its own line under `set -uo pipefail` without -e never failed the step; both tests are now in its && chain.
 
-## amux order fills nothing on a Stripe Checkout that shows a payment-method list
-AREA: payments
-SEVERITY: blocks-work
-STATUS: fixed
-DATE: 2026-12-05
-SESSION: mixpeek-finances
-CARD: AF-1617
-SYMPTOM: `amux order --amount 25 --url <Stripe Checkout on the merchant's own domain>` answered "no payment field on this page took a value": every key not_found, nothing submitted. The lane read it as card fields on the page itself that the fill skipped. The page holds them in a Stripe Payment Element frame (js.stripe.com, which the fill does reach: attached=6 reached=6 filled=[]), and that frame shows Card and Bank as radios and mounts no card field until Card is chosen. A retry against Stripe's own checkout host was refused by the payments boundary, because that command also piped through python3 and the rule matches an interpreter word plus a provider host anywhere in the command.
-COST: a real-card e2e the owner approved (MF-4819) blocked, and a wrong mechanism (custom domain, no iframe) reported upstream. On 2026-12-06 mixpeek-funnel hit the same page from the owner's flagship test (studio/e2e/flagship-lifecycle.mjs, PAY=card): same answer, email included, since Stripe shows it prefilled and read-only; its card payment was blocked too.
-FIX: vault_fill.js chooses the card payment method when a card is wanted and no card field shows (a radio or tab with value card, or a radio, tab, label or expandable button whose whole text is Card), waits up to 5 s for its fields, and returns revealed=card or card_clicked_no_fields. vault_fill_frames logs revealed=[host:card]. e2e/vault-fill-script.test.mjs: 2 new tests (radio and button openers; controls for no card wanted, a field already shown, and "Gift card balance"); dropping the click fails one, loosening the text match fails the other.
-
 ## A worker's answer to an admin-group worker is refused and nobody is told
 AREA: messaging
 SEVERITY: costs-time
@@ -6826,17 +5628,6 @@ SYMPTOM: codex_apps/amux.list_workers({}) failed three times with "Mcp error: -3
 COST: the installed ChatGPT/Codex connector is dead with an opaque error; a lane built a separate local plugin to reach workers; the relay retried every 30 s for weeks with nothing in the log.
 FIX: partial. /api/tunnel/status gains verdict (relay_serving, relay_unregistered, relay_stopped) and reachable, and a failing registration logs WARN verdict=tunnel_register_failed (first failure, then every 120th). A public MCP endpoint needs the owner: route cloud.amux.io's /mcp, OAuth and /tunnel paths from the Worker to the gateway, or move the connector to another host.
 
-## amux order still filled nothing on Stripe's hosted checkout after the AF-1617 fix: its Card control is a div role=button
-AREA: payments
-SEVERITY: blocks-work
-STATUS: fixed
-DATE: 2026-12-07
-SESSION: mixpeek-funnel
-CARD: AF-1617
-SYMPTOM: supersedes the 2026-12-05 entry's FIX. After 5250479a6 the flagship PAY=card run (02:50Z) still answered "no payment field on this page took a value", and vault_fill_frames logged revealed=[]. On pay.mixpeek.com every payment field, the email included, is in the js.stripe.com elements-inner-habanero frame; the top page holds only the promo code input. Its Card method is <div role="button" data-value="card" aria-expanded="false"> whose text is "Card Visa Mastercard American Express Discover". The opener looked for a radio, tab or role=radio with value card, or an exact "Card" text, so it matched nothing. The fixture had a radio and a plain button, never the real shape.
-COST: the owner's flagship card test failed a second time after the fix was reported live; one more round trip for mixpeek-funnel.
-FIX: the opener also accepts [role="button"][data-value="card"]. Checked on the live session through the logged CDP proxy: the selector finds Stripe's p-AccordionButton and clicking it mounts cc-number, cc-exp, cc-csc and cc-name (nothing typed, nothing submitted). e2e/vault-fill-script.test.mjs gains that exact control as a fixture; removing the selector fails it.
-
 ## A detached land waiter exits rc 1 with no line when a holder's batch replays its commit under a new sha
 AREA: land
 SEVERITY: costs-correctness
@@ -6848,17 +5639,6 @@ SYMPTOM: holder backend landed batch bf4612912c4 on mixpeek main at 04:55Z, its 
 COST: each silent exit read as a commit dropped from the queue; the lane ran a daily check to find them a day later, and requeued one that had landed.
 FIX: _land_ticket_on_remote counts a ticket as landed when it is an ancestor or every commit it has beyond the branch is there as the same patch; the waiter's already-landed check uses it (verdict=land_already_on_remote). The waiter's EXIT trap now logs "WARN the waiter ended with rc N; last command: ...; ticket X: its change IS (or is not) on <branch> verdict=land_waiter_exit". LAND_BEHAVIOR_VERSION 2026-12-07.72 so queued waiters re-exec onto it. scripts/test-land-waiter-replayed.sh: 8 checks; dropping the patch test fails 2, reverting the call site fails 1. Which command failed in the 12-07 waiters is not recoverable from their logs; the next one will name it.
 
-## amux order --auto-submit filled Stripe's checkout, then exited 1 with no reason and never pressed Subscribe
-AREA: payments
-SEVERITY: blocks-work
-STATUS: fixed
-DATE: 2026-12-07
-SESSION: mixpeek-funnel
-CARD: AF-1617
-SYMPTOM: flagship run 26 (04:23Z): the fill worked (revealed=[js.stripe.com:card], number, exp, cvc, name, zip filled, verdict=order_completed), but amux order exited 1 after printing only "order form filled by the harness". The submit step searched the top page alone, for a button reading "place order", "complete", "pay now", "submit order" or "confirm". Stripe's hosted checkout keeps <button type="submit" data-testid="payment-form-submit-button">Subscribe</button> inside the js.stripe.com frame, so nothing was clicked, and cmd_order ended on `[[ "$submitted" == "yes" ]] && echo`, whose false test became the function's silent rc 1. e2e/vault-fill-script.test.mjs, the only test of the fill script, was not in any CI workflow.
-COST: a third flagship run with no payment, and a round trip for mixpeek-funnel to ask why.
-FIX: when the page has no submit button, the server runs FRAME_SUBMIT_JS in each payment frame: Stripe's test id first, else a submit button whose text starts with a pay verb ("Pay with", a plain button, is never pressed); it logs verdict=order_submit with where it clicked. cmd_order prints "filled but NOT submitted: <reason> (verdict=order_submit_missing)" and returns 1. Tests: scripts/test-order-submit-missing.sh (4 checks), a frame-submit case in e2e/vault-fill-script.test.mjs that mutating either rule fails by name, and both now run in the checks catalogue.
-
 ## amux order's submit found no payment frame because Chrome reports each frame's attach only once
 AREA: payments
 SEVERITY: blocks-work
@@ -6869,28 +5649,6 @@ CARD: AF-1617
 SYMPTOM: flagship run 28 (05:53Z, after 265b2515a) filled the card in the js.stripe.com frame, then answered "filled but NOT submitted: no submit button found"; the server logged verdict=order_submit place=- n_considered=1, so the frame step tried no frame. CdpClient::attach_frames read the frames from Target.attachedToTarget events after Target.setAutoAttach. Chrome sends those once per frame, on the first setAutoAttach of a connection: the fill's call took them, and the submit's second call on the same connection got an empty list. The 265b2515a tests stubbed frames, so they could not see it.
 COST: a fourth flagship run with no payment.
 FIX: CdpClient keeps the iframe sessions it has attached (added on attachedToTarget, dropped on detachedFromTarget) and attach_frames returns all of them. attached_frames_tests: a second attach with no new events still returns the first attach's frame, and a detached one is dropped; returning nothing from the merge fails it.
-
-## amux browser for google.com says to start route on ethan, which always stops at Google's password page
-AREA: browser
-SEVERITY: costs-time
-STATUS: fixed
-DATE: 2026-12-07
-SESSION: mxp-brand-a-day
-CARD: AF-1640
-SYMPTOM: troubleshooting Google sign-in for the owner, the lane followed `amux browser for https://drive.google.com`, whose "start it:" line read `amux browser route start {"profile":"ethan"}`. Every attempt stopped at "Enter your password". The same output's why line said google.com binds its session to the browser that signed in and named `amux cdp open`, and profile-for returned session_bound=true, but the actionable line ignored both. What worked: CDP into the owner's Chrome, and for Studio's Drive OAuth (state bound to an HttpOnly mxp_oauth_state cookie, MS-1378) setting that cookie in the tab with `amux cdp evalraw <tab> Network.setCookie` before `amux cdp nav` to the consent URL.
-COST: several failed sign-in attempts before the lane found the CDP path on its own.
-FIX: for a session_bound site the start line is `amux cdp open <url>` with verdict=browser_for_session_bound, followed by the state-cookie step. scripts/test-browser-for-session-bound.sh: 4 checks; dropping the branch fails 3. The CUA Docker half of the report is AF-1641.
-
-## amux order said "order submitted" while Stripe kept the checkout open: the billing address never reached its frame
-AREA: payments
-SEVERITY: blocks-work
-STATUS: fixed
-DATE: 2026-12-07
-SESSION: mixpeek-funnel
-CARD: AF-1617
-SYMPTOM: flagship run 29 (06:40Z, after b5c0a925b): verdict=order_submit submitted=true place=js.stripe.com, amux order rc 0 "order submitted", yet no subscription appeared, and the checkout session (cs_live_bgW2...) still showed the open form when reopened read-only. Stripe's card frame also holds the billing address (addressLine1, locality, postalCode), which this checkout requires. FRAME_KEYS sent only card fields and zip into payment frames, and the address and city matchers wanted an exact autocomplete="address-line1" where Stripe writes "billing address-line1" and names the city input locality. The submit step returned after 2 s without reading the form, so a refused click read as submitted.
-COST: a fifth flagship run with no payment, a false "order submitted", and mixpeek-finances asked to check Stripe for a charge.
-FIX: FRAME_KEYS adds address, city, state and country; the address fields match autocomplete by token (~=), and city also by locality. After the click, FRAME_SUBMIT_JS reads the frame's alerts and field errors for up to 6 s and returns them; the server logs form_errors on verdict=order_submit, and amux order prints "submit was clicked, but the payment form shows: ... (verdict=order_submit_rejected)" with rc 1. Tests: billing-address fixture, post-click error fixture, CLI case; mutating each rule fails its test by name.
 
 ## amux order's submit answered "no submit button found in the payment frame" for every frame, and could not say why
 AREA: payments
@@ -7046,17 +5804,6 @@ SYMPTOM: scripts/land_gate.py playwright() parses the JSON report into test name
 COST: every e2e gate failure has to be re-run by hand to learn its cause, and some (a spec that only runs its real half under the gate's server) cannot be reproduced at all.
 FIX: keep the first error message and location of each unexpected test in the receipt (results[].error in the JSON report). land_gate.py is an [owner] path, so this needs the owner's approval of the diff.
 
-## A duplicate start re-minted a running worker's token, so the worker could not add a vault entry
-AREA: identity
-SEVERITY: costs-correctness
-STATUS: fixed
-DATE: 2026-12-15
-SESSION: amux-frustrations
-CARD: none (this lane's board is off); request MSG-154330
-SYMPTOM: `amux vault add` from inside amux-frustrations answered "this request names worker 'amux-frustrations' without that worker's token" while AMUX_WORKER_TOKEN was set. Ten queued resume calls ran start_session one after another: the first started Claude at 16:01:15Z with token A; the second minted token B over the lane's hash at 16:01:22Z, then logged start_found_live_worker and launched nothing. The live worker kept A, which matched no hash. 11 lanes log worker_identity_would_refuse; report mode lets those requests through everywhere except the vault's worker path, which needs a valid token.
-COST: no long-running worker could store a secret it minted (the owner asked for workers to create vault entries, MSG-154330), and the refusal told it to restart, which only holds until the next duplicate start.
-FIX: start_session reads the lane's hash before minting, and restore_hash puts it back when the start finds the agent alive and launches nothing (verdict worker_token_kept_for_live_worker). Test a_start_that_launches_nothing_keeps_the_running_workers_token. A lane already stale recovers at its next real launch.
-
 ## amux cdp type reported "Typed N characters" while nothing editable had focus
 AREA: browser
 SEVERITY: costs-correctness
@@ -7123,17 +5870,6 @@ SYMPTOM: Two gate slots hold compiles to two, and every gate stood in their one 
 COST: 20 h of waiting in a day; a one-line test fix (8c7d54983) waited 49 min and was landed by amux meanwhile (ba0f8c419), so it was written twice.
 FIX: the commit that adds this entry: a light gate queues on AMUX_LAND_GATE_LIGHT_SLOTS (verdict=land_gate_light)
 
-## The CLI put every credential header on curl's command line
-AREA: cli
-SEVERITY: blocks
-STATUS: fixed
-DATE: 2026-12-19
-SESSION: amux-frustrations (reported by mixpeek-funnel, relayed by mixpeek-frustrations)
-CARD: none (this lane's board is off); fixed in the commit that adds this entry
-SYMPTOM: an interrupted `amux subscribe --dry-run` printed the worker's auth header. `_curl` passed X-Amux-Worker-Token, the owner bearer, the front-door secret and the step-up token to curl as arguments, on every CLI call, so `ps` and any listing of a stalled process showed them. On origin/main the new test reads `curl ... -H X-Amux-Worker-Token: <value>` straight out of `ps`.
-COST: a credential exposed in a worker's output (S2); the reporter withheld the value. Also found: `amux subscribe` from the owner's own terminal sent nothing on bash 3.2 (an empty array under set -u).
-FIX: `_curl` takes every secret header, its own and any a caller passes with -H, off argv and hands it to curl through a pipe (-H @/dev/fd/N). scripts/test-curl-secret-argv.py stalls a real request, reads `ps`, interrupts it, and scans the CLI for a raw curl that passes a credential.
-
 ## A Converse sidecar outlives the call that opened it, and voice work has no set path
 AREA: converse
 SEVERITY: costs-time
@@ -7155,17 +5891,6 @@ CARD: none (this lane's board is off)
 SYMPTOM: The owner: "Converse should be able to do the same without extra friction." The voice had its worker's reach but not the names in it, so it had to look a worker up first, and its instructions required a spoken confirmation for every send. A sidecar's own sends were judged as an unknown worker in no group and refused. Of 78 voice tool calls from 12-11 to 12-15, one was a reach refusal, and that one was correct.
 COST: an extra lookup and an extra yes for every message.
 FIX: the context names the reachable workers (reach), a send the owner asked for is not confirmed again, and sidecars::parent gives a sidecar exactly its worker's reach.
-
-## Converse could not say what a worker was waiting on
-AREA: converse
-SEVERITY: costs-time
-STATUS: fixed
-DATE: 2026-12-18
-SESSION: owner (MSG-156622)
-CARD: none (this lane's board is off)
-SYMPTOM: The owner: "Make it very easy for Converse to understand the current state of the worker, including peak output, what it's working on, and any waiting or blocked state." worker_status said "waiting for an answer from the owner" and never the question; the terminal needed a second tool.
-COST: a second question and a second wait every time the owner asked how things stood.
-FIX: the live context carries the question with its choices (waiting) and the newest terminal lines, secrets masked (terminal). A new or answered question is pushed as a live update.
 
 ## A sidecar started without its worker's context and could read every other worker
 AREA: converse
@@ -7200,17 +5925,6 @@ SYMPTOM: 81bf69f24 changed only `amux` and added two `command curl` lines withou
 COST: main's cli_curl_timeout_guard red from 81bf69f24 until the fix; every land in between reported it as inherited, which reads as someone else's.
 FIX: the curl lines carry the timeout themselves (this commit). Proposed for the gate: a Rust test that names a non-Rust file (`include_str!`, or a path it reads such as `amux`) is selected when that file changes, the way the pre-push script-tests leg selects by the files a test names.
 
-## A headless start of a Chrome-synced browser profile deletes every login copied into it
-AREA: browser
-SEVERITY: breaks-work
-STATUS: open
-DATE: 2026-12-20
-SESSION: amux
-CARD: none (this lane's board is off)
-SYMPTOM: the `ethan` profile's cookie DB held 7 threads.com, 40 linkedin and 58 tiktok rows right after `POST /api/browser/sync-logins`. One `amux browser route start '{"profile":"ethan"}'` (headless, the worker default) later it held 0, 0 and 1, and threads.com showed "Log in". The process was real Chrome (`--headless=new`), which on macOS decrypts with a mock keychain, cannot read rows copied from the owner's Chrome (encrypted with the "Chrome Safe Storage" key) and drops them on load, then writes the jar back. The social publishers start headed, so they decrypt fine and this hides until a worker opens the profile headless. The next sync pass restores the rows only while no browser holds the profile.
-COST: about 30 minutes chasing a Threads sign-in that had synced, and three headless starts that each wiped the owner's copied logins for every worker using `ethan` until a re-sync.
-FIX: proposed: a headless start of a profile with `sync.from = chrome` launches with the real keychain (or refuses headless and says why), and the browser start logs a verdict when the profile's cookie count drops across a launch.
-
 ## The resource guard refuses a command that only reads or writes text naming a build tool
 AREA: hooks
 SEVERITY: costs-time
@@ -7233,17 +5947,6 @@ SYMPTOM: e3bcd0240 passed its land gate (Rust 3132 s, e2e 2727 s, review) at abo
 COST: a passed 90-minute gate thrown away, and the fix for main's red `rust` check sent to the back of a 13-deep line while swap held the machine to one gate slot. Every foreground waiter is exposed each time the land code version changes.
 FIX: the self-upgrade re-exec sets AMUX_LAND_GUARDED=1 and logs verdict=land_reexec_keeps_gate. scripts/test-land-reexec-keeps-gate.sh counts the gate's runs across a re-exec (one, and two with the fix removed).
 
-## A worker can send a calendar invite to outside people without any approval
-AREA: notices
-SEVERITY: costs-trust
-STATUS: open
-DATE: 2026-12-23
-SESSION: black-spruce
-CARD: AF-1946 (filed by amux-frustrations; the reporting lane has no board)
-SYMPTOM: the owner asked a customer worker to send a meeting invite. The worker minted the hello@ token with `POST /api/connectors/google-drive/token?account=hello@amux.io`, which also carries Calendar scope. It then called Google Calendar `events.insert` with `sendUpdates=all`, and Google emailed the invite to two external attendees (event f1396favplejmt6ct9b7kvqms0, 2026-12-23 about 19:00Z). amux saw nothing: no approval card and no row in `/api/email/log`. The same worker cannot send a plain email to those people without a held card.
-COST: one external send with no owner review. This time it was fine, because the owner had asked for it. A worker that misreads an instruction could invite customers to the wrong time or the wrong meeting, or cancel one, and the owner would learn about it from the customer. The owner asked that invites go through the outbound flow like email.
-FIX: proposed. (1) Add an `amux calendar invite` command with an approval card showing the title, the time and time zone, the attendees, the description and the Meet link. The owner can edit the card, and nothing is created until they approve; updates and cancellations get cards too. Use the same OUR_DOMAINS rule as email, so internal-only invites send without a hold. (2) Remove Calendar write scope from the tokens workers can mint, and keep freeBusy and read access. Without (2), a worker can still go around (1).
-
 ## The guard's critical-load refusal tells workers to wait and retry, so they poll
 AREA: gates
 SEVERITY: slows
@@ -7254,17 +5957,6 @@ CARD: AF-1967
 SYMPTOM: at critical load the boundary guard refuses a heavy command with "Wait and retry, lower parallelism, or move the work to remote hardware." Workers read that as an instruction to poll. want-craft-mut6 and file-type each sleep-looped on `amux resources` until the level dropped, and those watchers exited after about 30 minutes with nothing left to wake them. At 14:35 four of the 21 Home Work items were sleep loops on load.
 COST: work that waits on load stalls until the owner notices and pokes it. Each poll is also a turn spent on nothing. `amux wait resources` now exists and nothing at the refusal names it.
 FIX: proposed. The guard's owner adds one line to the resources refusal: "Or run `amux wait resources` and end your turn; it wakes you once when the machine leaves critical." amux-frustrations did not edit the guard text: it belongs to the owner.
-
-## Adding one line to checks.yml makes the land gate's push-hook leg time out
-AREA: gates
-SEVERITY: blocks
-STATUS: open
-DATE: 2026-12-25
-SESSION: amux-security
-CARD: none (board access is off for this worker)
-SYMPTOM: a land that wired one new test into `.github/workflows/checks.yml` failed with `push hooks: push_hooks_unmeasured ... timed out after 1800s` (receipt 4af8f139f1d9). The leg averaged 0.13 cores for the whole 30 minutes. `_script_tests_for` in `scripts/git-hooks/pre-push` picks every wired test whose body names a changed file by its full path, and 17 wired tests name `.github/workflows/checks.yml`. It runs 12 of them (`_SCRIPT_TESTS_MAX`) at up to 300 s each (`_SCRIPT_TEST_TIMEOUT_S`), with a base-tree run and a rerun for any that fail. That can take far longer than `PUSH_HOOKS_TIMEOUT_S` (1800). Review and every other leg passed.
-COST: two land attempts and about an hour for a 3-file fix to a security monitor that was failing every 10 minutes. Any lane that wires a test into checks.yml hits the same wall, and the receipt names a timeout, not the 12 unrelated harness tests behind it.
-FIX: proposed. Either do not count checks.yml as a source for test selection (a test that names the workflow file is about wiring, not about the line being added), or make the push-hook budget at least `_SCRIPT_TESTS_MAX * _SCRIPT_TEST_TIMEOUT_S` plus margin, and print which tests used the budget when the leg times out. The `AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S` override got this land through.
 
 ## An admin's answer says "you may answer it for the next 24 hours" and the answer is refused
 AREA: notices
