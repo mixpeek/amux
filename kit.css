@@ -1,0 +1,98 @@
+/* amux component kit. COPY: edit amux-GTM/brand/components/kit.css and copy it here; never edit this file. The pieces every amux page, document and gallery draws with.
+ * Source of truth: amux-GTM/brand/components/kit.css. The site copy (amux/site/kit.css)
+ * is written by brand/scripts/sync.mjs; edit here, then sync.
+ *
+ * Reads the site's tokens (--bg, --fg, --accent, ... from style.css or tokens.json; muted text falls back from --fg-dim to the homepage's --fg-2) and adds:
+ *   --door        the current door's color, set by data-door="selfhost|cloud|concierge" on any ancestor
+ *   --on-door     text on a door-colored fill
+ * Classes are prefixed k- so they never collide with a page's own.
+ */
+:root {
+  --door-selfhost: #14FFEC; --door-cloud: #93C5FD; --door-concierge: #FFB37A;
+  --door: var(--accent); --on-door: #212121;
+  --k-radius: 10px; --k-gap: 16px;
+  --k-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --k-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme="light"] {
+  --door-selfhost: #0D7377; --door-cloud: #1D4ED8; --door-concierge: #A84A00;
+  --on-door: #FFFFFF;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --door-selfhost: #0D7377; --door-cloud: #1D4ED8; --door-concierge: #A84A00; --on-door: #FFFFFF;
+  }
+}
+[data-door="selfhost"] { --door: var(--door-selfhost); }
+[data-door="cloud"] { --door: var(--door-cloud); }
+[data-door="concierge"] { --door: var(--door-concierge); }
+
+/* Label: Plex Mono caps. With .k-chip it carries the door square. */
+.k-label { font: 500 11px/1 var(--k-mono); letter-spacing: .07em; text-transform: uppercase; color: var(--fg-dim, var(--fg-2)); }
+.k-chip { display: inline-flex; align-items: center; gap: 8px; font: 500 11px/1 var(--k-mono); letter-spacing: .07em; text-transform: uppercase; color: var(--fg); }
+.k-chip::before { content: ""; width: 9px; height: 9px; background: var(--door); flex: none; }
+
+/* Buttons. .k-btn is quiet; .k-btn-door is the one primary action of a door. 44px tall for touch. */
+.k-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px;
+  border: 1px solid var(--line-2, var(--line)); border-radius: var(--radius, 6px); background: transparent; color: var(--fg);
+  font: 500 15px/1 var(--k-sans); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.k-btn:hover { border-color: var(--door); color: var(--door); }
+.k-btn:focus-visible { outline: 2px solid var(--door); outline-offset: 2px; }
+.k-btn-door { background: var(--door); border-color: var(--door); color: var(--on-door); }
+.k-btn-door:hover { color: var(--on-door); filter: brightness(1.08); }
+.k-btn .k-count { font: 500 12px/1 var(--k-mono); color: var(--fg-dim, var(--fg-2)); padding-left: 8px; border-left: 1px solid var(--line); }
+
+/* Terminal line with copy. <div class="k-term"><span class="k-prompt">$</span><code>...</code><button class="k-copy">copy</button></div> */
+.k-term { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 14px; background: var(--code-bg, #171717);
+  border: 1px solid var(--line); border-radius: var(--radius, 6px); font: 400 14px/1.4 var(--k-mono); color: var(--code-fg, var(--fg)); max-width: 100%; }
+.k-term code { flex: 1; min-width: 0; overflow-wrap: break-word; word-break: normal; white-space: normal; font: inherit; color: inherit; background: none; padding: 6px 0; }
+.k-term .k-prompt { color: var(--door); user-select: none; }
+.k-copy { border: 0; background: transparent; color: var(--fg-dim, var(--fg-2)); font: 500 12px/1 var(--k-mono); padding: 10px; cursor: pointer; min-width: 44px; min-height: 36px; }
+.k-copy:hover { color: var(--door); }
+
+/* Door card: one door, one sentence, one button. Used three across on the homepage. */
+.k-doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--k-gap); }
+.k-door { display: flex; flex-direction: column; gap: 12px; padding: 22px; background: var(--bg-2); border: 1px solid var(--line);
+  border-top: 3px solid var(--door); border-radius: var(--k-radius); min-width: 0; }
+.k-door h3 { font: 600 22px/1.2 var(--k-sans); letter-spacing: -.02em; margin: 0; color: var(--fg); }
+.k-door p { margin: 0; color: var(--fg-dim, var(--fg-2)); font-size: 15px; line-height: 1.5; }
+.k-door .k-price { font: 500 13px/1 var(--k-mono); color: var(--fg-dim, var(--fg-2)); }
+.k-door .k-actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 10px; padding-top: 6px; }
+@media (max-width: 860px) { .k-doors { grid-template-columns: 1fr; } }
+
+/* Proof strip: a row of numbers in mono, separated by hairlines. */
+.k-proof { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.k-proof > div { flex: 1 1 160px; padding: 16px 18px; border-left: 1px solid var(--line); }
+.k-proof > div:first-child { border-left: 0; }
+.k-proof b { display: block; font: 500 26px/1.1 var(--k-sans); letter-spacing: -.03em; color: var(--fg); }
+.k-proof span { display: block; margin-top: 4px; font-size: 13px; color: var(--fg-dim, var(--fg-2)); }
+
+/* Stat: one big number and what it counts. */
+.k-stat b { display: block; font: 500 44px/1 var(--k-sans); letter-spacing: -.035em; color: var(--fg); }
+.k-stat span { display: block; margin-top: 6px; font-size: 14px; color: var(--fg-dim, var(--fg-2)); max-width: 24ch; }
+
+/* Price card. */
+.k-price-card { display: flex; flex-direction: column; gap: 10px; padding: 22px; border: 1px solid var(--line); border-radius: var(--k-radius); background: var(--bg-2); }
+.k-price-card .k-amount { font: 600 36px/1 var(--k-sans); letter-spacing: -.03em; color: var(--fg); }
+.k-price-card .k-amount small { font: 400 14px/1 var(--k-sans); color: var(--fg-dim, var(--fg-2)); letter-spacing: 0; }
+.k-price-card ul { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--fg-dim, var(--fg-2)); }
+.k-price-card li::before { content: "+ "; color: var(--door); font-family: var(--k-mono); }
+
+/* Quote: a customer or user line with attribution. Concierge pages use it most. */
+.k-quote { margin: 0; padding: 4px 0 4px 18px; border-left: 3px solid var(--door); }
+.k-quote p { margin: 0; font: 400 20px/1.45 var(--k-sans); color: var(--fg); letter-spacing: -.01em; }
+.k-quote cite { display: block; margin-top: 10px; font: 500 11px/1 var(--k-mono); letter-spacing: .07em; text-transform: uppercase; color: var(--fg-dim, var(--fg-2)); font-style: normal; }
+
+/* Section head: label over a heading over one line. */
+.k-head { display: grid; gap: 10px; max-width: 760px; margin-bottom: 28px; }
+.k-head h2 { margin: 0; font: 600 40px/1.08 var(--k-sans); letter-spacing: -.035em; color: var(--fg); }
+.k-head h2 em { font-style: normal; color: var(--door); }
+.k-head p { margin: 0; font-size: 17px; line-height: 1.5; color: var(--fg-dim, var(--fg-2)); }
+@media (max-width: 600px) { .k-head h2 { font-size: 30px; } }
+
+/* Steps: numbered, for "how it works" on Cloud and Concierge pages. */
+.k-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--k-gap); counter-reset: k-step; padding: 0; margin: 0; list-style: none; }
+.k-steps li { counter-increment: k-step; padding-top: 14px; border-top: 1px solid var(--line); }
+.k-steps li::before { content: counter(k-step, decimal-leading-zero); display: block; font: 500 12px/1 var(--k-mono); color: var(--door); margin-bottom: 10px; }
+.k-steps b { display: block; font-size: 17px; color: var(--fg); margin-bottom: 4px; }
+.k-steps span { font-size: 14px; color: var(--fg-dim, var(--fg-2)); line-height: 1.5; }

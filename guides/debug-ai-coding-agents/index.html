@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>How to Debug AI Coding Agents: Activity Logs, Stall Detection, and Root-Cause Workflows (2026) — amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="How to debug AI coding agents in 2026 — read request/response logs, detect stalled sessions, diagnose context failures, and fix agents that produce wrong output. Covers the amux Activity log, stalled badge, and watch-card monitoring.">
+  <meta name="keywords" content="debug AI coding agent, AI agent logs, Claude Code agent not working, AI coding agent crash, debug Claude Code, AI agent troubleshooting, AI agent activity log, why is my AI agent failing, Claude Code agent error, AI coding agent request response logs">
+  <link rel="canonical" href="https://amux.io/guides/debug-ai-coding-agents/">
+  <meta property="og:title" content="How to Debug AI Coding Agents: Activity Logs, Stall Detection, and Root-Cause Workflows (2026) — amux">
+  <meta property="og:description" content="The complete debugging guide for AI coding agents — Activity log with full request/response payloads, stall detection, context failure diagnosis, and watch-card monitoring.">
+  <meta property="og:url" content="https://amux.io/guides/debug-ai-coding-agents/">
+  <meta property="og:image" content="https://amux.io/og/guides-debug-ai-coding-agents.jpg">
+  <meta property="og:image:alt" content="How to Debug AI Coding Agents">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Debug AI Coding Agents","item":"https://amux.io/guides/debug-ai-coding-agents/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"How to Debug AI Coding Agents: Activity Logs, Stall Detection, and Root-Cause Workflows (2026)","description":"How to diagnose and fix AI coding agent failures using Activity logs, stall detection, context failure analysis, and watch-card monitoring. Covers the full debugging workflow for Claude Code, Codex, and Gemini CLI agents.","url":"https://amux.io/guides/debug-ai-coding-agents/","datePublished":"2026-08-04","dateModified":"2026-08-04","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to Debug an AI Coding Agent","description":"Step-by-step workflow for diagnosing AI coding agent failures — from first symptoms to root cause and fix.","step":[{"@type":"HowToStep","name":"Check the session status","text":"In the amux dashboard, find the session and look at its status badge. Stalled (⚠) means the agent has been idle for longer than expected. Needs You means it is waiting for human input. Rate Limited means it hit a provider limit. Each status has a different fix."},{"@type":"HowToStep","name":"Read the Activity log","text":"Open Sessions → [agent name] → Activity tab. Every tool call the agent made is listed with its full request payload (what the agent asked for) and response payload (what it received). Search for the symptom — the wrong value, the missing function, the file that should not have been read."},{"@type":"HowToStep","name":"Identify the context surface that failed","text":"Map the failure to a context surface: wrong output = missing or incorrect CLAUDE.md rule; violated a constraint = move the rule to a hook; agent did not know about a resource = create a skill; context filled too fast = use a subagent for exploration; same mistake repeated = save feedback to memory; wrong task = ambiguous spec."},{"@type":"HowToStep","name":"Fix the surface, not the symptom","text":"Do not re-prompt the agent with the correction. Fix the root cause: add the rule to CLAUDE.md, create the hook, write the skill, or update the spec. The fix must survive to the next agent that runs the same task."},{"@type":"HowToStep","name":"Set a watch card to monitor recurrence","text":"If the failure was a recurring pattern, create a watch card on the board (type: watch, trigger condition: the symptom). amux monitors the condition on a schedule and fires a steering message to the relevant session if the trigger is met — so you do not have to check manually."}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why is my AI coding agent producing wrong output?","acceptedAnswer":{"@type":"Answer","text":"Wrong output almost always traces to a context surface failure — not a model failure. The most common causes: (1) missing CLAUDE.md rule the agent needed, (2) soft CLAUDE.md rule that should have been a hard hook, (3) reference doc not available (should be a skill), (4) context window filled with noise from wide tool calls (subagent opportunity), (5) ambiguous task spec. Read the Activity log to see exactly what the agent saw when it went wrong, then fix the surface."}},{"@type":"Question","name":"How do I read AI agent logs in amux?","acceptedAnswer":{"@type":"Answer","text":"Go to Sessions tab, click the session name, then click the Activity tab. You will see every tool call the agent made with its full request and response payload. Use the search box to find specific strings — the wrong value, the file that should not have been read, the command that ran when it should not have. The API endpoint is GET /api/sessions/{name}/activity."}},{"@type":"Question","name":"What does the stalled badge mean for an AI agent?","acceptedAnswer":{"@type":"Answer","text":"The stalled badge (⚠) appears when an agent has been idle for longer than the expected turn duration — typically when a session has not produced output in 5+ minutes during an active task. The most common causes are: the agent is waiting at a prompt (like the Claude Code resume dialog), it hit a thinking block corruption, or it is stuck in a tool-approval loop. amux flags the stall and, when board work stops moving, fires an owner alert; it does not answer prompts or restart the session for you."}},{"@type":"Question","name":"How do I debug why an agent crashed overnight?","acceptedAnswer":{"@type":"Answer","text":"Check the session's Activity log for the last tool call before the crash. Look at the session output (Sessions → Peek) to see the terminal state. Common overnight crash causes: (1) context window filled and the resume dialog appeared but no one answered it, (2) thinking block corruption from a malformed tool response, (3) rate limit menu left unanswered. For (1), start Claude Code with --continue or clear the project history before the run. For (2), restart the session; restarting a crashed agent is not built into the amux server, though on macOS the optional scripts/tmux-watchdog.sh (not installed by default) restarts crashed Claude Code workers. For (3), set AMUX_RATE_LIMIT_ACTION=wait in server.env so amux holds delivery and resumes at the provider's reset."}},{"@type":"Question","name":"How do I monitor an AI agent to catch failures as they happen?","acceptedAnswer":{"@type":"Answer","text":"Use amux watch cards on the board. A watch card defines a trigger condition — a string to watch for in session output, a status to detect, or an API endpoint to poll — and fires a steering message to the relevant session when triggered. This replaces manual polling. For overnight runs, amux stall detection also surfaces stalled sessions in the dashboard and sends an owner alert for anything requiring human input."}},{"@type":"Question","name":"Why does my Claude Code agent ignore my CLAUDE.md instructions?","acceptedAnswer":{"@type":"Answer","text":"CLAUDE.md compliance is approximately 70% — not 100%. The agent follows instructions most of the time but can deviate, especially late in a long session when the context window fills and earlier instructions get pushed out. Solutions: (1) move critical rules to a PreToolUse hook (100% enforcement), (2) trim CLAUDE.md so instructions stay visible throughout the session, (3) use the context-size monitor to detect when the window is filling and trigger a mid-session reminder via steering."}},{"@type":"Question","name":"What is the difference between the Activity log and session output (peek)?","acceptedAnswer":{"@type":"Answer","text":"Session output (peek) shows the rendered terminal view — what a developer would see if they were watching the agent work. The Activity log shows the raw API-level record — every tool call, its arguments, and its response, in order. Peek is for situational awareness ('what is the agent doing now?'). Activity log is for debugging ('what exactly did the agent see when it produced the wrong output?')."}},{"@type":"Question","name":"How do I prevent an AI agent from making the same mistake again?","acceptedAnswer":{"@type":"Answer","text":"Fix the context surface, not just the current run. If the agent used the wrong API: add the correct API to a skill so all future agents load it. If the agent violated a code standard: move the rule from CLAUDE.md to a PreToolUse hook. If the agent repeated a mistake from a prior session: save the correction to agent memory. The goal is that the next agent on the same task sees the right context from the start."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-debug-ai-coding-agents.jpg">
+  <meta name="twitter:title" content="How to Debug AI Coding Agents: Activity Logs, Stall Detection, and Root-Cause Workflows (2026) — amux">
+  <meta name="twitter:description" content="The complete debugging guide for AI coding agents — Activity log with full request/response payloads, stall detection, context failure diagnosis, and watch-card monitoring.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/lanes-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Debug AI Coding Agents</span></div>
+    <h1>How to Debug AI Coding Agents</h1>
+    <p class="subtitle">Activity logs, stall detection, context failure diagnosis, and watch-card monitoring &mdash; the complete troubleshooting workflow for Claude Code, Codex, and Gemini CLI agents.</p>
+
+    <div style="background:linear-gradient(135deg,color-mix(in srgb, var(--accent) 8%, transparent),rgba(59,130,246,.08));border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:10px;padding:1.2rem 1.6rem;margin:1.5rem 0;display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap;">
+      <div style="flex:1;min-width:240px;">
+        <div style="font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--c-green);margin-bottom:0.3rem;">AI agent not behaving? Read the logs.</div>
+        <div style="font-size:0.92rem;color:var(--fg);">amux records every tool call your agents make — request payload, response payload, timestamp. Open the Activity tab to see exactly what the agent saw when it went wrong.</div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog?.capture('debug_guide_topofpage_cta_click',{page:window.location.pathname})" style="display:inline-flex;align-items:center;gap:0.4rem;background:color-mix(in srgb, var(--accent) 15%, transparent);border:1px solid color-mix(in srgb, var(--accent) 40%, transparent);color:var(--accent);padding:0.55rem 1.2rem;border-radius:6px;font-weight:600;font-size:0.88rem;text-decoration:none;white-space:nowrap;">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
+    </div>
+    <p style="font-size:0.78rem;color:var(--muted);margin-top:-0.5rem;margin-bottom:1.5rem;">Updated August 2026 &mdash; covers the Activity log with request/response payloads, stalled badge detection, watch cards, and the context-failure diagnosis framework.</p>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#why" style="color:var(--dim);text-decoration:none;">Why AI agents fail (and why it's not the model)</a></li>
+        <li><a href="#triage" style="color:var(--dim);text-decoration:none;">First triage: read the status badge</a></li>
+        <li><a href="#activity-log" style="color:var(--dim);text-decoration:none;">The Activity log: full request/response payloads</a></li>
+        <li><a href="#stalled" style="color:var(--dim);text-decoration:none;">Stalled sessions: detection and recovery</a></li>
+        <li><a href="#context-failure" style="color:var(--dim);text-decoration:none;">Diagnosing context surface failures</a></li>
+        <li><a href="#watch-cards" style="color:var(--dim);text-decoration:none;">Watch cards: continuous monitoring</a></li>
+        <li><a href="#overnight" style="color:var(--dim);text-decoration:none;">Debugging overnight failures</a></li>
+        <li><a href="#comparison" style="color:var(--dim);text-decoration:none;">amux vs manual debugging</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <figure class="vx" data-scene="relay" data-topic="review" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
+    <h2 id="why">Why AI Agents Fail (and Why It's Not the Model)</h2>
+    <p>When an AI coding agent produces wrong output, crashes overnight, or silently stops making progress, the instinct is to blame the model — write a better prompt, switch to a smarter model, add more instructions. This is almost always the wrong diagnosis.</p>
+    <p>AI coding agent failures trace to <strong>context surface failures</strong>, not model limitations:</p>
+    <ul>
+      <li>The agent used the wrong API because the right API was not in its context (CLAUDE.md or skill gap)</li>
+      <li>The agent violated a constraint that was soft (CLAUDE.md) instead of hard (hook)</li>
+      <li>The agent's context filled with grep noise and it lost track of its original instructions (subagent opportunity)</li>
+      <li>The agent repeated a mistake because the correction was never saved to memory</li>
+      <li>The agent built the wrong thing because the spec was ambiguous</li>
+    </ul>
+    <p>The same failure mode persists across model upgrades because the model was never the problem. Fix the context surface and any model — current or future — produces the right output.</p>
+
+    <h2 id="triage">First Triage: Read the Status Badge</h2>
+    <p>Before opening logs, read the session status badge in the amux dashboard. Each status points to a different root cause:</p>
+
+    <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin:1.5rem 0;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border);">
+          <th style="text-align:left;padding:0.6rem;">Status badge</th>
+          <th style="text-align:left;padding:0.6rem;">What it means</th>
+          <th style="text-align:left;padding:0.6rem;">Most likely cause</th>
+          <th style="text-align:left;padding:0.6rem;">First action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;"><span style="color:var(--c-amber);font-weight:600;"><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg> Stalled</span></td>
+          <td style="padding:0.6rem;">Idle too long during active task</td>
+          <td style="padding:0.6rem;">Resume dialog, thinking block corruption, tool-approval block</td>
+          <td style="padding:0.6rem;">Check Activity log last entry and Peek; answer the prompt or restart the session</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;"><span style="color:var(--c-red);font-weight:600;">Needs You</span></td>
+          <td style="padding:0.6rem;">Waiting for human input</td>
+          <td style="padding:0.6rem;">Approval prompt, ambiguous question, destructive action gate</td>
+          <td style="padding:0.6rem;">Open Peek, read what the agent is asking, respond via Send</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;"><span style="color:light-dark(oklch(0.48 0.150 55.9), #fb923c);font-weight:600;">Rate Limited</span></td>
+          <td style="padding:0.6rem;">Provider rate limit hit</td>
+          <td style="padding:0.6rem;">Too many sessions on the same provider bucket</td>
+          <td style="padding:0.6rem;">amux holds delivery and resumes at the provider&rsquo;s reset; or add sessions on a second provider</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;"><span style="color:light-dark(oklch(0.48 0.150 276.9), var(--accent));font-weight:600;">Credit Limited</span></td>
+          <td style="padding:0.6rem;">Spend limit / credit pool exhausted</td>
+          <td style="padding:0.6rem;">Monthly credit pool used up (Max plan billing model)</td>
+          <td style="padding:0.6rem;">Check cost tab; switch to API key bucket or wait for monthly reset</td>
+        </tr>
+        <tr>
+          <td style="padding:0.6rem;"><span style="color:var(--muted);font-weight:600;">Idle</span></td>
+          <td style="padding:0.6rem;">Finished or waiting</td>
+          <td style="padding:0.6rem;">Task done, or stalled without detection</td>
+          <td style="padding:0.6rem;">Check last output in Peek; check board for task status</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 id="activity-log">The Activity Log: Full Request/Response Payloads</h2>
+    <p>The Activity log is the single most powerful debugging tool for AI coding agents. It records every tool call an agent made — with the exact request payload (what the agent asked for) and response payload (what it received). This makes debugging concrete: instead of guessing which tool output polluted the context, you read the exact bytes.</p>
+
+    <h3>Accessing the Activity log</h3>
+    <p><strong>Dashboard:</strong> Sessions tab &rarr; click session name &rarr; Activity tab. Each entry shows the tool name, timestamp, and collapsed request/response. Click any entry to expand the full payload.</p>
+    <p><strong>API:</strong></p>
+    <pre><code># List recent activity for a session
+curl -sk "$AMUX_URL/api/sessions/my-agent/activity?limit=100"
+
+# Filter to a specific tool type
+curl -sk "$AMUX_URL/api/sessions/my-agent/activity?tool=Bash&limit=50"</code></pre>
+
+    <h3>Searching for the failure point</h3>
+    <p>Use the Activity log search box to find the exact turn where things went wrong:</p>
+    <ul>
+      <li><strong>Wrong output:</strong> search for the wrong value &mdash; find the tool response that introduced it</li>
+      <li><strong>Wrong file read:</strong> search for the file path to find when and why the agent read it</li>
+      <li><strong>Failed command:</strong> search for the command exit code or error string</li>
+      <li><strong>Context bloat:</strong> look for tool responses that returned more than 1KB &mdash; these are subagent candidates</li>
+    </ul>
+
+    <h3>Reading tool payloads</h3>
+    <pre><code># Example Activity log entry (API response)
+{
+  "id": "act_001",
+  "tool": "Bash",
+  "timestamp": "2026-08-04T07:32:15Z",
+  "request": {
+    "command": "grep -r 'authenticate' ./src/"
+  },
+  "response": {
+    "stdout": "src/auth/middleware.js:14:  authenticate(req)...\n...45 more lines...",
+    "exit_code": 0,
+    "tokens": 1847
+  }
+}</code></pre>
+    <p>In this example, a grep returned 45 lines when the agent only needed the function signature. That 1,847 tokens of noise pushed later instructions out of the attention window &mdash; a textbook case for a <a href="/guides/claude-code-subagents/">subagent</a>. The Activity log surfaces this cost; without it, you are guessing.</p>
+
+    <h2 id="stalled">Stalled Sessions: Detection and Recovery</h2>
+    <p>A stalled agent is one that has stopped producing output during an active task. This is different from an idle agent that finished its task and is waiting for new instructions. The <strong>stalled badge</strong> (<svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>) appears in the dashboard when amux detects an agent has been silent for longer than expected during active work.</p>
+
+    <h3>Common stall causes and fixes</h3>
+
+    <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin:1.5rem 0;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border);">
+          <th style="text-align:left;padding:0.6rem;">Stall cause</th>
+          <th style="text-align:left;padding:0.6rem;">How to detect</th>
+          <th style="text-align:left;padding:0.6rem;">Recovery</th>
+          <th style="text-align:left;padding:0.6rem;">Prevention</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Resume dialog</td>
+          <td style="padding:0.6rem;">Peek shows "Would you like to resume?"</td>
+          <td style="padding:0.6rem;">Send "1" from the dashboard or your phone</td>
+          <td style="padding:0.6rem;">Start Claude Code with <code>--continue</code>, or clear <code>.claude/</code> history before the run</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Tool approval block</td>
+          <td style="padding:0.6rem;">Peek shows "(y/n)" or permission prompt</td>
+          <td style="padding:0.6rem;">Send "yes" or enable YOLO mode for the project</td>
+          <td style="padding:0.6rem;">Register with <code>--yolo</code> for trusted repos</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Thinking block corruption</td>
+          <td style="padding:0.6rem;">Activity log last entry shows malformed JSON</td>
+          <td style="padding:0.6rem;">Restart the session from the dashboard</td>
+          <td style="padding:0.6rem;">Keep context lean to reduce corruption probability</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Context window full</td>
+          <td style="padding:0.6rem;">Cost tab shows 180K+ tokens; Peek shows compaction notice</td>
+          <td style="padding:0.6rem;">Claude Code compacts its own context; or send <code>/compact</code></td>
+          <td style="padding:0.6rem;">Lower the compaction threshold in amux so compaction happens earlier</td>
+        </tr>
+        <tr>
+          <td style="padding:0.6rem;">Blocked on a dependency</td>
+          <td style="padding:0.6rem;">Activity log shows agent asking about a missing resource</td>
+          <td style="padding:0.6rem;">Unblock via board (close the blocking card) or steer the agent</td>
+          <td style="padding:0.6rem;">Use explicit <code>depends_on</code> on board cards before starting</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>What amux recovers from, and what it flags</h3>
+    <p>amux handles a few failure modes on its own and makes the rest visible so you can act:</p>
+    <ol>
+      <li><strong>Usage limits:</strong> delivery is held and the agent resumes at the provider's reset time</li>
+      <li><strong>Context:</strong> Claude Code compacts its own context; amux lets you set the compaction threshold</li>
+      <li><strong>Stalled work:</strong> board work that stops moving and stuck orchestrators are flagged, and an owner alert fires</li>
+    </ol>
+    <p>amux does not answer prompts such as the resume dialog, and restarting a crashed agent process is not built into the server. On macOS, the optional <code>scripts/tmux-watchdog.sh</code> (not installed by default) restarts crashed Claude Code workers.</p>
+    <pre><code># Recovery settings in ~/.amux/server.env
+AMUX_RATE_LIMIT_ACTION=wait   # hold delivery at a usage limit, resume at reset (or: off)
+AMUX_AUTO_RESUME=1            # resume at the provider reset after a usage limit (default on)
+AMUX_GOAL_STALL_H=2           # flag board work that has not moved in 2 hours</code></pre>
+    <p>See the <a href="/guides/self-healing-configuration/">Recovery configuration guide</a> for the full setup.</p>
+
+    <h2 id="context-failure">Diagnosing Context Surface Failures</h2>
+    <p>The most important mental shift in debugging AI agents: <strong>the fix is almost never "write a better prompt."</strong> It is almost always "put the right information on the right context surface."</p>
+
+    <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin:1.5rem 0;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border);">
+          <th style="text-align:left;padding:0.6rem;">Symptom</th>
+          <th style="text-align:left;padding:0.6rem;">Root cause</th>
+          <th style="text-align:left;padding:0.6rem;">Fix</th>
+          <th style="text-align:left;padding:0.6rem;">Surface</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Agent uses wrong build command</td>
+          <td style="padding:0.6rem;">Missing from project rules</td>
+          <td style="padding:0.6rem;">Add to CLAUDE.md</td>
+          <td style="padding:0.6rem;">CLAUDE.md</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Agent ignores style rule late in session</td>
+          <td style="padding:0.6rem;">CLAUDE.md pushed out by context growth</td>
+          <td style="padding:0.6rem;">Trim CLAUDE.md; move rule to hook</td>
+          <td style="padding:0.6rem;">CLAUDE.md / Hook</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Agent pushes to main despite instruction</td>
+          <td style="padding:0.6rem;">Soft rule (70% compliance) violated the 30%</td>
+          <td style="padding:0.6rem;">Move to PreToolUse hook (100% enforcement)</td>
+          <td style="padding:0.6rem;">Hook</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Agent doesn't know how to deploy</td>
+          <td style="padding:0.6rem;">Deploy docs not available in context</td>
+          <td style="padding:0.6rem;">Create a deploy skill</td>
+          <td style="padding:0.6rem;">Skill</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Context fills during codebase exploration</td>
+          <td style="padding:0.6rem;">Wide tool calls return too much data</td>
+          <td style="padding:0.6rem;">Create an explorer subagent; return summary only</td>
+          <td style="padding:0.6rem;">Subagent</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Agent repeats corrected mistake next session</td>
+          <td style="padding:0.6rem;">Correction not persisted across sessions</td>
+          <td style="padding:0.6rem;">Save feedback to agent memory or notes</td>
+          <td style="padding:0.6rem;">Memory</td>
+        </tr>
+        <tr>
+          <td style="padding:0.6rem;">Agent builds wrong feature despite clear prompt</td>
+          <td style="padding:0.6rem;">Ambiguous requirements</td>
+          <td style="padding:0.6rem;">Write a spec with acceptance criteria</td>
+          <td style="padding:0.6rem;">Spec</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>The debugging loop</h3>
+    <ol>
+      <li><strong>Read the Activity log</strong> for the turn where the output diverged from expectation</li>
+      <li><strong>Identify which context surface</strong> was missing, wrong, or soft when it needed to be hard</li>
+      <li><strong>Fix the surface</strong> (CLAUDE.md, hook, skill, subagent, memory, or spec)</li>
+      <li><strong>Re-run the same task</strong> with a fresh agent to confirm the fix</li>
+      <li><strong>If it recurs</strong>, add a watch card to catch it next time</li>
+    </ol>
+
+    <h2 id="watch-cards">Watch Cards: Continuous Monitoring</h2>
+    <p>Debugging after the fact is expensive. Watch cards let you define monitoring conditions that fire in real time &mdash; before a failure escalates into a crashed overnight run or a half-finished pull request.</p>
+    <p>A watch card is a board item of type <code>watch</code> with a trigger condition. amux monitors the condition on a schedule and fires a steering message to the relevant session when the trigger is met.</p>
+
+    <pre><code># Create a watch card via API
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -H "X-Amux-Session: $AMUX_SESSION" \
+  -d '{
+    "title": "Watch: payments-agent context > 80%",
+    "type": "watch",
+    "session": "payments-agent",
+    "trigger": "context_percent > 80",
+    "action": "steer: context is filling — consider compacting or starting a fresh session"
+  }' \
+  $AMUX_URL/api/board
+
+# View armed watches (currently monitoring)
+curl -sk "$AMUX_URL/api/board?is=armed" | python3 -c \
+  "import json,sys; [print(i['title'], i.get('status')) for i in json.load(sys.stdin)]"</code></pre>
+
+    <h3>Common watch patterns</h3>
+    <ul>
+      <li><strong>Context size threshold:</strong> alert when any session exceeds 80% of its context window</li>
+      <li><strong>Stall duration:</strong> alert when a session has been idle for 10+ minutes during an active task</li>
+      <li><strong>Error pattern:</strong> watch session output for a specific error string and steer when found</li>
+      <li><strong>Board state:</strong> watch for a card stuck in "doing" for more than N hours without a status update</li>
+    </ul>
+    <p>Armed watches are visible in the dashboard under the Board tab with <code>is:armed</code> filter. Stale watches (armed but not triggered recently) show the <code>STALE</code> badge so you can review whether the condition is still relevant.</p>
+
+    <h2 id="overnight">Debugging Overnight Failures</h2>
+    <p>Overnight runs are the highest-value and highest-risk context engineering scenario. Agents run unattended for 6&ndash;8 hours, and a single stall at hour 2 means 6 hours of wasted compute. The debugging workflow for overnight failures follows a consistent pattern:</p>
+
+    <h3>Morning review workflow</h3>
+    <ol>
+      <li><strong>Check the Trends view</strong> (Review tab) for any sessions with zero activity in the last 8 hours</li>
+      <li><strong>Check the stalled badge count</strong> in the Fleet section — any non-zero count needs attention</li>
+      <li><strong>For each stalled session:</strong> open Activity log, look at the last 5 tool calls, identify where it stopped</li>
+      <li><strong>Check the board</strong> for tasks stuck in "doing" with a session that is now idle — the task may need to be reclaimed</li>
+    </ol>
+
+    <h3>What the owner digest tells you</h3>
+    <p>If you configured amux's push+SMS owner digest (Settings &rarr; Notifications), you receive a morning summary of everything that needs human attention: stalled sessions, board cards waiting for input, tasks completed and ready for verification. This is the overnight debugging layer that does not require checking the dashboard manually.</p>
+    <pre><code># Configure the owner digest in ~/.amux/server.env
+OWNER_DIGEST_SCHEDULE="daily at 8am"
+OWNER_DIGEST_CHANNELS="push,sms"    # push = in-app, sms = iMessage</code></pre>
+    <p>The digest lists only what requires YOUR action &mdash; it does not summarize activity you do not need to know about. See the <a href="/use-cases/ai-coding-while-you-sleep/">overnight AI coding guide</a> for the full morning review workflow.</p>
+
+    <h2 id="comparison">amux vs Manual Debugging</h2>
+
+    <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin:1.5rem 0;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border);">
+          <th style="text-align:left;padding:0.6rem;">Debugging task</th>
+          <th style="text-align:left;padding:0.6rem;">Without amux</th>
+          <th style="text-align:left;padding:0.6rem;">With amux</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Read what the agent did</td>
+          <td style="padding:0.6rem;">Scroll through terminal output; parse JSONL transcripts manually</td>
+          <td style="padding:0.6rem;">Activity tab — sorted, searchable, full payloads</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Detect a stalled agent</td>
+          <td style="padding:0.6rem;">Check terminal; notice no output; guess the cause</td>
+          <td style="padding:0.6rem;">Stalled badge + owner alert when board work stops moving</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Monitor 10 agents at once</td>
+          <td style="padding:0.6rem;">10 terminal windows; check each manually</td>
+          <td style="padding:0.6rem;">Single dashboard; Fleet view shows all statuses at a glance</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Know about a failure at 3am</td>
+          <td style="padding:0.6rem;">Check the next morning; hours of compute lost</td>
+          <td style="padding:0.6rem;">Push + SMS owner alert when anything needs human input</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Debug context budget</td>
+          <td style="padding:0.6rem;">Parse JSONL; add up token counts manually</td>
+          <td style="padding:0.6rem;">Cost tab shows per-session token spend; context-size monitor fires on threshold</td>
+        </tr>
+        <tr>
+          <td style="padding:0.6rem;">Prevent same failure recurrence</td>
+          <td style="padding:0.6rem;">Write down the fix; hope you remember next time</td>
+          <td style="padding:0.6rem;">Fix the context surface; watch card monitors for recurrence</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 id="faq">FAQ</h2>
+
+    <h3>Why is my AI coding agent producing wrong output?</h3>
+    <p>Wrong output almost always traces to a context surface failure. The most common causes: missing CLAUDE.md rule, soft rule that should be a hook, reference doc not available as a skill, context window filled with noise (subagent opportunity), or ambiguous task spec. Read the Activity log to see exactly what the agent saw when it went wrong, then fix the surface — not the prompt.</p>
+
+    <h3>How do I read AI agent logs in amux?</h3>
+    <p>Sessions tab &rarr; click session name &rarr; Activity tab. Every tool call is listed with its full request and response payload. Use the search box to find specific strings. The API endpoint is <code>GET /api/sessions/{name}/activity</code>. Payloads are stored in the SQLite-backed amux.db and survive server restarts.</p>
+
+    <h3>What does the stalled badge mean?</h3>
+    <p>The stalled badge (<svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>) appears when an agent has been idle longer than expected during an active task &mdash; typically after 5+ minutes of silence. Most common causes: resume dialog, tool-approval block, thinking block corruption, or context window full. amux flags the stall and alerts you; it does not answer prompts or restart the session for you.</p>
+
+    <h3>How do I debug an agent that crashed overnight?</h3>
+    <p>Check the session's Activity log for the last tool call before the crash. Open Peek to see the terminal state. Common overnight failures: (1) context window filled and the resume dialog appeared but no one answered it, (2) thinking block corruption from a malformed tool response, (3) rate limit menu left unanswered. Start Claude Code with <code>--continue</code> or clear the project history to prevent (1). For (2), restart the session; restarting a crashed agent is not built into the amux server, though on macOS the optional <code>scripts/tmux-watchdog.sh</code> (not installed by default) restarts crashed Claude Code workers. Set <code>AMUX_RATE_LIMIT_ACTION=wait</code> to handle (3) without human intervention.</p>
+
+    <h3>How do I monitor an agent to catch failures as they happen?</h3>
+    <p>Use amux watch cards. Create a board item with <code>type: watch</code> and a trigger condition &mdash; a string to detect in output, a status to watch for, or a context size threshold. When triggered, amux fires a steering message to the relevant session. For overnight monitoring, the push+SMS owner digest summarizes everything waiting for human attention at your configured morning time.</p>
+
+    <h3>Why does my Claude Code agent ignore CLAUDE.md instructions?</h3>
+    <p>CLAUDE.md compliance is ~70%. For style preferences, that's acceptable. For safety-critical rules, 70% means a guaranteed incident eventually. Solution: move the rule to a PreToolUse hook (100% enforcement). Hooks run outside the model — the agent cannot choose to ignore them.</p>
+
+    <h3>What is the difference between Activity log and session output (Peek)?</h3>
+    <p>Peek shows the rendered terminal view &mdash; what you'd see watching the agent in real time. The Activity log shows the API-level record: every tool call, exact arguments, exact response, in order. Peek = situational awareness. Activity log = debugging when something went wrong.</p>
+
+    <h3>How do I prevent the same mistake from recurring?</h3>
+    <p>Fix the context surface: add the missing rule to CLAUDE.md; move the violated rule to a hook; write the skill for the knowledge that was missing; save the correction to agent memory. The goal is that the next agent running the same task sees the right context from the start. A watch card monitors for recurrence in case the fix was incomplete.</p>
+
+    <div style="margin:2.5rem 0 1rem;padding:1.5rem;background:var(--surface);border:1px solid var(--border);border-radius:10px;">
+      <h3 style="margin:0 0 0.6rem;">Related guides</h3>
+      <ul style="margin:0;padding-left:1.2rem;font-size:0.9rem;line-height:2;">
+        <li><a href="/guides/context-engineering/">Context Engineering for AI Coding Agents</a> &mdash; the complete context surface guide</li>
+        <li><a href="/guides/self-healing-configuration/">Recovery configuration</a> &mdash; usage-limit resume and stall alerts</li>
+        <li><a href="/use-cases/ai-coding-while-you-sleep/">AI Coding Agents Overnight: The Complete Guide</a> &mdash; overnight run strategy</li>
+        <li><a href="/guides/ai-agent-cost-monitoring/">AI Agent Cost Monitoring</a> &mdash; token spend and context budget tracking</li>
+        <li><a href="/guides/claude-code-context-compaction/">Claude Code Context Compaction</a> &mdash; what happens when the context window fills</li>
+      </ul>
+    </div>
+
+    <div class="cta-box"><h3>AI agent debugging with full observability</h3><p>amux records every tool call your agents make — request payload, response payload, timestamp, token cost. Activity log, stalled detection, usage-limit resume, and owner alerts built in. Source-available, single Rust binary, MIT + Commons Clause.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux serve  # &rarr; https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a></div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

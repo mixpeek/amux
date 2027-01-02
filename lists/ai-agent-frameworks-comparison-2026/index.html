@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>AI Agent Frameworks Compared 2026: Developer Guide</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="AI agent frameworks compared for developers in December 2026: LangGraph, CrewAI, OpenAI Agents SDK, Microsoft Agent Framework, AutoGen (archived), Semantic Kernel, BeeAI, Agency Swarm, MetaGPT and amux. Language, architecture, multi-agent support and when to use each.">
+  <meta name="keywords" content="AI agent frameworks 2026, LangGraph vs CrewAI, AutoGen vs LangGraph, best multi-agent framework, AI agent framework comparison developer guide">
+  <link rel="canonical" href="https://amux.io/lists/ai-agent-frameworks-comparison-2026/">
+  <meta property="og:title" content="AI Agent Frameworks Compared 2026: Developer Guide">
+  <meta property="og:description" content="Developer guide to AI agent frameworks in 2026: LangGraph, CrewAI, OpenAI Agents SDK, Microsoft Agent Framework, AutoGen, Semantic Kernel, BeeAI, Agency Swarm, MetaGPT and amux.">
+  <meta property="og:url" content="https://amux.io/lists/ai-agent-frameworks-comparison-2026/">
+  <meta property="og:image" content="https://amux.io/og/lists-ai-agent-frameworks-comparison-2026.jpg">
+  <meta property="og:image:alt" content="AI Agent Frameworks Compared 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Lists", "item": "https://amux.io/lists/"}, {"@type": "ListItem", "position": 3, "name": "AI Agent Frameworks Comparison 2026", "item": "https://amux.io/lists/ai-agent-frameworks-comparison-2026/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Which AI agent framework should I use in 2026?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the job. For custom multi-agent pipelines in Python, LangGraph gives the most control over state and flow, CrewAI has the simplest role-based API, and the OpenAI Agents SDK offers handoffs, guardrails and tracing with any provider. .NET and Azure teams should start on Microsoft Agent Framework, which replaces AutoGen (archived) and Semantic Kernel. If the agents are coding agents such as Claude Code, Codex or Gemini CLI, amux runs them as a team from one dashboard or a phone with no framework code."}}, {"@type": "Question", "name": "What is the difference between LangGraph and CrewAI?", "acceptedAnswer": {"@type": "Answer", "text": "LangGraph models agents as a directed graph: nodes are steps, edges are transitions, and you have full control over state flow including cycles and branching. CrewAI abstracts this into roles and tasks: you define agents with roles (researcher, writer) and tasks, and CrewAI handles the orchestration. LangGraph is more flexible and powerful; CrewAI is easier to get started with for standard patterns."}}, {"@type": "Question", "name": "Can I use LangGraph with Claude?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. LangGraph is model-agnostic: it supports Claude via the LangChain Anthropic integration, as well as GPT-4, Gemini, and local models. The same graph definition works with any LLM provider by swapping the model object."}}, {"@type": "Question", "name": "Is AutoGen still maintained?", "acceptedAnswer": {"@type": "Answer", "text": "No. Microsoft has archived AutoGen and no longer maintains it. Its README directs new users to Microsoft Agent Framework, the production successor to both AutoGen and Semantic Kernel, and links a migration guide."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/lists-ai-agent-frameworks-comparison-2026.jpg">
+  <meta name="twitter:title" content="AI Agent Frameworks Compared 2026: Developer Guide">
+  <meta name="twitter:description" content="Developer guide to AI agent frameworks in 2026: LangGraph, CrewAI, OpenAI Agents SDK, Microsoft Agent Framework, AutoGen, Semantic Kernel, BeeAI, Agency Swarm, MetaGPT and amux.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/rank-2.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/lists/">Lists</a> <span class="sep">›</span> <span>AI Agent Frameworks Comparison 2026</span></div>
+
+    <h1>AI Agent Frameworks Compared 2026</h1>
+    <p class="subtitle">A developer guide to architecture, language, multi-agent support, state management and when to use each. Last updated December 2026.</p>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top" style="margin:1.4rem 0;">
+      <p style="margin:0;"><strong>Short answer:</strong> for custom multi-agent pipelines in code, use LangGraph (most control), CrewAI (role-based crews), the OpenAI Agents SDK (handoffs and guardrails) or Microsoft Agent Framework (.NET and Python, the successor to AutoGen and Semantic Kernel). If the agents you want are coding agents such as Claude Code, Codex or Gemini CLI, you need no framework: amux runs them as a team from one dashboard or your phone.</p>
+      <p style="margin:0.8rem 0 0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, and you steer them from your phone. You get your own server at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=ai-agent-frameworks-comparison-2026">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">Self-host free on GitHub</a>
+      </div>
+    </div>
+
+    <div class="table-scroll" style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Framework</th>
+          <th>Language</th>
+          <th>Multi-agent</th>
+          <th>Local/Cloud</th>
+          <th>State management</th>
+          <th>Best for</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>amux</strong></td><td>Rust (no code required)</td><td>Yes: a team of coding agents</td><td>Self-hosted or amux Cloud</td><td>SQLite board and REST API</td><td>Running Claude Code, Codex and Gemini CLI as a team</td></tr>
+        <tr><td><strong>LangGraph</strong></td><td>Python / JS</td><td>Yes: graphs</td><td>Both</td><td>Typed state, checkpointers</td><td>Custom stateful pipelines</td></tr>
+        <tr><td><strong>CrewAI</strong></td><td>Python</td><td>Yes: crews</td><td>Both</td><td>Per-task output passing</td><td>Role-based document workflows</td></tr>
+        <tr><td><strong>OpenAI Agents SDK</strong></td><td>Python</td><td>Yes: handoffs, agents as tools</td><td>Both</td><td>Sessions</td><td>Provider-agnostic agents with guardrails and tracing</td></tr>
+        <tr><td><strong>Microsoft Agent Framework</strong></td><td>Python / .NET</td><td>Yes: graph workflows</td><td>Both (Azure friendly)</td><td>Workflow state</td><td>Enterprise and .NET teams; replaces AutoGen and Semantic Kernel</td></tr>
+        <tr><td><strong>AutoGen</strong></td><td>Python</td><td>Yes: conversations</td><td>Both</td><td>Conversation history</td><td>Archived; existing projects only</td></tr>
+        <tr><td><strong>Semantic Kernel</strong></td><td>C# / Python / Java</td><td>Yes: plugins</td><td>Both (Azure native)</td><td>Memory and kernel state</td><td>Superseded by Microsoft Agent Framework</td></tr>
+        <tr><td><strong>BeeAI Framework (IBM)</strong></td><td>Python / TypeScript</td><td>Yes</td><td>Both</td><td>Memory modules</td><td>TypeScript or Python teams, complex memory</td></tr>
+        <tr><td><strong>Agency Swarm</strong></td><td>Python</td><td>Yes: agencies</td><td>Both</td><td>Thread-based</td><td>Role-based agencies on the OpenAI Agents SDK</td></tr>
+        <tr><td><strong>Agno</strong></td><td>Python</td><td>Yes: teams</td><td>Both</td><td>Sessions, memory, knowledge</td><td>Multi-agent teams with memory, plus a runtime to serve them</td></tr>
+        <tr><td><strong>Mastra</strong></td><td>TypeScript</td><td>Yes: agent networks</td><td>Both</td><td>Workflow state, memory</td><td>TypeScript teams building agents and workflows</td></tr>
+        <tr><td><strong>smolagents</strong></td><td>Python</td><td>Yes: managed agents</td><td>Both</td><td>Agent memory steps</td><td>Small code agents that act by writing Python</td></tr>
+        <tr><td><strong>Google ADK</strong></td><td>Python / Java / Go</td><td>Yes: agent hierarchies</td><td>Both (Google Cloud friendly)</td><td>Session state</td><td>Gemini and Google Cloud teams</td></tr>
+        <tr><td><strong>Pydantic AI</strong></td><td>Python</td><td>Yes: delegation, graphs</td><td>Both</td><td>Typed dependencies, message history</td><td>Type-safe agents with validated outputs</td></tr>
+        <tr><td><strong>Claude Agent SDK</strong></td><td>Python / TypeScript</td><td>Yes: subagents</td><td>Both</td><td>Sessions</td><td>Claude Code's agent loop in your own app</td></tr>
+        <tr><td><strong>Strands Agents (AWS)</strong></td><td>Python</td><td>Yes: agents as tools, swarms</td><td>Both (AWS friendly)</td><td>Session managers</td><td>Model-driven agents on AWS</td></tr>
+        <tr><td><strong>MetaGPT</strong></td><td>Python</td><td>Yes: software teams</td><td>Local-first</td><td>Shared message pool</td><td>Simulating software engineering teams</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p style="font-size:0.85rem;color:var(--fg-dim);">GitHub stars read from the GitHub API on December 12, 2026: MetaGPT about 72k, AutoGen 62k (archived), CrewAI 62k, LangGraph 46k, Agno 43k, OpenAI Agents SDK 31k, smolagents 31k, Mastra 30k, Semantic Kernel 29k, Google ADK 23k, Pydantic AI 22k, Strands Agents 9.5k, Claude Agent SDK 8.8k, Agency Swarm 4.7k, BeeAI 3.5k, amux 590. Microsoft Agent Framework&rsquo;s repository shows 306 stars on December 12 (it read about 14k on October 28).</p>
+
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
+    <h2 id="amux">amux: an orchestrator, not a framework</h2>
+    <p>amux is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler. You write no agent code: you start workers in the dashboard, queue tasks on the board, and the agents claim and do them. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p>
+    <p><strong>Multi-agent:</strong> many coding agents share one board, and each claim is atomic, so two agents never take the same task. Self-host it with <code>curl -fsSL https://amux.io/install.sh | bash</code>, or run it on amux Cloud, your own always-on server at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux on GitHub</a></p>
+
+    <h2 id="langgraph">LangGraph</h2>
+    <p>The most mature Python framework for stateful multi-agent systems (about 44k GitHub stars in October 2026). Agents are nodes in a directed graph; edges define the transitions. Supports cycles (for retry and reflection loops), conditional routing, and parallel fan-out. Streams token output. LangChain also offers hosted deployment for LangGraph agents.</p>
+    <p><strong>State management:</strong> a typed state object that every node reads and returns an update for, saved by a checkpointer such as SQLite or PostgreSQL.</p>
+    <p><strong>Multi-agent:</strong> Full support: subgraphs, handoffs, supervisor patterns. The most flexible option for complex workflows.</p>
+    <p><strong>When to use:</strong> You need full control over flow, state, and transitions. You are building a custom pipeline that doesn't fit a higher-level abstraction. <a href="/compare/amux-vs-langraph/">amux vs LangGraph →</a></p>
+
+    <h2 id="crewai">CrewAI</h2>
+    <p>Role-based multi-agent framework with an intuitive API (about 60k GitHub stars in October 2026). Define Agents with roles, goals, and backstories; define Tasks with expected outputs; wire them into a Crew. CrewAI handles sequencing, tool invocation, and output passing. Supports hierarchical crews with manager agents.</p>
+    <p><strong>State management:</strong> Output of each task is passed to the next. No explicit state graph; agents communicate via task outputs.</p>
+    <p><strong>Multi-agent:</strong> Yes, sequential or hierarchical crews. Manager agent can delegate to worker agents dynamically.</p>
+    <p><strong>When to use:</strong> Document production, report generation, research-write-review pipelines where role separation is natural and you want a higher-level API than LangGraph.</p>
+
+    <h2 id="microsoft-agent-framework">Microsoft Agent Framework</h2>
+    <p>Microsoft's open framework for production agents and multi-agent workflows in .NET and Python, and the named successor to both AutoGen and Semantic Kernel. Version 1.0 is out with stable APIs. It supports graph-based patterns such as sequential, concurrent, handoff and group collaboration, and works with Microsoft Foundry, Azure OpenAI and OpenAI. MIT licensed.</p>
+    <p><strong>When to use:</strong> .NET or Azure shops, and anyone migrating off AutoGen or Semantic Kernel. <a href="https://github.com/microsoft/agent-framework" target="_blank" rel="noopener">github.com/microsoft/agent-framework</a></p>
+
+    <h2 id="openai-agents-sdk">OpenAI Agents SDK</h2>
+    <p>A lightweight Python framework for multi-agent workflows. Agents carry instructions, tools, guardrails and handoffs, and built-in tracing shows each run. Despite the name it is provider-agnostic: it supports the OpenAI Responses and Chat Completions APIs and over 100 other LLMs. MIT licensed.</p>
+    <p><strong>When to use:</strong> you want handoffs and guardrails with little code, on OpenAI or another provider. <a href="/compare/amux-vs-openai-agents-sdk/">amux vs OpenAI Agents SDK →</a></p>
+
+    <h2 id="autogen">AutoGen (Microsoft): archived</h2>
+    <p><strong>Status:</strong> Microsoft has archived AutoGen and no longer maintains it. Its README points new users to Microsoft Agent Framework and offers a migration guide. Conversation-based multi-agent framework from Microsoft Research (about 62k GitHub stars in October 2026). Agents communicate by sending messages to each other; you configure which agents talk to which and what triggers termination. Strong observability via AutoGen Studio. First-class Azure OpenAI integration.</p>
+    <p><strong>State management:</strong> Conversation history is the primary state. Agents reference prior messages to maintain context.</p>
+    <p><strong>Multi-agent:</strong> GroupChat for multiple agents; can include a HumanProxyAgent for human-in-the-loop approval.</p>
+    <p><strong>When to use:</strong> only to keep an existing AutoGen project running while you migrate. <a href="/compare/amux-vs-autogen/">amux vs AutoGen →</a></p>
+
+    <h2 id="semantic-kernel">Semantic Kernel (Microsoft)</h2>
+    <p><strong>Status:</strong> its README now says Semantic Kernel is Microsoft Agent Framework, the successor, with a migration guide. Enterprise-grade AI framework in C#, Python, and Java. Native Azure integration (Azure OpenAI, Cosmos DB, Azure Functions). Plugin-based architecture where tools are "skills" that the kernel invokes. Strong memory abstractions and enterprise governance features.</p>
+    <p><strong>State management:</strong> Kernel memory (volatile, persistent, semantic search). Deep Azure Cosmos DB integration for enterprise persistence.</p>
+    <p><strong>When to use:</strong> existing Semantic Kernel code. New .NET and enterprise projects should start on Microsoft Agent Framework.</p>
+
+    <h2 id="beeai">BeeAI Framework (IBM)</h2>
+    <p>Agent framework from IBM Research, formerly Bee Agent Framework, now in both Python and TypeScript. Modular memory system (token, summarize, sliding window), streaming output, tool integration via function calling. Well-suited for complex memory scenarios and TypeScript-first teams.</p>
+    <p><strong>When to use:</strong> Python or TypeScript teams who need careful memory management. <a href="https://github.com/i-am-bee/beeai-framework" target="_blank" rel="noopener">github.com/i-am-bee/beeai-framework</a></p>
+
+    <h2 id="agency-swarm">Agency Swarm</h2>
+    <p>A Python framework for multi-agent applications built on the OpenAI Agents SDK; version 1.x targets the Agents SDK and the Responses API. Agencies are groups of specialized agents, such as a CEO, a developer and a virtual assistant, that pass work to each other.</p>
+    <p><strong>When to use:</strong> you like role-based agencies and want them on top of the OpenAI Agents SDK.</p>
+
+    <h2 id="metagpt">MetaGPT</h2>
+    <p>Research-oriented framework that simulates a software engineering team: Product Manager, Architect, Engineer, QA. Each role has specific responsibilities and generates artifacts (PRDs, architecture docs, code). More opinionated than LangGraph or CrewAI; less flexible but powerful for full software development simulation.</p>
+    <p><strong>When to use:</strong> Research, demonstrations, or scenarios where you want to simulate a full software team from requirements to code. Less suited for production pipelines.</p>
+
+    <h2 id="new-dec-2026">New in this update: seven more frameworks</h2>
+    <p>Updated December 12, 2026. These frameworks were missing from the October edition and each now has more GitHub stars than several of the entries above.</p>
+    <h3 id="agno">Agno</h3>
+    <p>A Python framework for agents and multi-agent teams with sessions, memory and knowledge built in, plus a runtime for serving them (about 43k stars). <strong>When to use:</strong> you want teams of agents with memory and a ready way to run them as a service. <a href="https://github.com/agno-agi/agno" target="_blank" rel="noopener">github.com/agno-agi/agno</a></p>
+    <h3 id="mastra">Mastra</h3>
+    <p>A TypeScript framework for agents, workflows, memory, RAG and evals (about 30k stars). <strong>When to use:</strong> your team works in TypeScript and wants agents and workflows in the same codebase as the app. <a href="https://github.com/mastra-ai/mastra" target="_blank" rel="noopener">github.com/mastra-ai/mastra</a></p>
+    <h3 id="smolagents">smolagents (Hugging Face)</h3>
+    <p>A deliberately small library whose agents act by writing and running Python code, and can manage other agents (about 31k stars). <strong>When to use:</strong> you want a minimal, readable agent loop and any model, local ones included. <a href="https://github.com/huggingface/smolagents" target="_blank" rel="noopener">github.com/huggingface/smolagents</a></p>
+    <h3 id="google-adk">Google Agent Development Kit (ADK)</h3>
+    <p>Google&rsquo;s code-first toolkit for building, evaluating and deploying agents and agent hierarchies, tuned for Gemini and usable with other models (about 23k stars for the Python SDK). <strong>When to use:</strong> you build on Gemini or Google Cloud. <a href="https://github.com/google/adk-python" target="_blank" rel="noopener">github.com/google/adk-python</a></p>
+    <h3 id="pydantic-ai">Pydantic AI</h3>
+    <p>A Python agent framework from the Pydantic team, model-agnostic, with typed dependencies and validated structured outputs (about 22k stars). <strong>When to use:</strong> you want agents that fit a typed Python codebase and return data you can trust. <a href="https://github.com/pydantic/pydantic-ai" target="_blank" rel="noopener">github.com/pydantic/pydantic-ai</a></p>
+    <h3 id="claude-agent-sdk">Claude Agent SDK (Anthropic)</h3>
+    <p>The agent loop behind Claude Code as a library for Python and TypeScript, with tools, subagents, hooks and MCP (about 8.8k stars for the Python SDK). <strong>When to use:</strong> you want Claude Code&rsquo;s abilities inside your own app. To run Claude Code itself as a team, use an orchestrator such as <a href="/">amux</a>. <a href="https://github.com/anthropics/claude-agent-sdk-python" target="_blank" rel="noopener">github.com/anthropics/claude-agent-sdk-python</a></p>
+    <h3 id="strands">Strands Agents (AWS)</h3>
+    <p>An open-source SDK from AWS where the model plans and calls tools, with multi-agent patterns such as agents as tools and swarms (about 9.5k stars; the repository is now strands-agents/harness-sdk). <strong>When to use:</strong> you deploy on AWS and want a model-driven agent with little scaffolding. <a href="https://github.com/strands-agents/harness-sdk" target="_blank" rel="noopener">github.com/strands-agents/harness-sdk</a></p>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-end" style="margin:1.6rem 0;">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, and you steer them from your phone. Starting at $5K implementation and $5K per month.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=ai-agent-frameworks-comparison-2026">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">Self-host free on GitHub</a>
+      </div>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=ai-agent-frameworks-comparison-2026">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=ai-agent-frameworks-comparison-2026#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+    </div>
+
+    <p>See also: <a href="/lists/best-ai-agent-orchestrators-2026/">Best Orchestrators →</a> · <a href="/compare/">All amux comparisons →</a></p>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

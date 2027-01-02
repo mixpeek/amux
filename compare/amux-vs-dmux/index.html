@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs dmux: Complete Comparison for Parallel AI Coding Agents (2026) — amux</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs dmux head-to-head: feature matrix, architecture differences, when to choose each, and migration tips. The complete 2026 comparison of these two parallel AI coding agent orchestrators.">
+  <meta name="keywords" content="amux vs dmux, dmux alternative, dmux review, dmux comparison, parallel claude code tools, parallel ai coding agents, agent multiplexer comparison, dmux vs amux, best parallel coding agent tool, claude code worktree manager">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-dmux/">
+  <meta property="og:title" content="amux vs dmux: Complete Comparison (2026) — amux">
+  <meta property="og:description" content="The complete head-to-head: feature matrix, architecture, workflows, and migration tips for choosing between amux and dmux.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-dmux/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-dmux.jpg">
+  <meta property="og:image:alt" content="amux vs dmux">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs dmux","item":"https://amux.io/compare/amux-vs-dmux/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs dmux: The Complete Comparison for Parallel AI Coding Agents","description":"Head-to-head comparison of amux and dmux — two parallel AI coding agent orchestrators. Feature matrix, architecture, workflows, migration tips.","url":"https://amux.io/compare/amux-vs-dmux/","datePublished":"2026-04-07","dateModified":"2026-08-12","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the main difference between amux and dmux?","acceptedAnswer":{"@type":"Answer","text":"dmux is a worktree-focused tool that automates git worktree creation and lets you run multiple AI CLIs (Claude, Codex, Gemini, Aider) side by side. amux is a full orchestration platform — it adds a web dashboard, mobile PWA, usage-limit and reboot recovery, kanban task board, token cost tracking, and a REST API on top of the same parallel-agent pattern. dmux excels at the local 'spin up worktrees fast' use case. amux excels at unattended, monitored fleets you can run from your phone."}},{"@type":"Question","name":"Should I use amux or dmux?","acceptedAnswer":{"@type":"Answer","text":"Choose dmux if your workflow is interactive (you'll be at your desk), you want zero-config worktree management, and you mix multiple AI CLIs. Choose amux if you want to run agents unattended (overnight, while away from your desk), need a web dashboard accessible from your phone, want token cost visibility, or need a REST API to build custom automation."}},{"@type":"Question","name":"Can I use amux and dmux together?","acceptedAnswer":{"@type":"Answer","text":"Technically yes — they both use tmux underneath and don't conflict at the OS level. But there's no integration layer, so you'd be running two parallel orchestrators. Most people pick one. If you're moving from dmux to amux, the migration is straightforward: amux can register existing worktrees as sessions without recreating them."}},{"@type":"Question","name":"Does dmux have a web dashboard?","acceptedAnswer":{"@type":"Answer","text":"No. dmux is terminal-only. You manage agents through tmux panes and dmux's TUI. amux provides a full web dashboard at https://localhost:8824 with live status, token tracking, send bar, kanban board, and mobile PWA support."}},{"@type":"Question","name":"Does amux support Codex CLI and Gemini CLI like dmux does?","acceptedAnswer":{"@type":"Answer","text":"amux is primarily designed for Claude Code, but because each session is a tmux pane running an arbitrary command, you can register a Codex CLI or Gemini CLI session. Status detection and token tracking are Claude Code-specific. dmux has first-class support for multiple AI CLIs out of the box."}},{"@type":"Question","name":"Is dmux open source?","acceptedAnswer":{"@type":"Answer","text":"Yes, dmux is MIT licensed. amux is source-available under MIT + Commons Clause: free to use, modify and self-host, but you cannot sell amux itself. amux is a single Rust binary. dmux is a Node/TypeScript CLI."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-dmux.jpg">
+  <meta name="twitter:title" content="amux vs dmux: Complete Comparison (2026) — amux">
+  <meta name="twitter:description" content="The complete head-to-head: feature matrix, architecture, workflows, and migration tips for choosing between amux and dmux.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-1.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs dmux</span></div>
+    <h1>amux vs dmux</h1>
+    <p class="subtitle">Both run parallel AI coding agents. One is a worktree manager. The other is an orchestration platform. Here's exactly when to pick which.</p>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#tldr" style="color:var(--dim);text-decoration:none;">TL;DR</a></li>
+        <li><a href="#what" style="color:var(--dim);text-decoration:none;">What Each Tool Is</a></li>
+        <li><a href="#matrix" style="color:var(--dim);text-decoration:none;">Feature Matrix</a></li>
+        <li><a href="#architecture" style="color:var(--dim);text-decoration:none;">Architecture Differences</a></li>
+        <li><a href="#workflows" style="color:var(--dim);text-decoration:none;">Workflow Comparison</a></li>
+        <li><a href="#dashboards" style="color:var(--dim);text-decoration:none;">Dashboards &amp; Remote Access</a></li>
+        <li><a href="#unattended" style="color:var(--dim);text-decoration:none;">Unattended Operation &amp; Recovery</a></li>
+        <li><a href="#multi-cli" style="color:var(--dim);text-decoration:none;">Multi-CLI Support</a></li>
+        <li><a href="#which" style="color:var(--dim);text-decoration:none;">Which Should You Choose?</a></li>
+        <li><a href="#migration" style="color:var(--dim);text-decoration:none;">Migrating Between Them</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <figure class="vx" data-scene="phone" data-topic="default" data-label="Swipe the card right to approve, left for later." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/phone-tall.svg?v=20261226"><img src="/ix/art/phone-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Three workers run while one waits. Its question shows as a card on a phone, and the answer sets the worker going again."></picture></div><figcaption>Swipe the card right to approve, left for later.</figcaption></figure>
+    <h2 id="tldr">TL;DR</h2>
+    <p>Both amux and dmux solve the same problem &mdash; running multiple AI coding agents in parallel without them stepping on each other &mdash; but they take very different approaches.</p>
+    <ul>
+      <li><strong>dmux</strong> is a <em>worktree manager</em>. It automates <code>git worktree</code> creation and gives each agent a clean isolated branch with minimal config. Terminal-first, multi-CLI (Claude, Codex, Gemini, Aider), interactive use case.</li>
+      <li><strong>amux</strong> is an <em>orchestration platform</em>. It adds a web dashboard, mobile PWA, usage-limit and reboot recovery, kanban task board, token cost tracking, and a REST API. Built for unattended fleets you can monitor from anywhere.</li>
+    </ul>
+    <p><strong>Pick dmux</strong> if you want fast, frictionless worktree spin-up at your desk and you mix multiple AI CLIs.<br>
+    <strong>Pick amux</strong> if you want to run agents while you're away (overnight, in meetings, on your phone), need spend visibility, or want a REST API for custom automation.</p>
+
+    <h2 id="what">What Each Tool Is</h2>
+
+    <h3>dmux</h3>
+    <p>dmux is an open-source CLI that spawns parallel AI coding sessions, each in its own git worktree. Its core insight is that <code>git worktree</code> + tmux + a CLI agent is enough to parallelize coding work &mdash; you just need a tool that automates the boilerplate.</p>
+    <p>Key features:</p>
+    <ul>
+      <li>One command creates a worktree, branch, and tmux pane running your AI CLI of choice</li>
+      <li>Built-in support for Claude Code, Codex CLI, Gemini CLI, and Aider</li>
+      <li>Clean merge tooling that diffs each worktree against main</li>
+      <li>Lightweight: a Node CLI with no server, no web UI, no daemon</li>
+    </ul>
+    <p>If you've ever wanted "<code>tmux new-window</code> but it also makes a git worktree and starts Claude Code in it," dmux is that tool.</p>
+
+    <h3>amux</h3>
+    <p>amux is a self-hosted orchestration platform built around <code>amux-server-rs</code> &mdash; a single Rust binary that runs a local HTTPS server, manages tmux sessions, and serves a web dashboard. It treats parallel agents as a fleet that needs to be observed, recovered, and coordinated.</p>
+    <p>Key features:</p>
+    <ul>
+      <li>Web dashboard at <code>https://localhost:8824</code> with live status, token spend, and a send bar</li>
+      <li>Mobile PWA for managing the fleet from your phone</li>
+      <li>Recovery: resume after usage limits, bring every worker back after a macOS reboot, detect stalled work and alert you</li>
+      <li>SQLite-backed kanban task board with atomic claiming (no two agents work on the same task)</li>
+      <li>Per-session token and cost tracking</li>
+      <li>Full REST API for custom automation, scheduling, and integration</li>
+      <li>Inter-session messaging so agents can delegate work to each other</li>
+      <li>Notes, CRM, and calendar primitives for solo developer workflows</li>
+    </ul>
+    <p>If dmux is "tmux + worktrees with a nice CLI," amux is "a full developer cockpit where parallel agents are first-class citizens."</p>
+
+    <h2 id="matrix">Feature Matrix</h2>
+
+    <table style="width:100%;border-collapse:collapse;font-size:0.88rem;margin:1.5rem 0;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border);">
+          <th style="text-align:left;padding:0.6rem;">Feature</th>
+          <th style="text-align:left;padding:0.6rem;">amux</th>
+          <th style="text-align:left;padding:0.6rem;">dmux</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Parallel AI agent sessions</td>
+          <td style="padding:0.6rem;color:var(--green);">Yes</td>
+          <td style="padding:0.6rem;color:var(--green);">Yes</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Automatic git worktree creation</td>
+          <td style="padding:0.6rem;">Manual or scripted</td>
+          <td style="padding:0.6rem;color:var(--green);">Built-in, one command</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Web dashboard</td>
+          <td style="padding:0.6rem;color:var(--green);">Yes (https://localhost:8824)</td>
+          <td style="padding:0.6rem;">No (terminal only)</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Mobile PWA</td>
+          <td style="padding:0.6rem;color:var(--green);">Yes</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Recovery</td>
+          <td style="padding:0.6rem;color:var(--green);">Usage-limit resume, macOS reboot recovery, stall alerts</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Token / cost tracking</td>
+          <td style="padding:0.6rem;color:var(--green);">Per-session and cumulative</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Kanban task board</td>
+          <td style="padding:0.6rem;color:var(--green);">SQLite-backed, atomic claiming</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">REST API</td>
+          <td style="padding:0.6rem;color:var(--green);">Full API for sessions, board, notes, browser, email</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Inter-session messaging</td>
+          <td style="padding:0.6rem;color:var(--green);">Send messages between agents</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Multi-CLI support out of the box</td>
+          <td style="padding:0.6rem;">Claude Code first-class; others run as raw panes</td>
+          <td style="padding:0.6rem;color:var(--green);">Claude, Codex, Gemini, Aider</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Worktree merge tooling</td>
+          <td style="padding:0.6rem;">Standard git workflow</td>
+          <td style="padding:0.6rem;color:var(--green);">Built-in diff &amp; merge UI</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Remote access</td>
+          <td style="padding:0.6rem;color:var(--green);">Web dashboard + Tailscale</td>
+          <td style="padding:0.6rem;">SSH + tmux attach</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Notes / CRM / calendar primitives</td>
+          <td style="padding:0.6rem;color:var(--green);">Yes</td>
+          <td style="padding:0.6rem;">No (out of scope)</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Cron / scheduled triggers</td>
+          <td style="padding:0.6rem;color:var(--green);">Built-in</td>
+          <td style="padding:0.6rem;">No</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Implementation</td>
+          <td style="padding:0.6rem;">Single Rust binary + tmux</td>
+          <td style="padding:0.6rem;">Node/TypeScript CLI</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Runtime dependencies</td>
+          <td style="padding:0.6rem;">None (single Rust binary)</td>
+          <td style="padding:0.6rem;">Node.js, tmux, git</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">Cloud deployment</td>
+          <td style="padding:0.6rem;color:var(--green);">Single-file VM deploy with Terraform</td>
+          <td style="padding:0.6rem;">DIY</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.6rem;">License</td>
+          <td style="padding:0.6rem;color:var(--green);">MIT + Commons Clause</td>
+          <td style="padding:0.6rem;color:var(--green);">MIT</td>
+        </tr>
+        <tr>
+          <td style="padding:0.6rem;">Best for</td>
+          <td style="padding:0.6rem;">Unattended fleets, mobile monitoring, custom automation</td>
+          <td style="padding:0.6rem;">Interactive parallel sessions, multi-CLI workflows</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 id="architecture">Architecture Differences</h2>
+    <p>The two tools sit at different points on the same stack. dmux is a thin layer above git and tmux. amux is a full server with persistent state.</p>
+
+    <h3>dmux architecture</h3>
+    <pre><code>┌──────────────────────────────────────────────┐
+│  dmux CLI                                    │
+│  (one-shot commands, no daemon)              │
+└──────────────────────────────────────────────┘
+              │
+              ▼
+┌──────────────┐   ┌──────────────┐   ┌──────────────┐
+│ git worktree │ + │     tmux     │ + │  AI CLI of   │
+│              │   │   session    │   │   choice     │
+└──────────────┘   └──────────────┘   └──────────────┘</code></pre>
+    <p>dmux is stateless. Each invocation does one thing: create a worktree, list worktrees, merge a worktree, etc. Once a session is started, dmux is out of the loop &mdash; you interact with the agent through the tmux pane directly.</p>
+
+    <h3>amux architecture</h3>
+    <pre><code>┌──────────────────────────────────────────────────────────┐
+│           amux-server-rs (long-running)                  │
+│                                                          │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌─────────┐ │
+│  │ Web UI   │  │ REST API │  │ Monitor  │  │  Board  │ │
+│  └──────────┘  └──────────┘  └──────────┘  └─────────┘ │
+│                                                          │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌─────────┐ │
+│  │  Notes   │  │   CRM    │  │  Tokens  │  │  Cron   │ │
+│  └──────────┘  └──────────┘  └──────────┘  └─────────┘ │
+└──────────────────────────────────────────────────────────┘
+                          │
+                          ▼
+        ┌────────┐  ┌────────┐  ┌────────┐
+        │ tmux 1 │  │ tmux 2 │  │ tmux N │
+        │ Claude │  │ Claude │  │ Claude │
+        └────────┘  └────────┘  └────────┘</code></pre>
+    <p>amux runs as a persistent server. It owns session lifecycle, resumes agents after usage limits, exposes a REST API, and serves a dashboard. The server is the source of truth for everything &mdash; sessions, tasks, costs, notes &mdash; and survives across reboots: launchd or systemd restarts the server process, and on macOS every worker comes back in its own conversation.</p>
+
+    <h3>What this means in practice</h3>
+    <p>dmux's stateless model is simpler. There's no daemon to restart, no port to manage, no database to back up. If you close your terminal, dmux is gone (the tmux sessions keep running, of course).</p>
+    <p>amux's server model is more powerful. The dashboard is always available, stall detection is always running, and you can hit the API from any other process (cron jobs, mobile apps, custom scripts, even other agents). The trade-off: you have one more long-running process to manage.</p>
+
+    <h2 id="workflows">Workflow Comparison</h2>
+    <p>Same task, two tools. Goal: spin up 5 parallel agents, each working on a different test suite expansion task.</p>
+
+    <h3>The dmux way</h3>
+    <pre><code># 5 commands, 5 worktrees, 5 agents
+dmux new add-auth-tests
+dmux new add-api-tests
+dmux new add-payment-tests
+dmux new add-notification-tests
+dmux new add-search-tests
+
+# Each command:
+#   1. Creates a git worktree at ../project-add-auth-tests
+#   2. Creates a branch named add-auth-tests
+#   3. Opens a tmux window with Claude Code running
+#   4. You type your task into Claude Code interactively
+
+# When done, merge:
+dmux merge add-auth-tests</code></pre>
+    <p><strong>Strengths:</strong> Fast, low ceremony, zero config. You're talking to Claude Code in seconds.<br>
+    <strong>Limitations:</strong> You manually type the task into each agent. No central queue. No way to check progress without attaching to each tmux pane.</p>
+
+    <h3>The amux way</h3>
+    <pre><code># Register sessions (one-time)
+for module in auth api payment notification search; do
+  git worktree add ../project-$module -b agent/$module-tests
+  amux register $module --dir ../project-$module --yolo
+done
+
+# Queue tasks on the board
+amux board add "Add auth tests, target 90% coverage" --session auth
+amux board add "Add API tests, target 85% coverage" --session api
+amux board add "Add payment tests, target 90% coverage" --session payment
+amux board add "Add notification tests, target 80% coverage" --session notification
+amux board add "Add search tests, target 85% coverage" --session search
+
+# Launch all sessions
+amux start --all
+
+# Open the dashboard
+amux serve  # → https://localhost:8824
+# Watch all 5 agents simultaneously, see token spend, get phone alerts</code></pre>
+    <p><strong>Strengths:</strong> Tasks are persisted on the board, you can monitor all agents from one dashboard, usage limits pause and resume on their own, stalls raise an alert, you can check progress from your phone.<br>
+    <strong>Limitations:</strong> More setup ceremony than dmux. Need to think about the board, sessions, and alert config.</p>
+
+    <h3>The takeaway</h3>
+    <p>dmux optimizes for <em>time-to-first-agent</em>. amux optimizes for <em>time-to-fleet-visibility</em>. If your sessions are short and interactive, dmux wins on friction. If your sessions run for hours and you want to walk away, amux wins on observability.</p>
+
+    <h2 id="dashboards">Dashboards &amp; Remote Access</h2>
+    <p>This is the biggest functional gap.</p>
+    <p><strong>dmux has no dashboard.</strong> You manage agents via tmux, the dmux CLI, and your terminal. To check progress, you attach to a tmux session and look. To check progress remotely, you SSH in and attach. To check progress from your phone &mdash; you don't.</p>
+    <p><strong>amux has a full web dashboard.</strong> Open <code>https://localhost:8824</code> in any browser and see:</p>
+    <ul>
+      <li>All sessions with live status (running, idle, crashed, stuck)</li>
+      <li>Per-session token spend and cumulative cost</li>
+      <li>Last N lines of output from every agent, scrollable</li>
+      <li>A send bar to type messages directly into any agent</li>
+      <li>The kanban board with drag-and-drop task management</li>
+    </ul>
+    <p>The dashboard works as a PWA on your phone, so you can install it like a native app. With Tailscale, you can access your home or office amux instance from anywhere on the internet without exposing ports. See the <a href="/guides/mobile-management-pwa/">Mobile Management PWA guide</a> and <a href="/guides/remote-access-tailscale/">Remote Access with Tailscale guide</a>.</p>
+    <p>If you ever want to start an agent before bed and check on it from your phone in the morning, amux is the only one of the two that can do this.</p>
+
+    <h2 id="unattended">Unattended Operation &amp; Recovery</h2>
+    <p>Running agents overnight is the canonical use case for parallel coding tools. Both can do it &mdash; but with very different reliability.</p>
+
+    <h3>dmux: agents run, you hope they don't crash</h3>
+    <p>dmux starts an agent in a tmux pane and walks away. If the agent crashes (segfault, OOM, network blip), the tmux pane shows the error and the agent is dead until you manually restart it. If the agent hits its context limit and freezes, dmux doesn't notice. If an agent gets stuck in a loop, dmux doesn't notice.</p>
+    <p>This is fine for a 30-minute interactive sprint. It is not fine for a 6-hour overnight run.</p>
+
+    <h3>amux: recovery and stall alerts</h3>
+    <p>amux actively monitors every session and handles these cases:</p>
+    <ul>
+      <li><strong>Crash:</strong> Process dies &rarr; the amux server does not restart it today; stall detection and owner alerts tell you. An optional macOS script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) restarts crashed Claude Code workers</li>
+      <li><strong>Context overflow:</strong> Claude Code compacts its own context &rarr; amux lets you set the compaction threshold</li>
+      <li><strong>Stuck:</strong> Stalled board work and stuck orchestrators &rarr; surfaced on the dashboard, owner alert sent</li>
+      <li><strong>Permission prompts:</strong> Skipped when the session runs in YOLO mode</li>
+      <li><strong>Usage limits:</strong> Delivery is held and resumes at the provider's reset time</li>
+    </ul>
+    <p>This is what makes overnight runs practical. Without it, a usage limit at 2am stalls the session until you notice. With it, the agent resumes at the provider's reset, and anything that stalls for another reason reaches you as an alert. See the <a href="/guides/self-healing-configuration/">Recovery and restarts guide</a> and <a href="/guides/ai-coding-agents-overnight/">Running AI Coding Agents Overnight guide</a> for details.</p>
+
+    <h2 id="multi-cli">Multi-CLI Support</h2>
+    <p>This is dmux's biggest strength.</p>
+    <p>dmux ships with first-class support for Claude Code, Codex CLI, Gemini CLI, and Aider. You pick the agent type when you create a session, and dmux knows how to start each one. This is genuinely useful if you're comparing models on the same task or running a mixed fleet to leverage each model's strengths.</p>
+    <p>amux is Claude Code-first. The session manager, status detection, and token tracking are all designed around Claude Code's CLI. You <em>can</em> register a session running Codex CLI or Gemini CLI &mdash; each session is just a tmux pane running an arbitrary command &mdash; but you'll lose the smart status detection (which keys off Claude Code's specific output patterns) and token tracking (which parses Claude's spend output).</p>
+    <p>If you're a multi-model shop, dmux is the better fit. If you're 95%+ on Claude Code, amux's deep integration is more valuable than multi-CLI breadth.</p>
+
+    <h2 id="which">Which Should You Choose?</h2>
+
+    <h3>Choose dmux if...</h3>
+    <ul>
+      <li>You work interactively at your desk and don't need remote monitoring</li>
+      <li>You use multiple AI CLIs (Claude, Codex, Gemini, Aider) and want first-class support for all of them</li>
+      <li>You want zero-ceremony worktree spin-up &mdash; one command, agent running</li>
+      <li>You don't need a task board, dashboard, or REST API</li>
+      <li>You prefer tools that are "just CLIs" with no daemons, servers, or persistent state</li>
+      <li>Your sessions are short (under an hour) and you'll be there to handle failures yourself</li>
+    </ul>
+
+    <h3>Choose amux if...</h3>
+    <ul>
+      <li>You want to run agents unattended &mdash; overnight, while in meetings, while away from your desk</li>
+      <li>You need a web dashboard you can check from any device, including your phone</li>
+      <li>You want agents that resume after usage limits and reboots, with alerts when a session stalls</li>
+      <li>You need token spend visibility per session</li>
+      <li>You want a kanban task board with atomic task claiming so agents don't duplicate work</li>
+      <li>You're building custom automation that needs a REST API (cron jobs, scripts, integrations)</li>
+      <li>You're running 10+ agents and need fleet-level observability</li>
+      <li>You want a single-binary deployment that's easy to audit and easy to deploy to a cloud VM</li>
+      <li>You're 95%+ on Claude Code and want deep, model-aware integration</li>
+    </ul>
+
+    <h3>The honest summary</h3>
+    <p>If your mental model is "I want to run a bunch of agents in worktrees right now and merge them later," <strong>dmux is the right tool</strong>. It does that one thing extremely well with very little ceremony.</p>
+    <p>If your mental model is "I want to run a fleet of agents that I can monitor from anywhere, that resumes after usage limits and tells me when something stalls, and that I can build custom automation around," <strong>amux is the right tool</strong>. It's a bigger surface area but it's solving a bigger problem.</p>
+    <p>Neither tool is wrong. They're optimized for different points on the interactive &harr; unattended spectrum.</p>
+
+    <h2 id="migration">Migrating Between Them</h2>
+
+    <h3>From dmux to amux</h3>
+    <p>If you already have dmux worktrees, you don't need to recreate them. amux can register an existing directory as a session:</p>
+    <pre><code># Your existing dmux worktrees are at ../project-add-auth-tests, etc.
+# Register each as an amux session
+for wt in ../project-add-*; do
+  name=$(basename $wt | sed 's/project-//')
+  amux register $name --dir $wt --yolo
+done
+
+# Start the amux server and dashboard
+amux serve
+
+# Now you can monitor your existing worktrees from the dashboard
+# without losing any state</code></pre>
+    <p>Your git history, branches, and uncommitted work are untouched. amux just adds a monitoring and recovery layer on top.</p>
+
+    <h3>From amux to dmux</h3>
+    <p>The reverse is also straightforward. amux's worktrees are standard git worktrees, so dmux can find and manage them. You'll lose the dashboard, stall alerts, board, and token tracking &mdash; but the underlying git state is unchanged.</p>
+
+    <h2 id="faq">Frequently Asked Questions</h2>
+
+    <h3>What is the main difference between amux and dmux?</h3>
+    <p>dmux is a worktree manager &mdash; it automates git worktree creation and lets you run multiple AI CLIs side by side. amux is a full orchestration platform &mdash; it adds a web dashboard, mobile PWA, usage-limit and reboot recovery, kanban task board, token cost tracking, and a REST API on top of the same parallel-agent pattern.</p>
+
+    <h3>Should I use amux or dmux?</h3>
+    <p>Use dmux for fast interactive worktree management at your desk, especially if you mix multiple AI CLIs. Use amux when you need unattended operation, remote monitoring, usage-limit and reboot recovery, cost tracking, or a REST API.</p>
+
+    <h3>Can I use amux and dmux together?</h3>
+    <p>Technically yes &mdash; they don't conflict at the OS level &mdash; but most people pick one. amux can register existing dmux worktrees as sessions if you want to migrate.</p>
+
+    <h3>Does dmux have a web dashboard?</h3>
+    <p>No. dmux is terminal-only. amux provides a full web dashboard at <code>https://localhost:8824</code> with mobile PWA support.</p>
+
+    <h3>Does amux support Codex CLI and Gemini CLI like dmux does?</h3>
+    <p>Yes. amux runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed local models side by side, and you can switch a worker's model or provider while it runs. dmux also supports several CLIs out of the box.</p>
+
+    <h3>Is dmux open source?</h3>
+    <p>Yes, dmux is MIT licensed. amux is MIT + Commons Clause: free to use, modify and self-host, but you cannot sell amux itself. amux is a single Rust binary. dmux is a Node/TypeScript CLI.</p>
+
+    <h3>Which is more reliable for overnight runs?</h3>
+    <p>amux, by a wide margin. It holds delivery through usage limits and resumes at the provider's reset, brings every worker back after a macOS reboot, and alerts you when a session stalls. Restarting a crashed agent process is not built into the amux server today; an optional macOS script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) restarts crashed Claude Code workers. dmux has none of this &mdash; if an agent dies overnight, nobody is told until you look.</p>
+
+    <h3>Which has better cost tracking?</h3>
+    <p>amux. It tracks token spend per session and shows cumulative cost on the dashboard. dmux has no cost tracking layer; you'd need to check Claude's billing dashboard separately.</p>
+
+    <h3>Are there other parallel AI agent tools I should consider?</h3>
+    <p>Yes &mdash; the category is growing. Look at <a href="/compare/amux-vs-claude-code-agent-teams/">Claude Code Agent Teams</a> (Anthropic's built-in feature), cmux (native macOS), NTM (lightweight TUI), and the broader <a href="/compare/">comparison index</a>. The <a href="/guides/agentmaxxing/">agentmaxxing guide</a> includes a feature matrix across all of them.</p>
+
+    <div class="cta-box" style="margin-top:3rem;"><h3>Try amux</h3><p>Run dozens of Claude Code agents in parallel with usage-limit and reboot recovery, mobile monitoring, and token tracking. One Rust binary. Free to self-host.</p><pre><code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject
+amux serve  # → https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-dmux">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-dmux#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers --></div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

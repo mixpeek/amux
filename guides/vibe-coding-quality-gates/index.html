@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>AI Agent Quality Gates: From Vibe Coding to Production-Ready Code</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="How to build a multi-agent validation pipeline that catches the bugs vibe coding creates. Quality gates, automated review chains, test generation, and security scanning — with real metrics on AI-generated code defect rates.">
+  <meta name="keywords" content="vibe coding quality, AI code quality gates, AI generated code review, vibe coding to production, AI agent code review pipeline, AI code validation, vibe coding guardrails, AI coding defect rate, multi-agent code review, automated code quality pipeline, AI code testing, vibe coding enterprise">
+  <link rel="canonical" href="https://amux.io/guides/vibe-coding-quality-gates/">
+  <meta property="og:title" content="AI Agent Quality Gates: From Vibe Coding to Production-Ready Code">
+  <meta property="og:description" content="The multi-agent validation pipeline that catches the bugs vibe coding creates. Quality gates, review chains, test generation, and real defect rate data.">
+  <meta property="og:url" content="https://amux.io/guides/vibe-coding-quality-gates/">
+  <meta property="og:image" content="https://amux.io/og/guides-vibe-coding-quality-gates.jpg">
+  <meta property="og:image:alt" content="AI Agent Quality Gates: From Vibe Coding to Production-Ready Code">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AI Agent Quality Gates: From Vibe Coding to Production-Ready Code">
+  <meta name="twitter:description" content="Build a multi-agent validation pipeline that catches what vibe coding misses. Real data on AI code defect rates and how to fix them.">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"AI Agent Quality Gates: From Vibe Coding to Production-Ready Code","description":"How to build a multi-agent validation pipeline that catches the bugs vibe coding creates. Quality gates, automated review chains, test generation, and security scanning.","datePublished":"2026-04-22","dateModified":"2026-04-22","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","logo":{"@type":"ImageObject","url":"https://amux.io/icon-512.png"}},"image":"https://amux.io/og/guides-vibe-coding-quality-gates.jpg","mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/guides/vibe-coding-quality-gates/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Vibe Coding Quality Gates","item":"https://amux.io/guides/vibe-coding-quality-gates/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is vibe coding and why does it need quality gates?","acceptedAnswer":{"@type":"Answer","text":"Vibe coding is the practice of describing what you want in natural language and letting an AI agent write the code. It's fast — enterprise adoption grew 340% in 2026 — but studies show AI-generated code has 35-40% higher defect rates than human-written code. Quality gates are automated validation steps that catch these defects before they reach production: code review, test generation, security scanning, and integration testing."}},{"@type":"Question","name":"How many quality gate agents do I need?","acceptedAnswer":{"@type":"Answer","text":"A minimal pipeline uses three agents: one writes code, one reviews it, and one generates tests. A production pipeline adds a fourth for security scanning. You can run all four in parallel using an orchestrator like amux — the review agent peeks at the implementation agent's output, the test agent watches for new code, and the security agent runs scans concurrently."}},{"@type":"Question","name":"Does AI reviewing AI-generated code actually work?","acceptedAnswer":{"@type":"Answer","text":"Yes, but with caveats. Single-model self-review suffers from sycophancy — the reviewer tends to approve code from the same model family. Cross-model review (e.g., Claude writes, GPT reviews) eliminates this bias. Studies show cross-model review catches 60-70% of the defects that self-review misses. The key is using different model families for writing and reviewing."}},{"@type":"Question","name":"What's the safe threshold for AI-generated code in a codebase?","acceptedAnswer":{"@type":"Answer","text":"Research from 2026 suggests 25-40% AI-generated code is the sweet spot for productivity gains without quality degradation. Above 50%, defect rates increase sharply and teams need aggressive quality gates. Above 70%, incident rates can increase by 30% or more. The threshold is higher if you have strong automated testing and review pipelines in place."}},{"@type":"Question","name":"How much does a quality gate pipeline cost to run?","acceptedAnswer":{"@type":"Answer","text":"With Claude Code Max subscription ($100-200/mo), the marginal cost of review and test agents is zero beyond the subscription. With API keys, expect 15-30% overhead on top of your implementation costs — a review agent uses roughly 20% of the tokens the implementation agent uses, and test generation uses about 10%. The cost of catching a bug in development vs. production makes this a 10-50x ROI."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-vibe-coding-quality-gates.jpg">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/hours-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Vibe Coding Quality Gates</span></div>
+    <h1>AI Agent Quality Gates: From Vibe Coding to Production-Ready Code</h1>
+<p class="subtitle">Vibe coding is fast. It's also how you ship 40% more bugs. Here's the multi-agent pipeline that catches them.</p>
+
+<p>Vibe coding — describing what you want and letting AI write the code — went from curiosity to mainstream in 2026. Enterprise adoption grew 340%. MIT Technology Review named it a breakthrough technology. AI now generates over 40% of code at companies that adopt it.</p>
+
+<p>The problem: that code has a <strong>35-40% higher defect rate</strong> than human-written code. Teams that vibe-code without guardrails see incident rates climb 23-30% within six months. The perception gap is staggering — developers <em>feel</em> 20% more productive while measurably producing 19% more defects.</p>
+
+<p>The solution isn't to stop using AI. It's to use <em>more</em> AI — specifically, a multi-agent validation pipeline where separate agents review, test, and scan the code that your implementation agents write. One agent writes. Others verify. Nobody ships unchecked code.</p>
+
+    <figure class="vx" data-scene="relay" data-topic="review" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
+<h2>The quality problem with AI-generated code</h2>
+
+<p>Before building the pipeline, understand what goes wrong:</p>
+
+<table class="data-table">
+<thead><tr><th>Defect category</th><th>Frequency in AI code</th><th>Why AI gets it wrong</th></tr></thead>
+<tbody>
+<tr><td><strong>Subtle logic errors</strong></td><td>Most common</td><td>Code looks correct, passes basic tests, fails on edge cases the model didn't consider</td></tr>
+<tr><td><strong>Security vulnerabilities</strong></td><td>High</td><td>Models reproduce patterns from training data, including insecure ones (SQL injection, XSS, hardcoded secrets)</td></tr>
+<tr><td><strong>Dependency issues</strong></td><td>Moderate</td><td>Models suggest deprecated APIs, hallucinate package names, or pin outdated versions</td></tr>
+<tr><td><strong>Performance regressions</strong></td><td>Moderate</td><td>Models optimize for readability over performance — N+1 queries, unnecessary allocations, blocking I/O</td></tr>
+<tr><td><strong>Integration failures</strong></td><td>Moderate</td><td>Code works in isolation but breaks when combined with existing code — wrong assumptions about state, types, or contracts</td></tr>
+<tr><td><strong>Test gaps</strong></td><td>Very high</td><td>QA is the most consistently skipped step — models write features, not comprehensive test suites</td></tr>
+</tbody>
+</table>
+
+<p>The core issue: <strong>AI agents optimize for making code that compiles and looks right</strong>, not code that survives production. A human developer's experience-driven skepticism ("this feels wrong") doesn't exist in the model. You have to replace it with automated checks.</p>
+
+<h2>The four-agent validation pipeline</h2>
+
+<p>A production-quality vibe coding pipeline uses four specialized agents, each with a specific job:</p>
+
+<div style="overflow-x:auto;">
+<pre><code>┌─────────────────────────────────────────────────────────────────┐
+│                    Orchestrator (amux)                          │
+│                                                                 │
+│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐      │
+│  │ Agent 1       │    │ Agent 2       │    │ Agent 3       │      │
+│  │ IMPLEMENT     │───→│ REVIEW        │    │ TEST          │      │
+│  │               │    │               │    │               │      │
+│  │ Writes code   │    │ Reviews diffs │    │ Generates     │      │
+│  │ from specs    │    │ cross-model   │    │ test cases    │      │
+│  └──────────────┘    └──────────────┘    └──────────────┘      │
+│                             │                    │              │
+│                             ▼                    ▼              │
+│                      ┌──────────────┐                          │
+│                      │ Agent 4       │                          │
+│                      │ SECURITY      │                          │
+│                      │               │                          │
+│                      │ Scans for     │                          │
+│                      │ vulnerabilities│                          │
+│                      └──────────────┘                          │
+│                             │                                   │
+│                             ▼                                   │
+│                    ┌─────────────────┐                          │
+│                    │ Quality verdict │                          │
+│                    │ PASS / FAIL     │                          │
+│                    └─────────────────┘                          │
+└─────────────────────────────────────────────────────────────────┘</code></pre>
+</div>
+
+<h3>Agent 1: The implementer</h3>
+
+<p>This is your standard vibe coding agent. It reads a spec or natural language description and writes the code. The only difference from unguarded vibe coding: it doesn't merge directly. It pushes to a feature branch and creates a board task for review.</p>
+
+<pre><code># Implementer's CLAUDE.md instructions
+# "You are an implementation agent. For each task:
+# 1. Read the spec from the board task description
+# 2. Create a feature branch: git checkout -b feat/TASK-ID
+# 3. Implement the feature
+# 4. Run the existing test suite — fix any regressions
+# 5. Push the branch and create a board task for review:
+#    curl -sk -X POST -H 'Content-Type: application/json' \
+#      -d '{"title":"Review: TASK-TITLE","desc":"Branch: feat/TASK-ID","status":"todo","session":"reviewer"}' \
+#      $AMUX_URL/api/board"</code></pre>
+
+<p>The implementer's job is to write code that passes the existing test suite. It does <strong>not</strong> verify its own work beyond that — that's what the other agents are for.</p>
+
+<h3>Agent 2: The reviewer</h3>
+
+<p>The reviewer is the most important quality gate. It reads the diff on the feature branch and looks for the defects AI implementations are prone to.</p>
+
+<pre><code># Reviewer's CLAUDE.md instructions
+# "You are a code review agent. For each review task:
+# 1. Check out the feature branch
+# 2. Run git diff main...HEAD to see all changes
+# 3. Review for:
+#    - Logic errors (off-by-one, null handling, race conditions)
+#    - Integration issues (does it match existing patterns/contracts?)
+#    - Performance (N+1 queries, unnecessary allocations, blocking I/O)
+#    - Error handling (are failures handled, not swallowed?)
+#    - API contract violations (does the interface match what callers expect?)
+# 4. Post findings to the board task description
+# 5. If PASS: move task to done, notify implementer
+# 6. If FAIL: move task back to todo for implementer, include specific fix instructions"</code></pre>
+
+<h4>The cross-model review pattern</h4>
+
+<p>Single-model self-review has a <strong>sycophancy problem</strong>: a Claude agent reviewing Claude-generated code tends to approve it. The model's biases align — if Claude thinks a pattern is correct when writing, it thinks it's correct when reviewing.</p>
+
+<p>Cross-model review eliminates this. Use a different model family for the reviewer:</p>
+
+<table class="data-table">
+<thead><tr><th>Implementation model</th><th>Review model</th><th>Why it works</th></tr></thead>
+<tbody>
+<tr><td>Claude (Opus/Sonnet)</td><td>GPT-4o / Codex</td><td>Different training data, different blind spots</td></tr>
+<tr><td>GPT-4o / Codex</td><td>Claude (Opus/Sonnet)</td><td>Claude catches GPT's verbosity and over-engineering</td></tr>
+<tr><td>Claude Opus</td><td>Claude Sonnet</td><td>Same family but Sonnet is more conservative — catches Opus's creative overreach</td></tr>
+</tbody>
+</table>
+
+<p>Studies show cross-model review catches <strong>60-70% of the defects</strong> that self-review misses. It's the single highest-impact quality gate you can add.</p>
+
+<p>In amux, you can configure different sessions with different models. The reviewer session runs with a different model than the implementer, and they coordinate through the shared board.</p>
+
+<h3>Agent 3: The test generator</h3>
+
+<p>AI-generated code's biggest weakness is <strong>missing tests</strong>. The implementation agent writes code that works for the happy path. The test agent writes code that breaks it.</p>
+
+<pre><code># Test generator's CLAUDE.md instructions
+# "You are a test generation agent. For each new feature branch:
+# 1. Read the implementation diff
+# 2. Generate tests that cover:
+#    - Happy path (does the feature work as described?)
+#    - Edge cases (empty inputs, large inputs, concurrent access)
+#    - Error paths (what happens when dependencies fail?)
+#    - Regression tests (does existing functionality still work?)
+#    - Boundary conditions (off-by-one, integer overflow, Unicode)
+# 3. Run all tests — new and existing
+# 4. If any test fails, create a board task for the implementer
+#    with the failing test as evidence
+# 5. Target: minimum 80% branch coverage on new code"</code></pre>
+
+<p>The test agent has a <strong>different incentive</strong> than the implementation agent. The implementer wants the code to work. The test agent wants to find cases where it doesn't. This adversarial dynamic is what makes multi-agent validation effective.</p>
+
+<h4>Characterization tests for existing code</h4>
+
+<p>When modifying existing code (refactoring, adding features to legacy modules), the test agent should generate <strong>characterization tests first</strong> — tests that document what the code currently does, before any changes. This catches unintended behavioral changes that look correct to the implementation agent but break downstream consumers.</p>
+
+<pre><code># Before refactoring: generate characterization tests
+# "Before ANY code changes, write tests that capture the current behavior
+# of every public function being modified. These tests must pass before
+# AND after the refactor. If a characterization test breaks after the
+# change, the refactor changed observable behavior — flag it."</code></pre>
+
+<h3>Agent 4: The security scanner</h3>
+
+<p>AI models reproduce insecure patterns from training data. The security agent runs focused scans on every feature branch.</p>
+
+<pre><code># Security scanner's CLAUDE.md instructions
+# "You are a security scanning agent. For each feature branch:
+# 1. Read the diff for security-relevant changes
+# 2. Check for OWASP Top 10 vulnerabilities:
+#    - SQL injection (parameterized queries? ORM usage?)
+#    - XSS (output encoding? CSP headers?)
+#    - SSRF (URL validation? allowlists?)
+#    - Injection (command injection, template injection, LDAP injection)
+#    - Broken authentication (session handling, token storage)
+#    - Sensitive data exposure (hardcoded secrets, logging PII)
+# 3. Run static analysis tools if available (semgrep, bandit, eslint-security)
+# 4. Check dependency versions against known CVE databases
+# 5. Report findings with severity (critical/high/medium/low)
+# 6. Block merge on critical or high findings"</code></pre>
+
+<p>The security agent runs <strong>in parallel</strong> with the review and test agents. It doesn't wait for them to finish — all three validate concurrently, and the feature only merges when all three pass.</p>
+
+<h2>Orchestrating the pipeline with amux</h2>
+
+<p>Here's how the four agents coordinate using amux's board and messaging:</p>
+
+<pre><code># 1. Create the implementation task
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Implement user settings page","desc":"Spec: ...","status":"todo","session":"implementer"}' \
+  $AMUX_URL/api/board
+
+# 2. Implementer claims and works on it
+# (implementer agent picks up the task, writes code, pushes branch)
+
+# 3. Implementer creates review/test/security tasks in parallel
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Review: user settings page","desc":"Branch: feat/user-settings","status":"todo","session":"reviewer"}' \
+  $AMUX_URL/api/board
+
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Test: user settings page","desc":"Branch: feat/user-settings","status":"todo","session":"tester"}' \
+  $AMUX_URL/api/board
+
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Security scan: user settings page","desc":"Branch: feat/user-settings","status":"todo","session":"security"}' \
+  $AMUX_URL/api/board
+
+# 4. All three gate agents work in parallel
+# Each posts findings to its board task description
+# Each moves its task to "done" when complete
+
+# 5. Merge gate: check all three passed
+# A triage agent or CI job checks that all gate tasks are "done" with PASS verdict
+# Only then: merge the feature branch</code></pre>
+
+<h3>The triage agent (optional but recommended)</h3>
+
+<p>For larger teams, add a fifth agent that monitors the pipeline:</p>
+
+<pre><code># Triage agent's CLAUDE.md instructions
+# "You are a triage agent. Every 5 minutes:
+# 1. Check the board for completed review/test/security tasks
+# 2. For each feature with ALL THREE gates passed:
+#    - Merge the feature branch to main
+#    - Move the original implementation task to 'done'
+#    - Notify the implementer: 'Feature merged — all gates passed'
+# 3. For features with ANY gate failed:
+#    - Move the implementation task back to 'todo'
+#    - Send the implementer a message with combined feedback
+#    - Include specific fix instructions from the failing gate
+# 4. For gates stuck in 'doing' for >30 minutes:
+#    - Peek at the agent's output
+#    - If stuck, restart the gate task"</code></pre>
+
+<h2>The safe AI code threshold</h2>
+
+<p>Research from early 2026 identified a tipping point for AI-generated code quality:</p>
+
+<table class="data-table">
+<thead><tr><th>AI code share</th><th>Quality impact</th><th>Recommended gates</th></tr></thead>
+<tbody>
+<tr><td><strong>&lt; 25%</strong></td><td>Minimal risk — human review catches most issues</td><td>Standard PR review (manual or agent-assisted)</td></tr>
+<tr><td><strong>25-40%</strong></td><td>Sweet spot — productivity gains without quality degradation</td><td>Automated review + test generation</td></tr>
+<tr><td><strong>40-50%</strong></td><td>Elevated risk — defect rates start climbing</td><td>Full four-agent pipeline recommended</td></tr>
+<tr><td><strong>50-70%</strong></td><td>High risk — 23% more incidents, 30% higher failure rates</td><td>Four-agent pipeline required + human spot-checks</td></tr>
+<tr><td><strong>&gt; 70%</strong></td><td>Danger zone — quality degrades rapidly</td><td>All gates + mandatory human review on critical paths</td></tr>
+</tbody>
+</table>
+
+<p>The threshold is <strong>higher with quality gates</strong>. A team running the four-agent pipeline can safely push to 60-70% AI-generated code because defects are caught before merge. Without gates, the safe ceiling drops to 25-40%.</p>
+
+<h2>Measuring your pipeline's effectiveness</h2>
+
+<p>Track these seven metrics to know if your quality gates are working:</p>
+
+<table class="data-table">
+<thead><tr><th>Metric</th><th>What it measures</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td><strong>Gate catch rate</strong></td><td>% of AI implementations rejected by at least one gate</td><td>20-40% (lower means your implementer is too conservative; higher means it's too sloppy)</td></tr>
+<tr><td><strong>False positive rate</strong></td><td>% of gate rejections that are wrong</td><td>&lt; 10% (high false positives erode trust in the pipeline)</td></tr>
+<tr><td><strong>Escape rate</strong></td><td>Defects that pass all gates and reach production</td><td>&lt; 5% of total defects (the gates should catch 95%+)</td></tr>
+<tr><td><strong>Cycle time</strong></td><td>Time from implementation to merge (including gate checks)</td><td>&lt; 30 min for small features, &lt; 2 hours for large ones</td></tr>
+<tr><td><strong>Rework rate</strong></td><td>% of implementations sent back for fixes</td><td>15-25% (some rework is healthy — zero means gates are too lenient)</td></tr>
+<tr><td><strong>Test coverage delta</strong></td><td>Coverage change per feature</td><td>Positive — every feature should add tests, not reduce coverage</td></tr>
+<tr><td><strong>Security findings/week</strong></td><td>Vulnerabilities caught by the security gate</td><td>Trending down over time (the implementer learns from rejections)</td></tr>
+</tbody>
+</table>
+
+<p>amux's board and session logs give you most of these metrics out of the box. Gate catch rate = rejected tasks / total tasks. Cycle time = time between task creation and merge. Rework rate = tasks moved back to "todo" / total tasks.</p>
+
+<h2>Common pipeline configurations</h2>
+
+<h3>Minimal (3 agents, solo developer)</h3>
+
+<p>For individual developers who vibe-code and want basic quality gates:</p>
+
+<pre><code># Register project with 3 sessions
+amux register myproject --dir ~/Dev/myproject --yolo --sessions 3
+
+# Session 1: implementer (you give it tasks)
+# Session 2: reviewer (watches for new branches, reviews diffs)
+# Session 3: tester (generates tests for new code)
+
+# Cost: $0 additional with Max subscription
+# Quality improvement: ~60% defect reduction</code></pre>
+
+<h3>Standard (5 agents, small team)</h3>
+
+<pre><code># Register with 5 sessions
+amux register myproject --dir ~/Dev/myproject --yolo --sessions 5
+
+# Session 1-2: implementers (work on separate features in parallel)
+# Session 3: reviewer (cross-model, reviews all feature branches)
+# Session 4: tester (generates tests for all new code)
+# Session 5: security scanner (runs on every feature branch)
+
+# Cost: 15-30% token overhead on top of implementation costs
+# Quality improvement: ~80% defect reduction</code></pre>
+
+<h3>Production (8+ agents, team with CI/CD)</h3>
+
+<pre><code># Register with 8 sessions
+amux register myproject --dir ~/Dev/myproject --yolo --sessions 8
+
+# Session 1-4: implementers (parallel feature development)
+# Session 5: reviewer (cross-model, Opus reviews Sonnet implementations)
+# Session 6: tester (generates tests, runs full suite)
+# Session 7: security scanner (OWASP, dependency audit, secrets scan)
+# Session 8: triage agent (monitors pipeline, merges passing features, restarts stuck gates)
+
+# Integrate with CI: gate results post to GitHub PR checks
+# Cost: 20-35% token overhead
+# Quality improvement: ~90% defect reduction</code></pre>
+
+<h2>Anti-patterns to avoid</h2>
+
+<h3>1. Same-model self-review</h3>
+<p><strong>Wrong:</strong> Claude writes the code, Claude reviews the code.</p>
+<p><strong>Right:</strong> Claude writes, GPT reviews — or Opus writes, Sonnet reviews.</p>
+<p>Same-model review has a 40-50% miss rate on subtle logic errors due to shared biases.</p>
+
+<h3>2. Gate-after-merge</h3>
+<p><strong>Wrong:</strong> Merge first, then run quality checks and fix issues.</p>
+<p><strong>Right:</strong> Block merge until all gates pass.</p>
+<p>Post-merge fixes are 3-5x more expensive than pre-merge catches. The whole point of gates is they <em>gate</em>.</p>
+
+<h3>3. Ignoring gate feedback loops</h3>
+<p><strong>Wrong:</strong> Run gates, fix issues, but never update the implementer's instructions.</p>
+<p><strong>Right:</strong> Track recurring rejections and add them to the implementer's CLAUDE.md.</p>
+<p>If the security gate catches the same SQL injection pattern three times, add "always use parameterized queries" to the implementer's instructions. The pipeline should get better over time, not just catch the same bugs repeatedly.</p>
+
+<h3>4. Too many gates</h3>
+<p><strong>Wrong:</strong> Add a gate for every possible concern (performance, accessibility, i18n, documentation, style...).</p>
+<p><strong>Right:</strong> Start with three gates (review, test, security). Add more only when you have data showing a specific defect category is escaping.</p>
+<p>Each gate adds latency and cost. The four-agent pipeline catches 90%+ of defects. Beyond that, you're paying more for diminishing returns.</p>
+
+<h2>From vibe coding to production: the maturity model</h2>
+
+<ol>
+  <li><strong>Level 0: Raw vibe coding.</strong> AI writes code, human glances at it, merge. Fast but dangerous. Defect rate: 35-40% above baseline.</li>
+  <li><strong>Level 1: AI + human review.</strong> AI writes code, human reviews carefully. Catches obvious issues but humans fatigue and miss subtle ones. Defect rate: 15-20% above baseline.</li>
+  <li><strong>Level 2: AI + AI review.</strong> AI writes code, another AI reviews. Cross-model review catches what humans miss. Defect rate: 5-10% above baseline.</li>
+  <li><strong>Level 3: Multi-agent pipeline.</strong> Four agents (implement, review, test, security) with automated gating. Defect rate: at or below baseline.</li>
+  <li><strong>Level 4: Self-improving pipeline.</strong> Gate feedback loops update implementer instructions. Triage agent tracks metrics. Pipeline quality improves automatically over time. Defect rate: decreasing.</li>
+</ol>
+
+<p>Most teams using vibe coding are at Level 0 or 1. The four-agent pipeline gets you to Level 3 in a day. The triage agent and feedback loops push you to Level 4 over weeks.</p>
+
+<div class="cta-box">
+  <h3>Build your quality pipeline with amux</h3>
+  <p>Run implementation, review, test, and security agents in parallel. Coordinate through the shared board. Catch bugs before they ship.</p>
+  <pre><code>git clone https://github.com/mixpeek/amux && cd amux && ./install.sh
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject
+amux serve  # &rarr; https://localhost:8824</code></pre>
+  <div style="display:flex;gap:12px;margin-top:16px;flex-wrap:wrap;">
+    <a class="btn btn-primary" href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">Get iOS App</a>
+    <a class="btn btn-primary" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View on GitHub</a>
+  </div>
+</div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

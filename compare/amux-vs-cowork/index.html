@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs CoWork (cowork.ai) 2026 — Self-Hosted Fleet vs Cloud SaaS Multi-Agent Platform</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs CoWork (cowork.ai) 2026: self-hosted AI agent orchestration vs cloud SaaS multi-agent platform. Compare pricing, control, runtime support, and when to use each.">
+  <meta name="keywords" content="amux vs cowork, cowork.ai alternative, open source cowork alternative, self hosted multi-agent coding platform, cowork ai agent platform, amux cowork comparison 2026">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-cowork/">
+  <meta property="og:title" content="amux vs CoWork (cowork.ai) 2026 — Self-Hosted Fleet vs Cloud SaaS">
+  <meta property="og:description" content="CoWork is a cloud SaaS multi-agent platform. amux is a self-hosted control plane for AI coding agents. Different deployment models for different team priorities.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-cowork/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-cowork.jpg">
+  <meta property="og:image:alt" content="amux vs CoWork (cowork.ai) 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs CoWork","item":"https://amux.io/compare/amux-vs-cowork/"}]}</script>
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs CoWork (cowork.ai) 2026: Self-Hosted AI Agent Fleet vs Cloud SaaS Platform","description":"CoWork (cowork.ai) is a cloud SaaS multi-agent AI platform for business teams. amux is a self-hosted control plane for engineering teams running parallel Claude Code, Codex, and Gemini CLI agents. Here is when to use each.","url":"https://amux.io/compare/amux-vs-cowork/","datePublished":"2026-08-14","dateModified":"2026-08-14","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is amux a CoWork alternative?","acceptedAnswer":{"@type":"Answer","text":"It depends on your use case. CoWork (cowork.ai) is a cloud SaaS platform designed for business teams assigning work to AI agents. amux is a self-hosted, source-available tool designed for engineering teams running parallel Claude Code, Codex CLI, and Gemini CLI agents on their own machines. If you are an engineering team that wants full control over your AI agent runtime, your own API keys, and no SaaS subscription, amux is the direct alternative. If you want a managed cloud platform with a business-oriented UI, CoWork is the intended product."}},{"@type":"Question","name":"Can I use amux instead of CoWork for my engineering team?","acceptedAnswer":{"@type":"Answer","text":"Yes, for coding-focused work. amux gives engineering teams a self-hosted control plane for Claude Code, Codex CLI, and Gemini CLI agents running in parallel on your own machine. You get a shared kanban board with atomic task claiming, usage-limit resume and stall alerts for overnight runs, an iOS app and PWA for mobile monitoring, and full control over which models run on which tasks. There are no per-seat fees and no SaaS subscription: you pay only for the API tokens your agents consume."}},{"@type":"Question","name":"What does amux offer that CoWork does not?","acceptedAnswer":{"@type":"Answer","text":"Several engineering-focused capabilities: (1) multi-runtime support — Claude Code, OpenAI Codex CLI, and Gemini CLI all managed from the same dashboard; (2) self-hosted deployment on your own machine with your own API keys; (3) recovery that holds delivery through usage limits and resumes at the provider's reset, brings every worker back after a macOS reboot, and alerts you when a session stalls; (4) a native iOS app and installable PWA for mobile monitoring; (5) EnvSpec — save your entire AI team configuration as a YAML file and restore it on any machine; (6) named agent groups for organizing large fleets by team or project. amux is licensed MIT + Commons Clause and runs as a single binary with no Docker or containers required."}},{"@type":"Question","name":"Is amux free compared to CoWork?","acceptedAnswer":{"@type":"Answer","text":"amux is free, source-available software (MIT + Commons Clause). You install it on your own machine and pay only for the LLM API tokens your agents consume: Claude API tokens, Codex API tokens, or Gemini API tokens. There is no per-seat fee, no monthly subscription, and no usage cap. CoWork (cowork.ai) is a SaaS product with its own pricing model; check cowork.ai for current plan details."}},{"@type":"Question","name":"Which should I use, amux or CoWork?","acceptedAnswer":{"@type":"Answer","text":"Choose amux if you are an engineering team who wants to run parallel Claude Code, Codex, or Gemini CLI agents on your own machine, keep your data and API keys under your own control, run overnight unattended fleet operations, and avoid a SaaS subscription. Choose CoWork if you want a managed cloud platform with a business-oriented UI, do not want to manage your own server, and your primary use case is assigning tasks to AI agents through a web interface rather than running a parallel coding fleet."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-cowork.jpg">
+  <meta name="twitter:title" content="amux vs CoWork (cowork.ai) 2026 — Self-Hosted Fleet vs Cloud SaaS">
+  <meta name="twitter:description" content="CoWork is a cloud SaaS multi-agent platform. amux is a self-hosted control plane for AI coding agents. Different deployment models for different team priorities.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-2.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs CoWork</span></div>
+
+    <h1>amux vs CoWork (cowork.ai) 2026</h1>
+    <p class="subtitle">Self-hosted, source-available AI agent fleet vs cloud SaaS multi-agent platform. Different deployment models, different teams, different priorities.</p>
+
+    <!-- EXP-007: compare pages GitHub CTA -->
+
+    <section>
+      <p><strong>CoWork (cowork.ai)</strong> is a cloud-hosted SaaS platform that lets teams assign tasks to AI agents through a managed web interface. It is designed for business teams who want AI assistance without managing their own infrastructure. The platform handles the compute, the models, and the UI.</p>
+
+      <p><strong>amux</strong> is a self-hosted control plane for engineering teams who run their own AI coding fleet. It manages parallel Claude Code, Codex CLI, and Gemini CLI sessions on your own machine, coordinates them via a shared kanban board, and keeps them running unattended overnight. Single Rust binary, MIT + Commons Clause, 347 GitHub stars.</p>
+
+      <p>The core distinction is deployment model and audience. CoWork is a managed cloud product built around a business-team workflow. amux is a local-first engineering tool built around a parallel coding-agent workflow. Both serve "teams with AI agents," but they serve different kinds of teams doing different kinds of work.</p>
+    </section>
+
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
+    <section>
+      <h2>Feature comparison</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>amux</th>
+              <th>CoWork (cowork.ai)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Deployment</strong></td>
+              <td>Self-hosted on your machine (macOS, Linux)</td>
+              <td>Cloud SaaS — managed by CoWork</td>
+            </tr>
+            <tr>
+              <td><strong>License</strong></td>
+              <td>Source-available, MIT + Commons Clause, 347 stars</td>
+              <td>No</td>
+            </tr>
+            <tr>
+              <td><strong>Runtime support</strong></td>
+              <td>Claude Code, OpenAI Codex CLI, Gemini CLI</td>
+              <td>Platform-defined (SaaS abstraction)</td>
+            </tr>
+            <tr>
+              <td><strong>API keys</strong></td>
+              <td>Your own keys — full cost control</td>
+              <td>Platform-managed billing</td>
+            </tr>
+            <tr>
+              <td><strong>Parallel agents</strong></td>
+              <td>5-50+ simultaneous sessions</td>
+              <td>Platform-dependent</td>
+            </tr>
+            <tr>
+              <td><strong>Task coordination</strong></td>
+              <td>Shared SQLite kanban board with atomic claiming</td>
+              <td>Web-based task assignment UI</td>
+            </tr>
+            <tr>
+              <td><strong>Overnight operation</strong></td>
+              <td>Built-in: usage-limit resume, macOS reboot recovery, stall alerts</td>
+              <td>Managed by the platform</td>
+            </tr>
+            <tr>
+              <td><strong>Mobile monitoring</strong></td>
+              <td>Native iOS app + installable PWA</td>
+              <td>Web-responsive UI</td>
+            </tr>
+            <tr>
+              <td><strong>Agent groups</strong></td>
+              <td>Named groups with shared memory, env vars, and gates</td>
+              <td>Not a stated feature</td>
+            </tr>
+            <tr>
+              <td><strong>Config as code (EnvSpec)</strong></td>
+              <td>Export/restore full AI team config as YAML</td>
+              <td>Not a stated feature</td>
+            </tr>
+            <tr>
+              <td><strong>Voice orchestration</strong></td>
+              <td>Orchestrate your fleet by voice from the dashboard</td>
+              <td>Not a stated feature</td>
+            </tr>
+            <tr>
+              <td><strong>Setup</strong></td>
+              <td>~30 seconds, single binary, no Docker</td>
+              <td>SaaS sign-up, no local setup needed</td>
+            </tr>
+            <tr>
+              <td><strong>Pricing</strong></td>
+              <td>Free software + your own API tokens only</td>
+              <td>SaaS subscription (check cowork.ai for plans)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Where CoWork is the better fit</h2>
+      <ul>
+        <li><strong>Non-engineering business teams.</strong> If the team assigning work to AI agents is not primarily software engineers, CoWork's business-oriented SaaS UI is designed for that audience. amux is built for developers who are comfortable with the terminal.</li>
+        <li><strong>No infrastructure to manage.</strong> CoWork handles everything server-side. amux requires a machine running macOS or Linux and a few minutes of setup. If your organization has a strong preference for not running local infrastructure, a managed cloud product is a better fit.</li>
+        <li><strong>Integrated billing.</strong> For teams that want one bill covering AI agent compute and platform, a SaaS product simplifies procurement. amux splits costs: the software is free, but you manage your own API token spend.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Where amux is the better fit</h2>
+      <ul>
+        <li><strong>Engineering teams running parallel coding agents.</strong> amux is purpose-built for 5-50 Claude Code, Codex, or Gemini CLI sessions running simultaneously on coding tasks. Atomic task claiming from a shared board means no two agents duplicate work. This is not a typical SaaS-platform use case.</li>
+        <li><strong>Full control over models and API keys.</strong> amux uses your own keys. You choose which model runs on which task, switch providers without a platform migration, and see exact per-session token spend. There is no intermediary markup.</li>
+        <li><strong>Overnight unattended fleet runs.</strong> Usage limits pause delivery and resume at the provider's reset, on macOS every worker comes back in its own conversation after a reboot, and stall alerts tell you when a session stops. Queue 30 tasks before bed and review results in the morning.</li>
+        <li><strong>Data stays on your machine.</strong> amux is local-first. Your code, your prompts, and your agent output never leave your own infrastructure. For teams with data sensitivity requirements, self-hosted beats cloud SaaS.</li>
+        <li><strong>Multi-runtime mixed fleet.</strong> You can run Claude Code for reasoning-heavy tasks, Codex CLI for code-generation tasks, and Gemini CLI for tasks where you want Google's model, all from the same dashboard.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Using amux and CoWork together</h2>
+      <p>These tools address different parts of the organization. A practical split for larger teams:</p>
+
+      <p><strong>Pattern 1: CoWork for business ops, amux for engineering.</strong> Business teams use CoWork to assign AI agents to operational tasks (drafting, research, document processing). Engineering teams use amux to run parallel coding agents on the same codebase. The two fleets work independently without interfering with each other.</p>
+
+      <p><strong>Pattern 2: amux as the engineering backend.</strong> Engineering output (code, tests, documentation) generated by the amux fleet gets reviewed and handed off to the business process managed in CoWork. The amux board tracks what the engineering agents produced; CoWork tracks what happens to it next.</p>
+
+      <p><strong>Pattern 3: EnvSpec bridges environments.</strong> amux's EnvSpec feature lets you export your entire AI team configuration as a YAML file. Teams running the same project across multiple machines or collaborators can share the config file to reproduce the same agent setup everywhere. This is a local-infrastructure answer to the reproducibility problem cloud SaaS handles through shared server state.</p>
+    </section>
+
+    <section>
+      <h2>Cost structure comparison</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Cost element</th>
+              <th>amux</th>
+              <th>CoWork (cowork.ai)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Software license</td>
+              <td>Free (MIT + Commons Clause)</td>
+              <td>SaaS subscription (see cowork.ai pricing)</td>
+            </tr>
+            <tr>
+              <td>LLM API tokens</td>
+              <td>Your own keys — no markup</td>
+              <td>Included in or billed through platform</td>
+            </tr>
+            <tr>
+              <td>Infrastructure</td>
+              <td>Your own machine — no extra cost</td>
+              <td>Hosted by CoWork — included in plan</td>
+            </tr>
+            <tr>
+              <td>Per-seat fee</td>
+              <td>None</td>
+              <td>Check cowork.ai for current plans</td>
+            </tr>
+            <tr>
+              <td>Scaling to 20+ agents</td>
+              <td>No additional cost — add more tmux sessions</td>
+              <td>Depends on platform plan limits</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Frequently asked questions</h2>
+
+      <h3>Is amux a CoWork alternative?</h3>
+      <p>For engineering teams, yes. CoWork is a cloud SaaS platform for business teams assigning work to AI agents. amux is a self-hosted, source-available tool for engineering teams running parallel Claude Code, Codex CLI, and Gemini CLI agents. If you want self-hosted deployment, your own API keys, and a coding-agent-focused workflow, amux is the alternative.</p>
+
+      <h3>Can I use amux instead of CoWork for my engineering team?</h3>
+      <p>Yes. amux gives engineering teams a self-hosted control plane for parallel coding agents. You get a shared kanban board with atomic task claiming, usage-limit resume and stall alerts for overnight runs, an iOS app and PWA for mobile monitoring, named agent groups for fleet organization, and EnvSpec for reproducible team configurations. No per-seat fee, no monthly subscription — you pay only for the API tokens your agents consume.</p>
+
+      <h3>What does amux offer that CoWork does not?</h3>
+      <p>Several engineering-specific capabilities: multi-runtime support (Claude Code + Codex CLI + Gemini CLI from one dashboard), usage-limit resume and stall alerts for overnight unattended fleet operation, EnvSpec for saving and restoring your full AI team config as YAML, named agent groups with shared memory and environment variables, voice orchestration from the dashboard, and a native iOS app for mobile monitoring. amux is also fully self-hosted and source-available, so your code and prompts stay on your machine.</p>
+
+      <h3>Is amux free compared to CoWork?</h3>
+      <p>amux is free, source-available software. You install it on your machine and pay only for the LLM API tokens your agents use. There is no per-seat fee, no monthly subscription, and no platform markup on API calls. CoWork is a SaaS product with its own pricing structure; check cowork.ai for current plan pricing.</p>
+
+      <h3>Which should I use?</h3>
+      <p>Choose amux if you are an engineering team who wants to run parallel Claude Code, Codex, or Gemini CLI agents on your own machine, keep your API keys and data under your own control, and run overnight fleet operations without intervention. Choose CoWork if you want a managed cloud platform with a business-oriented UI, do not want to manage local infrastructure, and your primary use case is task assignment through a web interface rather than parallel coding-agent orchestration.</p>
+    </section>
+
+    <section>
+      <h2>Get started with amux</h2>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/mixpeek/amux/main/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux serve  # web dashboard at https://localhost:8824</code></pre>
+      <p>No Docker, no containers, no cloud account. Single Rust binary, runs on macOS and Linux. Installs in under a minute.</p>
+
+      <div class="cta-box">
+        <h3>Run a parallel AI coding fleet tonight</h3>
+        <p>amux is free to self-host and takes two minutes to install. Queue tasks before bed, wake up to finished pull requests.</p>
+        <a class="btn btn-primary" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View amux on GitHub (347 stars)</a>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-cowork">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-cowork#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+      </div>
+    </section>
+
+    <p style="margin-top:2rem">Also see: <a href="/compare/">all comparisons</a>, <a href="/compare/amux-vs-cursor/">amux vs Cursor</a>, <a href="/compare/amux-vs-devin/">amux vs Devin</a>, <a href="/guides/best-ai-agent-multiplexers-2026/">best AI agent multiplexers 2026</a></p>
+  </main>
+
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

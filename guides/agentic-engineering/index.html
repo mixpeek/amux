@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Agentic Engineering: The Practical Guide to Building and Running an AI Engineering Team (2026) — amux</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Agentic engineering means running an AI engineering team — a fleet of parallel Claude Code, Codex, or Gemini CLI sessions working overnight on real software tasks. This guide covers task decomposition, git isolation, coordination with the Messages tab, and phone-first monitoring with amux.">
+  <meta name="keywords" content="agentic engineering, agentic engineering guide, agentic engineering karpathy, run AI engineering team, ai engineering team 2026, multi agent coding, agentic coding 2026, run multiple claude code agents, ai agent orchestration tutorial, agentic engineering workflow, parallel software development ai, agent coordination messages">
+  <link rel="canonical" href="https://amux.io/guides/agentic-engineering/">
+  <meta property="og:title" content="Agentic Engineering: Building and Running an AI Engineering Team (2026) — amux">
+  <meta property="og:description" content="Run an AI engineering team — 5-20 Claude Code, Codex, or Gemini CLI agents working in parallel on your codebase, unattended overnight. The practitioner's guide to agentic engineering.">
+  <meta property="og:url" content="https://amux.io/guides/agentic-engineering/">
+  <meta property="og:image" content="https://amux.io/og/guides-agentic-engineering.jpg">
+  <meta property="og:image:alt" content="Agentic Engineering: The Practical Guide">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Agentic Engineering","item":"https://amux.io/guides/agentic-engineering/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Agentic Engineering: Building and Running an AI Engineering Team (2026)","description":"The practitioner's guide to agentic engineering — decomposing software work into parallel AI agent tasks, coordinating via the Messages tab, and monitoring from your phone with amux.","url":"https://amux.io/guides/agentic-engineering/","datePublished":"2026-04-13","dateModified":"2026-09-04","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to Practice Agentic Engineering","description":"Step-by-step guide to decomposing software work into parallel AI agent tasks and running them concurrently.","step":[{"@type":"HowToStep","name":"Decompose the work","text":"Break a feature or project into independent tasks that can be implemented in parallel without file conflicts. Each task should be 15-45 minutes of agent work."},{"@type":"HowToStep","name":"Write specs for each task","text":"Each task gets a short spec: goal, requirements, constraints, and acceptance criteria. This replaces real-time human guidance."},{"@type":"HowToStep","name":"Isolate with git worktrees","text":"Each agent gets its own git worktree so they can all work on the same repo without merge conflicts during implementation."},{"@type":"HowToStep","name":"Launch agents in parallel","text":"Start one agent per task. Each reads its spec, works in its worktree, and produces a branch with a PR or diff."},{"@type":"HowToStep","name":"Monitor and coordinate","text":"Use a dashboard to track agent status, token spend, and progress. Intervene only when an agent is stuck, not to micromanage."},{"@type":"HowToStep","name":"Review and merge","text":"Review each agent's output against the spec's acceptance criteria. Merge branches sequentially, resolving any remaining conflicts."}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is agentic engineering?","acceptedAnswer":{"@type":"Answer","text":"Agentic engineering is the practice of decomposing software work into tasks that AI coding agents execute in parallel with minimal human supervision. The term was popularized by Andrej Karpathy in early 2026 to distinguish the engineering discipline of managing AI agents from 'vibe coding.' Where vibe coding is one developer prompting one agent interactively, agentic engineering is one developer orchestrating 5-20 agents working concurrently — an AI engineering team."}},{"@type":"Question","name":"How is agentic engineering different from vibe coding?","acceptedAnswer":{"@type":"Answer","text":"Vibe coding is interactive: you sit with one agent, prompt it, review output, iterate. Agentic engineering is parallel and asynchronous: you write specs upfront, launch agents, and review completed work. The developer's role shifts from pair programmer to architect and reviewer. 10 agents working overnight can accomplish what takes a solo developer a week of vibe coding."}},{"@type":"Question","name":"How many AI coding agents can I run in parallel?","acceptedAnswer":{"@type":"Answer","text":"Most developers start with 3-5 agents and scale to 10-20. With amux on a Mac with 16GB RAM, 20 concurrent Claude Code sessions is comfortable. You can also mix runtimes — Claude Code, OpenAI Codex, and Gemini CLI agents can all run in parallel under the same amux dashboard. The bottleneck is always task decomposition quality, not tooling."}},{"@type":"Question","name":"How do I install amux to start running an AI engineering team?","acceptedAnswer":{"@type":"Answer","text":"curl -fsSL https://amux.io/install.sh | bash. From source: git clone https://github.com/mixpeek/amux && cd amux && ./install.sh — single Rust binary, zero external dependencies. Then register a session and open the dashboard at https://localhost:8824. The whole setup takes under 5 minutes."}},{"@type":"Question","name":"What is the amux Messages tab?","acceptedAnswer":{"@type":"Answer","text":"The Messages tab (added July 2026) gives every amux session a 1:1 messaging inbox. Agents can send messages to other agents, report blockers, or receive steering from you mid-run. You can read message history in the peek panel. This enables pipeline coordination — a coordinator agent can message downstream workers when their dependency completes, without any file-system polling."}},{"@type":"Question","name":"What kinds of tasks work best with parallel agents?","acceptedAnswer":{"@type":"Answer","text":"Tasks that are independent and well-scoped: separate API endpoints, tests for different modules, features that touch different files, documentation for different components, refactoring across isolated packages. Tasks that do NOT parallelize well: schema migrations, global refactors that touch every file, and tightly coupled features where the output of one task is the input to another."}},{"@type":"Question","name":"How do I monitor agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Install the amux iOS app (App Store) or open your dashboard URL in Safari and tap Add to Home Screen for the PWA. Both show live session status, the kanban board, and let you peek into terminal output. Remote access via Tailscale (free) or amux Cloud. You can also send steering messages to agents directly from the Messages tab on mobile."}},{"@type":"Question","name":"What does an agentic engineering workflow look like day-to-day?","acceptedAnswer":{"@type":"Answer","text":"Morning: check overnight runs from your phone before getting out of bed. Review what completed, merge branches, close board items. Mid-day: decompose the next batch into specs, push to the board, launch agents. Evening: queue overnight tasks (test generation, documentation, refactoring) and let usage-limit resume and stall alerts cover the night. Developer time shifts from writing code to writing specs, reviewing output, and architectural decisions."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-agentic-engineering.jpg">
+  <meta name="twitter:title" content="Agentic Engineering: Building and Running an AI Engineering Team (2026) — amux">
+  <meta name="twitter:description" content="Run an AI engineering team — 5-20 Claude Code, Codex, or Gemini CLI agents working in parallel on your codebase, unattended overnight. The practitioner&#x27;s guide to agentic engineering.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/converge-4.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Agentic Engineering</span></div>
+    <h1>Agentic Engineering: The Practical Guide</h1>
+    <p class="subtitle">You don't need 10 engineers. You need 10 agents and the engineering discipline to orchestrate them. This is the step-by-step guide to building and running an AI engineering team — from one Claude Code session to a fleet. <em>Updated September 2026.</em></p>
+
+    <div class="cta-top" style="background:color-mix(in oklab, var(--green) 8%, transparent);border:1px solid var(--green,var(--c-green));border-radius:8px;padding:1rem 1.4rem;margin:1.5rem 0 2rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
+      <span style="font-size:14px;color:var(--fg);">Run an AI engineering team from one dashboard. Resumes after usage limits, phone-manageable, free to self-host.</span>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"
+         onclick="typeof posthog!=='undefined'&&posthog.capture('exp075_agentic_engineering_topofpage_cta_click')"
+         style="background:var(--green,var(--c-green));color:var(--bg);padding:0.45rem 1.1rem;border-radius:6px;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;">Get started free</a>
+    </div>
+
+    <div style="background:var(--surface-2,var(--panel));border-left:3px solid var(--accent,var(--c-green));padding:1rem 1.25rem;border-radius:0 8px 8px 0;margin:1.5rem 0">
+      <strong>Quick answer:</strong> Agentic engineering is the practice of running a fleet of parallel AI coding agents (Claude Code, Codex, Gemini CLI) as a team, each working on a scoped task in its own git worktree. With amux you can launch 10–20 agents, coordinate them via the Messages tab, watch progress from your phone, and wake up to completed PRs. The key skills are task decomposition, git isolation, and async review.
+    </div>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#what" style="color:var(--dim);text-decoration:none;">What Is Agentic Engineering?</a></li>
+        <li><a href="#vibe-vs-agentic" style="color:var(--dim);text-decoration:none;">Vibe Coding vs Agentic Engineering</a></li>
+        <li><a href="#decomposition" style="color:var(--dim);text-decoration:none;">Task Decomposition: The Core Skill</a></li>
+        <li><a href="#isolation" style="color:var(--dim);text-decoration:none;">Git Isolation: One Worktree Per Agent</a></li>
+        <li><a href="#walkthrough" style="color:var(--dim);text-decoration:none;">Full Walkthrough: 8 Agents, One Feature</a></li>
+        <li><a href="#coordination" style="color:var(--dim);text-decoration:none;">Agent Coordination Patterns</a></li>
+        <li><a href="#messages" style="color:var(--dim);text-decoration:none;">Messages Tab: Agent-to-Agent Coordination</a></li>
+        <li><a href="#overnight" style="color:var(--dim);text-decoration:none;">Running Agents Overnight</a></li>
+        <li><a href="#autodrain" style="color:var(--dim);text-decoration:none;">Auto-Drain: Self-Managing Task Queue</a></li>
+        <li><a href="#phone" style="color:var(--dim);text-decoration:none;">Monitoring Your Fleet From Your Phone</a></li>
+        <li><a href="#review" style="color:var(--dim);text-decoration:none;">Reviewing Agent Output at Scale</a></li>
+        <li><a href="#mistakes" style="color:var(--dim);text-decoration:none;">Mistakes Everyone Makes (And How to Avoid Them)</a></li>
+        <li><a href="#compare" style="color:var(--dim);text-decoration:none;">amux vs DIY vs Single-Agent Approach</a></li>
+        <li><a href="#economics" style="color:var(--dim);text-decoration:none;">The Economics: Cost vs Throughput</a></li>
+        <li><a href="#tooling" style="color:var(--dim);text-decoration:none;">Tooling Stack &amp; Install</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <figure class="vx" data-scene="versus" data-topic="default" data-label="Slide from one worker to six." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/versus-tall.svg?v=20261226"><img src="/ix/art/versus-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="One agent doing one job at a time, above a team of up to six workers doing jobs side by side in the same night."></picture></div><figcaption>Slide from one worker to six.</figcaption></figure>
+    <h2 id="what">What Is Agentic Engineering?</h2>
+    <p>Andrej Karpathy drew the line in early 2026: <strong>vibe coding</strong> is prompting an AI and accepting what comes back. <strong>Agentic engineering</strong> is the discipline of decomposing software work into tasks that AI agents execute in parallel, under your architectural supervision.</p>
+    <p>The difference isn't the AI model &mdash; it's the developer's role. A vibe coder sits with one agent and iterates interactively. An agentic engineer launches ten agents with clear specs and reviews completed work. One is pair programming. The other is running a team.</p>
+    <p>This guide is the practical version. No theory about multi-agent frameworks. No LangGraph diagrams. Just the workflow that works today, with tools you can install in 30 seconds.</p>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.4rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.85rem;">The core loop</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:1.9;color:var(--dim);">
+        <li><strong style="color:var(--text);">Decompose</strong> &mdash; break the work into independent, well-scoped tasks</li>
+        <li><strong style="color:var(--text);">Spec</strong> &mdash; write a short spec for each task (goal, requirements, constraints)</li>
+        <li><strong style="color:var(--text);">Isolate</strong> &mdash; one git worktree per agent, branched from main</li>
+        <li><strong style="color:var(--text);">Launch</strong> &mdash; start agents in parallel, each with its spec</li>
+        <li><strong style="color:var(--text);">Monitor</strong> &mdash; watch status from a dashboard, intervene only when stuck</li>
+        <li><strong style="color:var(--text);">Review &amp; merge</strong> &mdash; review against acceptance criteria, merge sequentially</li>
+      </ol>
+    </div>
+
+    <h2 id="vibe-vs-agentic">Vibe Coding vs Agentic Engineering</h2>
+    <p>Both use the same AI models. The difference is operational discipline.</p>
+
+    <div class="table-scroll">
+    <table class="diff-table" style="margin:1.5rem 0;">
+      <thead>
+        <tr>
+          <th></th>
+          <th>Vibe Coding</th>
+          <th>Agentic Engineering</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="row-label">Agents</td><td>1 at a time</td><td>5&ndash;20 concurrently</td></tr>
+        <tr><td class="row-label">Developer role</td><td>Pair programmer</td><td>Architect + reviewer</td></tr>
+        <tr><td class="row-label">Interaction</td><td>Real-time prompting</td><td>Async: spec &rarr; review</td></tr>
+        <tr><td class="row-label">Supervision</td><td>Constant attention</td><td>Periodic monitoring</td></tr>
+        <tr><td class="row-label">Failure mode</td><td>Agent goes off track, you correct</td><td>Bad spec = bad output &times; 10</td></tr>
+        <tr><td class="row-label">Throughput</td><td>1&times; (linear)</td><td>5&ndash;10&times; (parallel)</td></tr>
+        <tr><td class="row-label">Unattended?</td><td>No</td><td>Yes &mdash; overnight, weekends</td></tr>
+        <tr><td class="row-label">Key skill</td><td>Prompting</td><td>Task decomposition</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <p>Vibe coding is fine for exploration, prototyping, and tasks where you need real-time feedback. Agentic engineering is for production work at scale &mdash; features, tests, refactors, migrations. Most developers use both throughout the day.</p>
+
+    <h2 id="decomposition">Task Decomposition: The Core Skill</h2>
+    <p>The single most important skill in agentic engineering isn't prompting &mdash; it's decomposition. A well-decomposed task set runs cleanly in parallel. A poorly decomposed one creates merge conflicts, duplicated work, and wasted tokens.</p>
+
+    <h3>The independence test</h3>
+    <p>For each pair of tasks, ask: <em>can agent A finish without knowing what agent B did?</em> If the answer is no, the tasks aren't independent. Either restructure them or sequence them.</p>
+
+    <h3>Good decomposition examples</h3>
+    <pre><code># Feature: User notifications system
+# Total: 8 tasks, 8 agents, ~2 hours wall clock
+
+Task 1: Database schema + migration (notifications table)
+Task 2: REST API — POST /notifications, GET /notifications
+Task 3: REST API — PATCH /notifications/:id/read, DELETE
+Task 4: WebSocket real-time push (subscribe to user channel)
+Task 5: Email notification sender (background job)
+Task 6: React notification bell component + dropdown
+Task 7: React notification preferences page
+Task 8: Tests for all API endpoints</code></pre>
+    <p>Why this works: Tasks 1 is a prerequisite, but 2&ndash;8 are independent once the schema exists. Launch Task 1 first, then 2&ndash;8 in parallel.</p>
+
+    <h3>Bad decomposition</h3>
+    <pre><code># Don't do this:
+Task 1: Build the backend
+Task 2: Build the frontend
+Task 3: Write the tests
+
+# Why: Too broad. "Build the backend" touches dozens of files.
+# The agent will make architectural decisions you didn't intend.
+# And Task 3 can't start until 1 and 2 are done.</code></pre>
+
+    <h3>Rules of thumb</h3>
+    <ul>
+      <li><strong>15&ndash;45 minutes per task.</strong> Under 15 minutes, the overhead of a separate agent isn't worth it. Over 45, the task is probably decomposable further.</li>
+      <li><strong>Different files.</strong> If two tasks touch the same file, one of them will create a merge conflict. Restructure.</li>
+      <li><strong>Explicit interfaces.</strong> When tasks must interact (e.g., API endpoint + frontend that calls it), define the interface (URL, request/response shape) in the spec. Both agents code to the contract.</li>
+      <li><strong>One agent, one branch.</strong> Never have two agents commit to the same branch.</li>
+    </ul>
+
+    <h2 id="isolation">Git Isolation: One Worktree Per Agent</h2>
+    <p>Git worktrees are the secret weapon of agentic engineering. Each agent gets its own complete checkout of the repo, on its own branch, in its own directory. They share the same <code>.git</code> database but never interfere with each other's working tree.</p>
+
+    <pre><code><span class="comment"># Create a worktree for each agent task</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-schema  -b feat/notif-schema</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-api     -b feat/notif-api</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-ws      -b feat/notif-ws</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-email   -b feat/notif-email</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-ui      -b feat/notif-ui</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-prefs   -b feat/notif-prefs</span>
+<span class="prompt">$</span> <span class="cmd">git worktree add ../myrepo-notif-tests   -b feat/notif-tests</span></code></pre>
+
+    <p>Each agent session points at its own worktree directory. No locks, no conflicts, no coordination overhead during implementation. Conflicts only surface at merge time &mdash; where they're cheap to resolve because each branch is small and well-scoped.</p>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:1.5rem 0;">
+      <strong style="font-size:0.82rem;color:var(--muted);">With amux</strong>
+      <p style="font-size:0.88rem;color:var(--dim);margin:0.4rem 0 0;">amux manages worktrees automatically. Register a project with <code>--worktree</code> and each new session gets its own branch and directory. No manual <code>git worktree add</code> needed. Worktrees are cleaned up when sessions close.</p>
+    </div>
+
+    <h2 id="walkthrough">Full Walkthrough: 8 Agents, One Feature</h2>
+    <p>Let's walk through building a notification system with 8 parallel agents. This is a real workflow, not a toy example.</p>
+
+    <h3>Step 1: Write the master spec (10 minutes)</h3>
+    <pre><code><span class="comment"># notification-system.md</span>
+
+## Goal
+Add a notification system. Users receive in-app and email
+notifications for: new comments on their posts, mentions,
+and follower activity.
+
+## Architecture Decisions (already made)
+- PostgreSQL table: notifications (id, user_id, type, payload jsonb,
+  read boolean, created_at)
+- REST API under /api/notifications
+- WebSocket channel per user for real-time push
+- Background job for email (not inline)
+- React component in the existing header
+
+## Constraints
+- No new npm dependencies (use existing socket.io)
+- No changes to the existing auth middleware
+- Email sends via the existing Mailgun wrapper in lib/email.ts</code></pre>
+
+    <h3>Step 2: Create task specs (15 minutes)</h3>
+    <p>Split the master spec into individual task files. Each references the master for context but has its own acceptance criteria.</p>
+    <pre><code><span class="comment"># task-2-api-read.md</span>
+
+## Goal
+Implement GET /api/notifications and POST /api/notifications
+
+## Requirements
+- GET returns paginated list (cursor-based, 20 per page)
+- Filter by ?unread=true
+- POST creates a notification (used by internal services)
+- Auth required (existing middleware)
+
+## Acceptance Criteria
+- curl -H "Authorization: Bearer $TOKEN" /api/notifications
+  returns { data: [...], cursor: "..." }
+- POST with { user_id, type, payload } returns 201
+- Unauthorized requests return 401</code></pre>
+
+    <h3>Step 3: Push to the board and launch</h3>
+    <pre><code><span class="comment"># Push task specs to amux board</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: schema + migration" --desc "See task-1-schema.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: GET/POST API" --desc "See task-2-api-read.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: PATCH/DELETE API" --desc "See task-3-api-write.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: WebSocket push" --desc "See task-4-ws.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: email sender" --desc "See task-5-email.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: bell component" --desc "See task-6-ui-bell.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: preferences page" --desc "See task-7-ui-prefs.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Notif: API tests" --desc "See task-8-tests.md"</span>
+
+<span class="comment"># Register sessions and launch</span>
+<span class="prompt">$</span> <span class="cmd">amux register notif-schema --dir ~/Dev/api --yolo</span>
+<span class="prompt">$</span> <span class="cmd">amux start notif-schema "Read task-1-schema.md and implement it"</span>
+
+<span class="comment"># Once schema is done, launch the rest in parallel</span>
+<span class="prompt">$</span> <span class="cmd">for task in api-read api-write ws email ui-bell ui-prefs tests; do</span>
+<span class="prompt">&gt;</span> <span class="cmd">  amux register notif-$task --dir ~/Dev/api --yolo</span>
+<span class="prompt">&gt;</span> <span class="cmd">  amux start notif-$task "Read task spec and implement"</span>
+<span class="prompt">&gt;</span> <span class="cmd">done</span></code></pre>
+
+    <h3>Step 4: Monitor from the dashboard</h3>
+    <p>Open <code>https://localhost:8824</code>. You'll see 8 session cards, each showing live status (WORKING/IDLE), token spend, current task description, and a peek at the terminal output. Most will finish in 15&ndash;30 minutes. Claude Code compacts its own context at the threshold you set in amux, and stall detection flags any session that stops making progress.</p>
+
+    <h3>Step 5: Review and merge</h3>
+    <p>Each agent creates a commit on its branch. Review each diff against the task spec's acceptance criteria. Merge sequentially:</p>
+    <pre><code><span class="prompt">$</span> <span class="cmd">git merge feat/notif-schema</span>      <span class="comment"># prerequisite — merge first</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-api-read</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-api-write</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-ws</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-email</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-ui-bell</span>      <span class="comment"># may need minor conflict resolution</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-ui-prefs</span>
+<span class="prompt">$</span> <span class="cmd">git merge feat/notif-tests</span>        <span class="comment"># may need import fixes after merges</span></code></pre>
+    <p><strong>Wall-clock time:</strong> ~2 hours from spec to merged feature. A single developer writing this by hand: 2&ndash;3 days. A single agent doing it sequentially: 6&ndash;8 hours.</p>
+
+    <h2 id="coordination">Agent Coordination Patterns</h2>
+    <p>Not all tasks are embarrassingly parallel. Here are the three patterns that cover 90% of real work:</p>
+
+    <h3>Pattern 1: Fan-out (most common)</h3>
+    <pre><code>  [spec]
+    |
+    v
+[prerequisite task]
+    |
+    +----+----+----+----+
+    v    v    v    v    v
+  [T2] [T3] [T4] [T5] [T6]
+    |    |    |    |    |
+    v    v    v    v    v
+       [merge all]</code></pre>
+    <p>One prerequisite (schema, config, interface definition), then N independent tasks. The prerequisite runs alone; everything else runs in parallel after it completes.</p>
+
+    <h3>Pattern 2: Pipeline</h3>
+    <pre><code>[T1: API] --&gt; [T2: integration tests] --&gt; [T3: docs]</code></pre>
+    <p>Sequential dependency chain. Less parallelism, but each stage can still be decomposed. For example, T1 might be 5 parallel API endpoint agents, all of which complete before T2 launches.</p>
+
+    <h3>Pattern 3: Map-reduce</h3>
+    <pre><code>[T1: refactor module A] \
+[T2: refactor module B]  &gt;--&gt; [T-final: integration test suite]
+[T3: refactor module C] /</code></pre>
+    <p>N independent agents produce output, then a final agent validates the combined result. Great for large refactors, test generation across modules, and documentation.</p>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:1.5rem 0;">
+      <strong style="font-size:0.82rem;color:var(--muted);">With amux</strong>
+      <p style="font-size:0.88rem;color:var(--dim);margin:0.4rem 0 0;">Agents coordinate via the shared kanban board. When Task 1 finishes and marks itself <code>done</code>, downstream agents can be launched manually or by a coordinator agent that watches the board. Agents can also send messages to each other via channels: <code>curl $AMUX_URL/api/sessions/notif-tests/send -d '{"text":"API endpoints ready, start testing"}'</code></p>
+    </div>
+
+    <h2 id="messages">Messages Tab: Agent-to-Agent Coordination</h2>
+    <p>The amux Messages tab (added July 2026) gives every session a 1:1 messaging inbox. Agents can send and receive messages while running, and you can steer a mid-flight agent without interrupting its tmux session.</p>
+
+    <h3>How it works</h3>
+    <ul>
+      <li><strong>Agent-to-agent:</strong> A coordinator agent watches the board and messages downstream agents when their dependency completes: <code>curl $AMUX_URL/api/sessions/billing-tests/send -d '{"text":"API endpoints merged, start integration tests"}'</code></li>
+      <li><strong>Human-to-agent:</strong> You see that an agent hit an edge case. Open the Messages tab, type a steering note, and the agent picks it up on its next tool-call cycle — no need to SSH or interrupt the session.</li>
+      <li><strong>Agent-to-human:</strong> An agent can report a blocker: <code>amux send myproject "Need clarification: should DELETE /user also cascade to billing?"</code></li>
+    </ul>
+
+    <h3>Peek history</h3>
+    <p>The Messages tab stores message history per session. When you open a session's peek panel, you can switch between the live terminal output and the full message history — useful for reviewing what coordination happened overnight.</p>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:1.5rem 0;">
+      <strong style="font-size:0.82rem;color:var(--muted);">Multi-runtime coordination</strong>
+      <p style="font-size:0.88rem;color:var(--dim);margin:0.4rem 0 0;">Messages work across runtimes — you can have a Claude Code session as coordinator and Codex or Gemini CLI sessions as workers. The board and messaging API are runtime-agnostic. See the <a href="/guides/multi-runtime-agent-setup/">multi-runtime setup guide</a> for details.</p>
+    </div>
+
+    <h2 id="overnight">Running Agents Overnight</h2>
+    <p>The real productivity gain isn't running 8 agents for 2 hours while you watch. It's queuing 20 tasks before bed and waking up to completed branches.</p>
+
+    <h3>What breaks overnight</h3>
+    <ul>
+      <li><strong>Context overflow.</strong> Long-running agents fill the context window. Solution: Claude Code compacts its own context; set the compaction threshold in amux so it happens before work degrades.</li>
+      <li><strong>Permission prompts.</strong> Claude Code asks for confirmation before destructive operations. Solution: YOLO mode launches Claude Code with <code>--dangerously-skip-permissions</code>, so approval prompts never appear.</li>
+      <li><strong>Crashes.</strong> An agent process can die mid-task. Restarting a crashed agent is not built into the amux server today; an optional macOS script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) restarts crashed Claude Code workers. Stall detection and owner alerts make sure you see it in the morning.</li>
+      <li><strong>Rate limits.</strong> Too many concurrent agents can hit API rate limits. Solution: stagger launches by 30&ndash;60 seconds. When a provider usage limit hits, amux holds delivery and resumes each agent at the reset.</li>
+    </ul>
+
+    <h3>The overnight checklist</h3>
+    <pre><code><span class="comment"># 1. Queue tasks on the board</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Refactor auth module" --desc "specs/auth-refactor.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Write tests for billing" --desc "specs/billing-tests.md"</span>
+<span class="prompt">$</span> <span class="cmd">amux board add "Update API docs" --desc "specs/api-docs.md"</span>
+<span class="comment"># ... repeat for all tasks</span>
+
+<span class="comment"># 2. Register sessions with YOLO mode</span>
+<span class="prompt">$</span> <span class="cmd">amux register auth-refactor --dir ~/Dev/api --yolo</span>
+<span class="prompt">$</span> <span class="cmd">amux register billing-tests --dir ~/Dev/api --yolo</span>
+<span class="prompt">$</span> <span class="cmd">amux register api-docs --dir ~/Dev/api --yolo</span>
+
+<span class="comment"># 3. Launch with staggered starts</span>
+<span class="prompt">$</span> <span class="cmd">amux start auth-refactor "Claim and implement your board task"</span>
+<span class="prompt">$</span> <span class="cmd">sleep 30 && amux start billing-tests "Claim and implement your board task"</span>
+<span class="prompt">$</span> <span class="cmd">sleep 30 && amux start api-docs "Claim and implement your board task"</span>
+
+<span class="comment"># 4. Usage-limit resume and stall alerts run automatically. Go to sleep.</span></code></pre>
+
+    <h3>Morning review workflow</h3>
+    <pre><code><span class="comment"># Check what completed overnight</span>
+<span class="prompt">$</span> <span class="cmd">amux board list --status done</span>
+
+<span class="comment"># Peek at each agent's final output</span>
+<span class="prompt">$</span> <span class="cmd">amux peek auth-refactor --lines 50</span>
+
+<span class="comment"># Or open the dashboard on your phone while making coffee</span>
+<span class="comment"># https://localhost:8824 (or via Tailscale from anywhere)</span></code></pre>
+
+    <h2 id="autodrain">Auto-Drain: Self-Managing Task Queue</h2>
+    <p>Shipped September 2026. When a session finishes its current task, it can automatically claim the next open card from the shared board backlog — no human needed to restart it. Enable it per session:</p>
+    <pre><code><span class="comment"># Enable auto-drain for a session</span>
+<span class="prompt">$</span> <span class="cmd">amux board drain on auth-refactor</span>
+
+<span class="comment"># Or set a group — the session only claims tasks tagged for its group</span>
+<span class="prompt">$</span> <span class="cmd">amux board drain on auth-refactor --group backend</span></code></pre>
+    <p>With auto-drain, you can load a full sprint's worth of tasks onto the board in the evening, point 5 sessions at it, and let them work through the queue overnight. Each session logs why it declined a task (wrong group, no tasks available, drain disabled) so you can audit the queue in the morning. The board's <a href="/guides/autonomous-ai-agent-workflow/">autonomous workflow guide</a> covers this pattern in full.</p>
+
+    <h2 id="phone">Monitoring Your Fleet From Your Phone</h2>
+    <p>The amux iOS app is the remote control for your AI engineering team. You don't need to be at your desk to see what's happening — or to intervene when something goes wrong.</p>
+
+    <h3>What you can do from your phone</h3>
+    <ul>
+      <li>Check session status before getting out of bed (green dots = agents still running)</li>
+      <li>Peek at live terminal output for any session</li>
+      <li>Approve a pending permission prompt so an agent doesn't stall</li>
+      <li>Read message history — see what the coordinator agent sent overnight</li>
+      <li>Check the kanban board: how many tasks moved from doing → done while you slept</li>
+      <li>Send a steering message to any session directly from the Messages tab</li>
+    </ul>
+
+    <p>The dashboard also works as a Progressive Web App (PWA) — open <code>https://&lt;your-amux-server&gt;:8824</code> in Safari on iPhone, tap Add to Home Screen, and it runs full-screen. Install the native app for offline status, push notifications when an agent completes, and a polished peek panel.</p>
+
+    <p style="margin:1.25rem 0 0.5rem;">
+      <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">
+        <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" alt="Download on the App Store" height="40" style="display:block;margin:0 0 4px">
+      </a>
+      <span style="font-size:0.8rem;color:var(--muted);">Remote access via Tailscale (free) or amux Cloud.</span>
+    </p>
+
+    <h2 id="review">Reviewing Agent Output at Scale</h2>
+    <p>Reviewing 8 branches is different from reviewing 1 PR. Here's the process that works:</p>
+
+    <ol>
+      <li><strong>Triage first.</strong> Skim each branch's diff size. Branches with unexpectedly large diffs (2&times; what you'd expect) probably went off-scope. Review those first.</li>
+      <li><strong>Check acceptance criteria.</strong> Each task spec has explicit criteria. Run them. If they pass, the implementation is correct by definition &mdash; even if you'd have written it differently.</li>
+      <li><strong>Don't rewrite working code.</strong> Agentic engineering output won't match your personal style. That's fine. If it's correct, tested, and readable, merge it. Style consistency matters less than shipping.</li>
+      <li><strong>Merge sequentially.</strong> Don't merge all 8 branches at once. Go one at a time, run tests after each merge, fix conflicts before proceeding.</li>
+      <li><strong>Log what went wrong.</strong> If a task produced bad output, the spec was incomplete. Fix the spec pattern for next time, not the prompt.</li>
+    </ol>
+
+    <h2 id="mistakes">Mistakes Everyone Makes (And How to Avoid Them)</h2>
+
+    <h3>1. Tasks that are too broad</h3>
+    <p><em>"Build the backend for feature X"</em> is not a task &mdash; it's a project. The agent will make architectural decisions you didn't intend, touch files you didn't expect, and produce output that's hard to review. Break it down until each task takes 15&ndash;45 minutes.</p>
+
+    <h3>2. Overlapping file ownership</h3>
+    <p>Two agents editing the same file creates merge conflicts and wasted work. If two tasks must touch the same file (common with <code>routes.ts</code>, <code>index.ts</code>, or config files), either combine them into one task or make one a prerequisite of the other.</p>
+
+    <h3>3. Missing constraints</h3>
+    <p>Specs without constraints produce technically correct but architecturally wrong output. "No new dependencies", "use the existing auth middleware", "don't modify the database schema" &mdash; these constraints save more rework than any amount of detailed requirements.</p>
+
+    <h3>4. Micromanaging running agents</h3>
+    <p>The temptation to peek at every agent's output and send corrections mid-task is strong. Resist it. If the spec is good, let the agent finish. If you're constantly correcting, the spec wasn't good enough &mdash; fix the spec next time, not the agent mid-flight.</p>
+
+    <h3>5. Skipping the prerequisite step</h3>
+    <p>Launching 8 agents in parallel when Task 1 (schema, interface, config) isn't done yet means 7 agents will guess at the interface. They'll guess differently. You'll throw away all their work. Always run prerequisites to completion before launching dependent tasks.</p>
+
+    <h2 id="compare">amux vs DIY vs Single-Agent Approach</h2>
+
+    <div class="table-scroll">
+    <table class="diff-table" style="margin:1.5rem 0;">
+      <thead>
+        <tr>
+          <th>Capability</th>
+          <th>Single agent</th>
+          <th>DIY tmux + git</th>
+          <th>amux</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="row-label">Concurrent agents</td><td>1</td><td>Unlimited (manual)</td><td>Unlimited (managed)</td></tr>
+        <tr><td class="row-label">Task assignment</td><td>Manual prompt</td><td>Text files / sticky notes</td><td>SQLite kanban, atomic claiming</td></tr>
+        <tr><td class="row-label">Recovery</td><td>Manual restart</td><td>Manual restart</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td></tr>
+        <tr><td class="row-label">Agent communication</td><td>N/A</td><td>Filesystem polling</td><td>Messages tab, REST API</td></tr>
+        <tr><td class="row-label">Phone monitoring</td><td>SSH only</td><td>SSH only</td><td>Native iOS app + PWA</td></tr>
+        <tr><td class="row-label">Dashboard</td><td>Terminal</td><td>Multiple terminal tabs</td><td>Web dashboard, live SSE</td></tr>
+        <tr><td class="row-label">Runtimes</td><td>One</td><td>Any (manual)</td><td>Claude Code, Codex, Gemini CLI</td></tr>
+        <tr><td class="row-label">Setup time</td><td>0</td><td>Hours</td><td>&lt; 5 minutes</td></tr>
+        <tr><td class="row-label">Auto-drain queue</td><td>No</td><td>No</td><td>Yes — sessions self-assign next task</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2 id="economics">The Economics: Cost vs Throughput</h2>
+
+    <div class="table-scroll">
+    <table class="diff-table" style="margin:1.5rem 0;">
+      <thead>
+        <tr>
+          <th>Approach</th>
+          <th>Wall-clock time</th>
+          <th>Token cost</th>
+          <th>Developer time</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="row-label">Manual coding</td><td>2&ndash;3 days</td><td>$0</td><td>16&ndash;24 hours</td></tr>
+        <tr><td class="row-label">1 agent (vibe coding)</td><td>6&ndash;8 hours</td><td>~$8&ndash;15</td><td>6&ndash;8 hours (attended)</td></tr>
+        <tr><td class="row-label">8 agents (agentic eng.)</td><td>~2 hours</td><td>~$15&ndash;25</td><td>~45 min (specs + review)</td></tr>
+        <tr><td class="row-label">8 agents, overnight</td><td>0 hours (you slept)</td><td>~$15&ndash;25</td><td>~30 min (morning review)</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <p>The token cost of parallel agents is roughly the same as sequential &mdash; you're doing the same total work. But the wall-clock time drops from hours to minutes. And the developer's time drops from hours of pair programming to minutes of spec writing and review.</p>
+    <p>The math: if your time is worth $100/hour, spending $25 in tokens to save 6 hours of developer time is a 24&times; return.</p>
+
+    <h2 id="tooling">Tooling Stack</h2>
+    <p>You can practice agentic engineering with just a terminal and git. But beyond 3&ndash;4 agents, you need infrastructure.</p>
+
+    <div class="table-scroll">
+    <table class="diff-table" style="margin:1.5rem 0;">
+      <thead>
+        <tr>
+          <th>Need</th>
+          <th>DIY approach</th>
+          <th>With amux</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="row-label">AI coding agent</td><td>Claude Code (CLI)</td><td>Claude Code (managed by amux)</td></tr>
+        <tr><td class="row-label">Parallel sessions</td><td>Multiple terminal tabs</td><td>Unlimited tmux sessions, live dashboard</td></tr>
+        <tr><td class="row-label">Git isolation</td><td>Manual <code>git worktree add</code></td><td>Automatic per-session worktrees</td></tr>
+        <tr><td class="row-label">Task assignment</td><td>Text file or sticky notes</td><td>SQLite kanban board with atomic claiming</td></tr>
+        <tr><td class="row-label">Recovery</td><td>Check manually, restart</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td></tr>
+        <tr><td class="row-label">Monitoring</td><td>Switch between terminal tabs</td><td>Web dashboard + mobile PWA</td></tr>
+        <tr><td class="row-label">Agent communication</td><td>Shared filesystem</td><td>Channels (1:1 messaging), REST API</td></tr>
+        <tr><td class="row-label">Overnight operation</td><td>Hope nothing crashes</td><td>YOLO mode + usage-limit resume + mobile alerts</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <pre><span class="prompt">$</span> <span class="cmd">curl -fsSL https://amux.io/install.sh | bash</span>
+
+<span class="comment"># Option 2: From source (all platforms — single Rust binary, zero dependencies)</span>
+<span class="prompt">$</span> <span class="cmd">git clone https://github.com/mixpeek/amux && cd amux && ./install.sh</span>
+
+<span class="comment"># Then start your first session</span>
+<span class="prompt">$</span> <span class="cmd">amux register myproject --dir ~/Dev/myproject --yolo</span>
+<span class="prompt">$</span> <span class="cmd">amux start myproject && amux serve</span>
+<span class="ok">&#10003;</span> <span class="comment">Dashboard live at</span> <span class="url">https://localhost:8824</span></code></pre>
+
+    <h2 id="faq">FAQ</h2>
+
+    <div class="faq-list" style="display:flex;flex-direction:column;gap:1rem;margin-top:1.5rem;">
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> What is agentic engineering?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Agentic engineering is the practice of decomposing software work into tasks that AI coding agents execute in parallel with minimal human supervision. Popularized by Andrej Karpathy in early 2026, it distinguishes the engineering discipline of managing agent fleets from casual "vibe coding." The developer's role shifts from writing code to writing specs, decomposing work, and reviewing output.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> How is agentic engineering different from vibe coding?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Vibe coding is interactive and single-threaded: one developer, one agent, real-time prompting. Agentic engineering is parallel and asynchronous: one developer, many agents, upfront specs, and batch review. The throughput difference is 5&ndash;10&times; for well-decomposed tasks.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> How many agents can I run in parallel?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          The practical limit is 20&ndash;30 on a modern Mac or Linux machine with 16GB+ RAM. The bottleneck is API rate limits, not local resources. Most developers start with 3&ndash;5 and scale up as they improve at task decomposition. More agents with bad specs just means more rework.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> What kinds of tasks work best with parallel agents?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Independent, well-scoped tasks: separate API endpoints, tests for different modules, features that touch different files, documentation for different components, refactoring across isolated packages. Tasks that don't parallelize well: schema migrations, global refactors, and tightly coupled features where one task's output is another's input.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> Is agentic engineering only for large teams?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          The opposite &mdash; it's most transformative for solo developers and small teams. A single developer running 10 agents can match the throughput of a 5-person team. The 10&times; leverage is felt most by individuals who were previously bottlenecked on their own time.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> How do I prevent merge conflicts?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Three techniques: (1) scope tasks so they touch different files, (2) use git worktrees so each agent has its own checkout, and (3) merge branches one at a time, resolving conflicts before proceeding to the next. Good decomposition eliminates 90% of conflicts before they happen.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> How do I install amux?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <code>curl -fsSL https://amux.io/install.sh | bash</code> (macOS, recommended). All platforms: <code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh</code> — single Rust binary, zero external dependencies. Dashboard opens at <code>https://localhost:8824</code>.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> What is the Messages tab?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          The amux Messages tab (July 2026) gives every session a 1:1 inbox. Agents can message each other for pipeline coordination, you can steer a mid-flight agent without interrupting its terminal, and agents can report blockers. Message history is visible in the peek panel. Works across runtimes — Claude Code, Codex, and Gemini CLI sessions can all exchange messages.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> Can I monitor my agents from my phone?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Yes. The <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">amux iOS app</a> is the remote control for your AI engineering team. Check session status, peek at terminal output, approve permission prompts, and send messages — all from your phone. Also works as a PWA (add dashboard URL to Home Screen in Safari). Remote access via Tailscale (free) or amux Cloud.
+        </div>
+      </details>
+      <details style="border:1px solid var(--border);border-radius:8px;padding:0;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.9rem;list-style:none;display:flex;align-items:center;gap:0.5rem;">
+          <span style="color:var(--muted);font-size:0.8rem;">Q</span> What does a typical day look like?
+        </summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          Morning: check overnight runs from your phone before getting out of bed. Review what completed, merge branches, close board items. Midday: decompose the next batch of work, write specs, launch agents. Evening: queue overnight tasks (tests, docs, refactoring), let usage-limit resume and stall alerts cover the night. Developer time shifts from writing code to writing specs and making architectural decisions.
+        </div>
+      </details>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.5rem 1.6rem;margin:3rem 0 2rem;text-align:center;">
+      <strong style="font-size:1rem;">Ready to run your AI engineering team?</strong>
+      <p style="font-size:0.88rem;color:var(--dim);margin:0.5rem 0 1rem;">amux gives you the infrastructure: parallel sessions, kanban board, Messages tab, usage-limit resume, stall alerts, and phone monitoring. One command to install.</p>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="display:inline-block;padding:0.6rem 1.6rem;background:var(--accent);color:var(--bg);border-radius:8px;text-decoration:none;font-size:0.88rem;font-weight:600;">Get Started on GitHub &mdash; Free to self-host</a>
+      <p style="margin:1rem 0 0;">
+        <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">
+          <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" alt="Download on the App Store" height="36" style="display:inline-block;vertical-align:middle">
+        </a>
+      </p>
+    </div>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=agentic-engineering">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=agentic-engineering#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+  
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

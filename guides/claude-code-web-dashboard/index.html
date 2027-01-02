@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Claude Code Web Dashboard: Monitor &amp; Control Agents from Your Browser — amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone. No terminal required.">
+  <meta name="keywords" content="claude code web dashboard, web interface for claude code, monitor claude code from browser, claude code ui, claude code dashboard, claude code browser, claude agents web interface">
+  <link rel="canonical" href="https://amux.io/guides/claude-code-web-dashboard/">
+  <meta property="og:title" content="Claude Code Web Dashboard: Monitor &amp; Control Agents from Your Browser — amux">
+  <meta property="og:description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.">
+  <meta property="og:url" content="https://amux.io/guides/claude-code-web-dashboard/">
+  <meta property="og:image" content="https://amux.io/og/guides-claude-code-web-dashboard.jpg">
+  <meta property="og:image:alt" content="Claude Code Web Dashboard">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Claude Code Web Dashboard","item":"https://amux.io/guides/claude-code-web-dashboard/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Claude Code Web Dashboard: Monitor and Control Agents from Your Browser","description":"Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.","url":"https://amux.io/guides/claude-code-web-dashboard/","datePublished":"2026-09-10","dateModified":"2026-09-10","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to Add a Web Dashboard to Claude Code","description":"Set up a browser-based dashboard to monitor and control multiple Claude Code agents without a terminal.","step":[{"@type":"HowToStep","name":"Install amux","text":"Run: curl -fsSL https://amux.io/install.sh | bash"},{"@type":"HowToStep","name":"Register your Claude Code session","text":"Run: amux register myproject --dir ~/Dev/myproject --yolo"},{"@type":"HowToStep","name":"Start the web server","text":"Run: amux serve (starts the dashboard on localhost:8824)"},{"@type":"HowToStep","name":"Open the dashboard","text":"Navigate to http://localhost:8824 in any browser. On mobile, install as a PWA for full-screen access."},{"@type":"HowToStep","name":"Launch agents","text":"Run: amux start myproject. Claude Code starts in a managed session and appears immediately in the dashboard."}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does Claude Code have a built-in web dashboard?","acceptedAnswer":{"@type":"Answer","text":"Claude Code itself is a terminal tool with no built-in web UI. amux adds a web dashboard by running a local server alongside Claude Code sessions. You get a browser UI for monitoring, task management, and control while Claude Code handles the actual coding."}},{"@type":"Question","name":"Can I monitor Claude Code from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes, via the amux PWA. Install amux, run 'amux serve', then open your local amux URL on your phone and install it as a Progressive Web App. You can see agent status, read terminal output (including incremental streaming since September 2026), and send messages to any session."}},{"@type":"Question","name":"What can I do from the Claude Code web dashboard?","acceptedAnswer":{"@type":"Answer","text":"With the amux dashboard, you can: see live status for all running Claude Code sessions; read terminal output with incremental streaming; add, assign, and track tasks on a shared kanban board; send messages or prompts to any agent; view token spend and cost per session; receive owner alerts (push, email) when agents need attention; and review morning output from overnight runs."}},{"@type":"Question","name":"Does the web dashboard work with multiple Claude Code agents?","acceptedAnswer":{"@type":"Answer","text":"Yes, managing multiple agents simultaneously is the primary use case. Each Claude Code session appears as a row in the dashboard with live status, current task, and token spend. You can switch between agent outputs, send commands to specific agents, and assign tasks via the shared kanban board, all from one browser tab."}},{"@type":"Question","name":"Is there a hosted version of the Claude Code web dashboard?","acceptedAnswer":{"@type":"Answer","text":"amux is self-hosted on your own machine. The web server runs locally (port 8824 by default). For remote access from other devices, use Tailscale to reach your local network, or set up a cloud VM with amux installed. There is no hosted cloud version. Your code and agents stay on your infrastructure."}},{"@type":"Question","name":"How is this different from community Claude Code web UIs on GitHub?","acceptedAnswer":{"@type":"Answer","text":"Community repos like claude-code-webui provide read-only terminal mirroring. amux is a full control plane: you can issue commands, manage the task board, route work between agents, configure owner alerts, and use the iOS app alongside the browser dashboard. It is also actively maintained and has a native iOS app in the App Store."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-claude-code-web-dashboard.jpg">
+  <meta name="twitter:title" content="Claude Code Web Dashboard: Monitor &amp; Control Agents from Your Browser — amux">
+  <meta name="twitter:description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/hours-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Claude Code Web Dashboard</span></div>
+    <!-- EXP-087: top-of-page CTA on Claude Code web dashboard guide (Sept 2026) -->
+    <h1>Claude Code Web Dashboard</h1>
+    <p class="subtitle">Monitor status, manage tasks, review output, and control agents from any browser or phone. Claude Code is a terminal tool; amux adds the web layer.</p>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#what-you-get" style="color:var(--dim);text-decoration:none;">What the Dashboard Shows</a></li>
+        <li><a href="#setup" style="color:var(--dim);text-decoration:none;">How to Set It Up (5 Minutes)</a></li>
+        <li><a href="#task-board" style="color:var(--dim);text-decoration:none;">Task Board: Assigning Work Across Agents</a></li>
+        <li><a href="#terminal-view" style="color:var(--dim);text-decoration:none;">Terminal View: Reading Agent Output</a></li>
+        <li><a href="#mobile" style="color:var(--dim);text-decoration:none;">Mobile Access: iPhone and Android</a></li>
+        <li><a href="#alerts" style="color:var(--dim);text-decoration:none;">Owner Alerts: When Agents Need You</a></li>
+        <li><a href="#remote-access" style="color:var(--dim);text-decoration:none;">Remote Access from Outside Your Network</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
+    <h2 id="what-you-get">What the Dashboard Shows</h2>
+    <p>Claude Code itself has no web interface. It runs in your terminal and that is where its output lives. When you run multiple Claude Code sessions (which most serious users do), keeping track of them means switching between terminal tabs, running <code>tmux</code> commands, or losing track of what ran where.</p>
+    <p>amux solves this by running a local web server alongside your Claude Code sessions. Open <code>http://localhost:8824</code> in any browser and you see:</p>
+    <ul>
+      <li><strong>Fleet status row:</strong> Every registered Claude Code session on one screen. Running, idle, stopped, or waiting for input, all at a glance.</li>
+      <li><strong>Task board:</strong> A shared kanban for all sessions. Assign tasks to specific agents, watch them claim and complete work, and review results without touching a terminal.</li>
+      <li><strong>Terminal view:</strong> Click any session to see its live output. Output streams incrementally: new lines arrive as they're produced, not on a polling interval.</li>
+      <li><strong>Token spend:</strong> Per-session and total token usage, updated live.</li>
+      <li><strong>Agent messages:</strong> Send a prompt to any agent directly from the browser. No terminal tab switching needed.</li>
+    </ul>
+
+    <h2 id="setup">How to Set It Up (5 Minutes)</h2>
+    <p>amux is a single binary. No Docker, no Python environment, no Node.js runtime required.</p>
+
+    <h3>Step 1: Install amux</h3>
+    <pre><code>curl -fsSL https://amux.io/install.sh | bash</code></pre>
+    <p>Prefer to read the code first? <code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh</code> does the same thing.</p>
+
+    <h3>Step 2: Register your Claude Code project</h3>
+    <pre><code># Register a session for your project
+amux register myproject --dir ~/Dev/myproject --yolo
+
+# --yolo means Claude Code auto-accepts tool use (expected for agent runs)
+# Add more sessions for additional projects or parallel work
+amux register frontend --dir ~/Dev/myproject-frontend --yolo
+amux register infra --dir ~/Dev/myproject --yolo</code></pre>
+
+    <h3>Step 3: Start the dashboard server</h3>
+    <pre><code>amux serve</code></pre>
+    <p>The server starts on port 8824 and stays running. Open <code>http://localhost:8824</code> in your browser.</p>
+
+    <h3>Step 4: Launch Claude Code agents</h3>
+    <pre><code># Start an agent for a registered session
+amux start myproject
+
+# Agents appear in the dashboard immediately
+# Send them work via the task board or direct message</code></pre>
+
+    <h3>Step 5 (optional): Add a task to the board</h3>
+    <pre><code># From the terminal
+amux board add "Migrate user schema to UUID primary keys" --session myproject
+
+# From the dashboard: click + New Task, fill in title and session</code></pre>
+
+    <h2 id="task-board">Task Board: Assigning Work Across Agents</h2>
+    <p>The kanban board is shared across all sessions. Every Claude Code agent can see the same board and claim tasks atomically. Two agents will never pick up the same item.</p>
+    <p>Tasks have four states:</p>
+    <ul>
+      <li><strong>backlog:</strong> Queued but not yet dispatched</li>
+      <li><strong>todo:</strong> Ready for an agent to claim</li>
+      <li><strong>doing:</strong> Actively being worked on by a specific agent</li>
+      <li><strong>done:</strong> Completed, with evidence recorded by the agent</li>
+    </ul>
+    <p>From the browser you can drag tasks between columns, filter by session, and read the full description and evidence for any completed card. Agents can also post notes to cards mid-task, which gives you a readable trail for morning review after overnight runs.</p>
+
+    <h2 id="terminal-view">Terminal View: Reading Agent Output</h2>
+    <p>Click any session row in the dashboard to expand its terminal view. Output streams to the browser as the agent produces it. You can scroll back through the full session history, not just the last screenful.</p>
+    <p>The terminal view on desktop and mobile renders output incrementally. You do not wait for a polling interval to see new lines. Since September 2026, mobile rendering also handles incremental diffs, so scrolling through a busy agent's output on your phone works the same as on desktop.</p>
+    <p>If an agent is waiting for input (a tool-approval prompt, a clarifying question), the dashboard shows a visual indicator on that session's row. You can respond directly from the browser without switching to a terminal.</p>
+
+    <h2 id="mobile">Mobile Access: iPhone and Android</h2>
+    <p>The amux dashboard is a Progressive Web App. Open it on your phone's browser and install it to your home screen for a full-screen, app-like experience.</p>
+    <p>On mobile you can:</p>
+    <ul>
+      <li>Check agent status across your entire fleet in one view</li>
+      <li>Read terminal output with incremental streaming (new lines arrive as they're produced)</li>
+      <li>Send a message to any agent with the keyboard</li>
+      <li>Move tasks between board columns</li>
+      <li>Review token spend and cost per session</li>
+    </ul>
+    <p>There is also a native iOS app in the App Store (<a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">amux: Agent Multiplexer</a>) for users who prefer a native experience over the PWA.</p>
+
+    <h2 id="alerts">Owner Alerts: When Agents Need You</h2>
+    <p>Checking the dashboard is pull. Owner alerts are push. When an agent hits a blocker it cannot resolve, or finishes its queue and wants more work, it can send you a push notification and email directly from its CLAUDE.md instructions:</p>
+    <pre><code># In CLAUDE.md (configure this for any session you run unattended)
+If you encounter a blocker that will stall progress for more than 30 minutes:
+  amux alert "Blocked on auth schema -- need your decision" "30+ min blocker"
+
+If you finish all tasks early:
+  amux alert "Queue empty, ready for more tasks" "queue finished"</code></pre>
+    <p>Configure the alert destination in <code>~/.amux/server.env</code>:</p>
+    <pre><code>AMUX_OWNER_EMAIL=you@example.com</code></pre>
+    <p>The health invariant <code>alert.channel_can_deliver</code> verifies the alert channel is working before your next overnight run. Check it at <code>/api/health/invariants</code>.</p>
+
+    <h2 id="remote-access">Remote Access from Outside Your Network</h2>
+    <p>By default the dashboard is only accessible on your local machine. For access from another device or a remote location, use Tailscale:</p>
+    <pre><code># Install Tailscale, then amux auto-provisions a TLS cert for your Tailscale hostname
+# Your dashboard becomes accessible at https://your-machine.tail1234.ts.net:8824
+# from any device on your Tailscale network</code></pre>
+    <p>Important: the dashboard URL on your Tailscale network is reachable by anyone on that network. The URL is not publicly accessible on the internet. Do not share the URL with people who should not have access to your agent fleet.</p>
+
+    <h2 id="faq">FAQ</h2>
+
+    <h3>Does Claude Code have a built-in web dashboard?</h3>
+    <p>No. Claude Code is a terminal tool. The web dashboard is provided by amux, which runs a local server alongside your Claude Code sessions and connects to them via tmux or the herdr terminal backend.</p>
+
+    <h3>Can I monitor Claude Code from my phone?</h3>
+    <p>Yes. Open the amux dashboard URL on your phone and install it as a PWA. You get a full mobile interface for monitoring agents, reading output, and sending commands. A native iOS app is also available in the App Store.</p>
+
+    <h3>What happens if I close the browser tab?</h3>
+    <p>Agents keep running. The browser tab connects to the local server for display; closing it has no effect on the Claude Code sessions. Reopen the dashboard at any time and your agents will still be there, with their full output history.</p>
+
+    <h3>Does this work with multiple Claude Code agents at the same time?</h3>
+    <p>Yes. Running multiple agents is the primary use case. Each Claude Code session appears as its own row. You can manage 2 agents or 50 from the same dashboard view.</p>
+
+    <h3>Can I use the dashboard to run Claude Code on a remote server?</h3>
+    <p>Yes. Install amux on the remote server, start the agents there, and access the dashboard from your local browser via Tailscale or a VPN. All compute stays on the server; the browser just shows you what's happening.</p>
+
+    <h3>How is this different from community Claude Code web UIs on GitHub?</h3>
+    <p>Community repos (claude-code-webui and similar) provide read-only terminal mirroring for a single session. amux is a full control plane: task board, multi-session management, agent messaging, owner alerts, cost tracking, and a native iOS app, all actively maintained.</p>
+
+    <div class="cta-box">
+      <h3>Add a web dashboard to Claude Code</h3>
+      <p>amux is source-available, self-hosted, and takes about 5 minutes to set up. Single Rust binary, zero external dependencies.</p>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux serve</code></pre>
+      <a class="btn btn-primary" href="https://github.com/mixpeek/amux">View amux on GitHub</a>
+    </div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+</body>
+</html>

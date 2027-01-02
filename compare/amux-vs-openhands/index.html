@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs OpenHands (OpenDevin) 2026 — Fleet Orchestration vs Autonomous Agent</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs OpenHands (OpenDevin) comparison 2026. Cloud-based autonomous agent vs self-hosted multi-agent orchestration. Compare architecture, cost, control, and when to use each.">
+  <meta name="keywords" content="amux vs openhands, amux vs opendevin, openhands alternative, opendevin alternative, autonomous ai developer, ai agent fleet orchestration, open source ai agent comparison 2026">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-openhands/">
+  <meta property="og:title" content="amux vs OpenHands (OpenDevin) 2026 — Fleet Orchestration vs Autonomous Agent">
+  <meta property="og:description" content="OpenHands executes single complex tasks in a Docker sandbox. amux orchestrates a fleet of 5-50 parallel agents from your own machine. Different tools for different workflows.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-openhands/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-openhands.jpg">
+  <meta property="og:image:alt" content="amux vs OpenHands (OpenDevin) 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs OpenHands","item":"https://amux.io/compare/amux-vs-openhands/"}]}</script>
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs OpenHands (OpenDevin) 2026: Fleet Orchestration vs Autonomous Agent","description":"OpenHands executes single complex tasks autonomously in a Docker sandbox. amux orchestrates a fleet of 5-50 parallel Claude Code, Codex, or Gemini CLI agents from your own machine. Here is when to use each.","url":"https://amux.io/compare/amux-vs-openhands/","datePublished":"2026-08-11","dateModified":"2026-10-07","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is OpenHands the same as OpenDevin?","acceptedAnswer":{"@type":"Answer","text":"Yes. OpenDevin was renamed OpenHands in mid-2024 after the project moved under the All Hands AI organization. The codebase, community, and GitHub repository (github.com/All-Hands-AI/OpenHands) are the same project. When you search for OpenDevin, you will find OpenHands."}},{"@type":"Question","name":"Does amux replace OpenHands?","acceptedAnswer":{"@type":"Answer","text":"No. They operate at different levels. OpenHands is a fully autonomous single agent: you give it a task, it plans and executes in a Docker container, running tests and fixing errors by itself. amux is an orchestration layer: you coordinate a fleet of 5-50 coding agents (Claude Code, Codex, Gemini CLI), distributing tasks via a shared kanban board and keeping them running overnight through usage limits. Many teams use OpenHands for complex isolated tasks and amux for coordinating the fleet."}},{"@type":"Question","name":"Can I run OpenHands as a worker inside amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages terminal sessions, and you can run any CLI tool inside one, including the OpenHands CLI. This lets you coordinate multiple OpenHands instances from the amux dashboard, assign them tasks from the kanban board, and monitor their output alongside Claude Code or Codex workers in the same fleet view."}},{"@type":"Question","name":"Which is better for overnight runs?","acceptedAnswer":{"@type":"Answer","text":"amux is designed for overnight multi-task fleet runs. It holds delivery through usage limits and resumes each agent at the provider's reset, lets you set Claude Code's compaction threshold, and alerts you when an agent stalls. You queue 50 tasks, close your laptop, and wake up to results. OpenHands is better suited for single complex isolated tasks where deep autonomy (running tests, searching the web, fixing errors) matters more than fleet scale."}},{"@type":"Question","name":"What does OpenHands cost compared to amux?","acceptedAnswer":{"@type":"Answer","text":"OpenHands cloud (openhands.ai) uses a per-task credit model on top of LLM API costs. The self-hosted OSS version is free but requires Docker and your own LLM API keys. amux is free, source-available software under MIT + Commons Clause. You pay only for the LLM API tokens your agents consume. There is no per-task fee, no per-seat charge, and no usage cap on the self-hosted version."}}]}</script>
+
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openhands.jpg">
+  <meta name="twitter:title" content="amux vs OpenHands (OpenDevin) 2026 — Fleet Orchestration vs Autonomous Agent">
+  <meta name="twitter:description" content="OpenHands executes single complex tasks in a Docker sandbox. amux orchestrates a fleet of 5-50 parallel agents from your own machine. Different tools for different workflows.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs OpenHands</span></div>
+
+    <h1>amux vs OpenHands (OpenDevin) 2026</h1>
+    <p class="subtitle">Autonomous single-agent sandbox vs self-hosted fleet orchestration. Different tools for different workflows, and why many teams use both. Updated October 2026.</p>
+
+    <!-- EXP-118: /compare/amux-vs-openhands/ top-of-page green CTA October 2026 -->
+
+    <!-- EXP-007: compare pages GitHub CTA (green pattern) -->
+
+    <!-- Direct answer -->
+    <section>
+      <p>
+        <strong>OpenHands</strong> (formerly OpenDevin, by All Hands AI, ~42k GitHub stars) is an autonomous AI developer. You give it a task via a web UI, it spins up a Docker container, writes code, runs tests, searches the web, and fixes errors by itself until the task is done or it gets stuck. One task at a time in the default interface.
+        <strong>amux</strong> is a self-hosted orchestration layer that runs a fleet of AI coding agents in parallel on your own machine. Where OpenHands goes deep on a single task, amux goes wide across 5-50 tasks simultaneously. OpenHands is open source and amux is source-available, both are free to self-host, and they complement each other rather than compete.
+      </p>
+    </section>
+
+    <!-- Key differences table -->
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
+    <section>
+      <h2>Key differences at a glance</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>amux</th>
+              <th>OpenHands (OpenDevin)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Architecture</strong></td>
+              <td>Fleet orchestrator — manages many agents on your machine</td>
+              <td>Autonomous single agent — one Docker sandbox per task</td>
+            </tr>
+            <tr>
+              <td><strong>Deployment</strong></td>
+              <td>Runs locally on macOS or Linux, single Rust binary</td>
+              <td>Cloud (openhands.ai) or self-hosted (Docker required)</td>
+            </tr>
+            <tr>
+              <td><strong>Concurrency</strong></td>
+              <td>5-50 agents running simultaneously</td>
+              <td>1 task at a time in default UI</td>
+            </tr>
+            <tr>
+              <td><strong>Task assignment</strong></td>
+              <td>Shared SQLite kanban board, atomic claiming, no duplicate work</td>
+              <td>One task per session, no built-in queue</td>
+            </tr>
+            <tr>
+              <td><strong>Recovery</strong></td>
+              <td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td>
+              <td>Docker isolation handles crashes</td>
+            </tr>
+            <tr>
+              <td><strong>Mobile monitoring</strong></td>
+              <td>Native iOS app + installable PWA</td>
+              <td>Responsive web UI (no native app)</td>
+            </tr>
+            <tr>
+              <td><strong>Sandboxing / isolation</strong></td>
+              <td>Each agent runs in its own tmux session; git worktrees for parallel branches</td>
+              <td>Full Docker container per task; sandboxed filesystem</td>
+            </tr>
+            <tr>
+              <td><strong>Model support</strong></td>
+              <td>Claude Code, Codex CLI, Gemini CLI (your own API keys)</td>
+              <td>Multi-provider: Claude, GPT-4, Gemini, local models</td>
+            </tr>
+            <tr>
+              <td><strong>Context persistence</strong></td>
+              <td>Persistent tmux sessions; Claude Code compacts at a threshold you set</td>
+              <td>Per-task sessions; context limited to task window</td>
+            </tr>
+            <tr>
+              <td><strong>Cost model</strong></td>
+              <td>Free software + your own LLM API tokens only</td>
+              <td>Cloud: per-task credits + LLM costs; OSS: free + your API keys + Docker compute</td>
+            </tr>
+            <tr>
+              <td><strong>Workspace isolation</strong></td>
+              <td>Per-agent git worktrees (<code>AMUX_WORKSPACE_ISOLATION=1</code>) prevent shared-checkout conflicts</td>
+              <td>Docker container per task (full filesystem isolation by default)</td>
+            </tr>
+            <tr>
+              <td><strong>Standing approvals</strong></td>
+              <td>Pre-approved action rules so agents run overnight without prompting on routine decisions</td>
+              <td>No equivalent — task-level approval only</td>
+            </tr>
+            <tr>
+              <td><strong>License</strong></td>
+              <td>Source-available, MIT + Commons Clause, 514+ stars</td>
+              <td>Yes — MIT, ~42,000 stars</td>
+            </tr>
+            <tr>
+              <td><strong>Setup complexity</strong></td>
+              <td>~30 seconds: single binary, no containers, no build step</td>
+              <td>Requires Docker; cloud signup for managed version</td>
+            </tr>
+            <tr>
+              <td><strong>Best for</strong></td>
+              <td>Parallel overnight coding runs, fleet coordination, task queues</td>
+              <td>Complex single-task autonomy: write, test, fix in one shot</td>
+            </tr>
+            <tr>
+              <td><strong>Third-party API auth</strong></td>
+              <td>OAuth broker (Connectors tab) — authorize once, every agent in the fleet shares the grant</td>
+              <td>Per-task credential injection; no shared auth layer</td>
+            </tr>
+            <tr>
+              <td><strong>Claude Code integration</strong></td>
+              <td>Native — purpose-built around Claude Code sessions</td>
+              <td>Uses Claude API but not Claude Code CLI natively</td>
+            </tr>
+            <tr>
+              <td><strong>Fleet-scale (5-50 agents)</strong></td>
+              <td>Core use case — board gates, WIP limits, reviewer assignments</td>
+              <td>Requires custom scripting to parallelize</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Architecture deep-dive -->
+    <section>
+      <h2>How each tool works</h2>
+
+      <h3>How OpenHands works</h3>
+      <p>
+        OpenHands is a fully autonomous AI software developer. You provide a task in natural language via the web UI or API, and it plans, executes, and iterates in a sandboxed Docker container until the task is complete. Inside the container it has access to a filesystem, a terminal, a browser, and your configured LLM. It can write code, run tests, install packages, search the web, and diagnose its own errors.
+      </p>
+      <p>
+        The agent operates in a continuous loop: observe state, think, act, observe result. It handles multi-step tasks that require planning, like "implement feature X with tests and a docs update" — without you guiding each step. The Docker sandbox means the agent's actions cannot affect your host machine beyond the project directory you mount.
+      </p>
+      <p>
+        OpenHands supports multiple LLM backends: Claude (via the Anthropic API), GPT-4, Gemini, and local models via Ollama. The cloud version at openhands.ai adds managed sandboxing and per-task billing. The OSS version is self-hosted and requires Docker and your own LLM API keys.
+      </p>
+
+      <h3>How amux works</h3>
+      <p>
+        amux is a control plane for a fleet of AI coding agents. Instead of one agent doing one task autonomously, amux manages 5-50 agents simultaneously, each running in its own tmux session on your local machine. Each agent gets tasks from a shared SQLite kanban board with atomic compare-and-swap claiming, so no two agents work the same task.
+      </p>
+      <p>
+        amux monitors every session. When an agent hits a usage limit, amux holds delivery and resumes it at the provider's reset; Claude Code compacts its own context at a threshold you set; and stall detection alerts you when an agent stops making progress. The web dashboard and native iOS app let you peek into any session, send messages, and monitor token spend from anywhere.
+      </p>
+      <p>
+        amux is purpose-built around Claude Code but also manages Codex CLI and Gemini CLI sessions. It installs in ~30 seconds as a single Rust binary with no Docker, no containers, and no external dependencies beyond tmux.
+      </p>
+    </section>
+
+    <!-- When to use each -->
+    <section>
+      <h2>When to use OpenHands</h2>
+      <ul>
+        <li>You have a single complex task that requires deep autonomy: write tests, fix failures, search for context, iterate.</li>
+        <li>You want an isolated Docker sandbox so the agent cannot affect your host filesystem.</li>
+        <li>You need multi-provider model support without committing to Claude Code.</li>
+        <li>You are exploring autonomous AI development and want a polished single-agent experience out of the box.</li>
+      </ul>
+
+      <h2>When to use amux</h2>
+      <ul>
+        <li>You want to run 5-50 coding tasks in parallel overnight and wake up to finished pull requests.</li>
+        <li>You are already using Claude Code and want to scale from 1 agent to a coordinated fleet.</li>
+        <li>You need shared task coordination across agents (no duplicate work, atomic claiming).</li>
+        <li>You want mobile monitoring via an iOS app or PWA while agents run unattended.</li>
+        <li>You want zero-overhead setup: no Docker, no containers, no cloud account.</li>
+      </ul>
+    </section>
+
+    <!-- Why not both -->
+    <section>
+      <h2>Using amux and OpenHands together</h2>
+      <p>
+        These tools are not mutually exclusive. A practical workflow: use amux to coordinate the fleet and OpenHands for the tasks that benefit from deep sandbox autonomy.
+      </p>
+
+      <p><strong>Pattern 1: amux routes, OpenHands executes complex tasks.</strong> The amux board queues 50 tasks. Most go to Claude Code workers. Tasks flagged as "requires sandbox autonomy" route to an OpenHands CLI session managed by amux. amux monitors the OpenHands session alongside the rest of the fleet.</p>
+
+      <p><strong>Pattern 2: OpenHands for research, amux for implementation.</strong> Use OpenHands to explore an unfamiliar codebase autonomously (browse files, run tests, understand the system). Distill the findings into specs. Push specs to the amux board. Run the implementation phase with 10 parallel Claude Code agents.</p>
+
+      <p><strong>Pattern 3: amux manages OpenHands instances directly.</strong> amux manages any CLI process in a tmux session. You can run the OpenHands CLI inside a tmux session, assign it tasks from the amux board, and monitor it from the amux dashboard alongside other workers. You get the deep autonomy of OpenHands with the fleet visibility of amux.</p>
+    </section>
+
+    <!-- Cost comparison -->
+    <section>
+      <h2>Cost comparison</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>amux</th>
+              <th>OpenHands (cloud)</th>
+              <th>OpenHands (self-hosted)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Software license</td>
+              <td>Free (MIT + Commons Clause)</td>
+              <td>Per-task credits</td>
+              <td>Free (MIT)</td>
+            </tr>
+            <tr>
+              <td>Infrastructure</td>
+              <td>Your machine (no extra cost)</td>
+              <td>Managed by openhands.ai</td>
+              <td>Docker compute on your machine or VM</td>
+            </tr>
+            <tr>
+              <td>LLM tokens</td>
+              <td>Your API keys (pay as you go)</td>
+              <td>Included in per-task credits</td>
+              <td>Your API keys (pay as you go)</td>
+            </tr>
+            <tr>
+              <td>10 parallel overnight tasks</td>
+              <td>~$2-8 in Claude API tokens</td>
+              <td>Per-task credits x 10 (check current pricing)</td>
+              <td>~$2-8 in API tokens + Docker compute</td>
+            </tr>
+            <tr>
+              <td>Setup time</td>
+              <td>~30 seconds</td>
+              <td>~5 minutes (sign up + connect)</td>
+              <td>~10-20 minutes (Docker + config)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- What's New October 2026 -->
+    <section>
+      <h2>What's new in amux — October 2026</h2>
+      <p>Recent additions that change the comparison:</p>
+      <ul>
+        <li><strong>Workspace isolation (<code>AMUX_WORKSPACE_ISOLATION=1</code>):</strong> each agent now gets its own git worktree at launch. Parallel agents never share a checkout, so dirty-tree failures and last-write-wins clobbers are gone. OpenHands isolates via Docker; amux now isolates at the git layer for Claude Code workloads.</li>
+        <li><strong>Vault secrets (AMUX-5375):</strong> API keys and tokens scoped to a worker, group, or the whole fleet, stored server-side. Agents never see the raw values. OpenHands injects credentials per-task; amux's vault is fleet-scoped and survives agent restarts.</li>
+        <li><strong>Standing approvals:</strong> pre-defined action rules that let agents approve routine decisions (package installs, test rewrites, file deletes within a scope) automatically. Deep-autonomy runs on amux no longer stall on every minor prompt. OpenHands handles approval inside its own planning loop per task.</li>
+        <li><strong>Companion chat:</strong> send mid-run messages to any agent from the iOS app. When OpenHands runs inside an amux session, you can redirect it without leaving the dashboard.</li>
+        <li><strong>Pinned notes:</strong> persistent startup context injected into every session at the token level (session, group, or global scope). Agents start each turn knowing their standing instructions without relying on CLAUDE.md alone.</li>
+        <li><strong>Goal keeper:</strong> set a goal string per worker; amux checks progress every N turns and re-prompts if the agent drifted. Good for long overnight runs where scope creep is the failure mode.</li>
+      </ul>
+    </section>
+
+    <!-- What's New August 2026 (historical) -->
+    <section>
+      <h2>What's new in amux — August 2026</h2>
+      <ul>
+        <li><strong>Connectors tab (OAuth broker):</strong> authorize once from the dashboard — Google, GitHub, Slack, or any custom OAuth provider. Every agent in the fleet shares the grant.</li>
+        <li><strong>Gmail batch API — inbox 4x faster:</strong> reading 480 emails now completes in ~5 API round-trips instead of 90.</li>
+        <li><strong>@-worker dropdown in scheduler:</strong> queue recurring jobs for specific agents with autocomplete.</li>
+        <li><strong>Server self-adoption:</strong> the amux server detects a new binary on commit and relaunches with zero downtime.</li>
+        <li><strong>Disk watchdog:</strong> weekly warning before caches fill the drive on high-volume fleets.</li>
+      </ul>
+    </section>
+
+    <!-- FAQ -->
+    <section>
+      <h2>Frequently asked questions</h2>
+
+      <h3>Is OpenHands the same as OpenDevin?</h3>
+      <p>Yes. OpenDevin was renamed OpenHands in mid-2024 when the project moved to the All Hands AI organization. The GitHub repository is now at github.com/All-Hands-AI/OpenHands. The codebase, community, and goals are identical. Search results for "OpenDevin" will often surface OpenHands pages.</p>
+
+      <h3>Does amux replace OpenHands?</h3>
+      <p>No. They solve different problems at different levels. OpenHands is a fully autonomous agent for individual complex tasks: give it a task, it handles the planning and execution loop inside a Docker sandbox. amux is a fleet orchestration layer: it coordinates 5-50 coding agents running in parallel, with shared task queues, usage-limit resume, and mobile monitoring. The two complement each other.</p>
+
+      <h3>Can I run OpenHands as a worker inside amux?</h3>
+      <p>Yes. amux manages any process inside one of its terminals. You can run the OpenHands CLI inside a tmux session that amux monitors, assign it tasks from the amux kanban board, and watch its output from the amux dashboard alongside Claude Code or Codex workers. This gives you OpenHands' deep autonomy with amux's fleet visibility.</p>
+
+      <h3>Which is better for overnight runs?</h3>
+      <p>amux is purpose-built for overnight multi-task fleet operation. It holds delivery through usage limits and resumes each agent at the provider's reset, lets you set Claude Code's compaction threshold, and alerts you when an agent stalls. You queue 50 tasks, close your laptop, and wake up to results. OpenHands is better suited for single complex tasks where you want deep autonomy: plan, write, run tests, fix failures, iterate.</p>
+
+      <h3>What does OpenHands cost compared to amux?</h3>
+      <p>amux is free, source-available software. You pay only for the LLM API tokens your agents consume. There is no per-task fee and no per-seat charge. OpenHands cloud (openhands.ai) uses a per-task credit model on top of LLM API costs. The self-hosted OSS version is free but requires Docker and your own LLM API keys. For high-volume parallel workloads, amux's pay-only-for-tokens model scales more predictably.</p>
+    </section>
+
+    <!-- Quick start -->
+    <section>
+      <h2>Get started with amux</h2>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject
+amux start myproject
+amux serve  # web dashboard at https://localhost:8824</code></pre>
+
+      <p>No Docker. No containers. No cloud account. Single Rust binary, runs on macOS and Linux.</p>
+
+      <div class="cta-box">
+        <h3>Run a parallel agent fleet tonight</h3>
+        <p>amux is source-available, free, and installs in under a minute. Queue 10 tasks, close your laptop, wake up to finished PRs.</p>
+        <a class="btn btn-primary" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View amux on GitHub (514+ stars)</a>
+      </div>
+    </section>
+
+    <p style="margin-top:2rem">Also see: <a href="/compare/">all comparisons</a>, <a href="/compare/amux-vs-devin/">amux vs Devin</a>, <a href="/compare/amux-vs-cursor/">amux vs Cursor</a>, <a href="/guides/best-ai-agent-multiplexers-2026/">best AI agent multiplexers 2026</a></p>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-openhands">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-openhands#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+  </main>
+
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

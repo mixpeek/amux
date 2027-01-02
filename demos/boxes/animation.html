@@ -1,0 +1,167 @@
+<!doctype html>
+<!-- The source of /demos/boxes/demo.mp4: an animation of an amux box, recorded at 1280x720 with
+     Playwright and encoded with ffmpeg. Open it in a browser to watch it play once. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>amux boxes</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1280px; height: 720px; overflow: hidden; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  body { background: #171717; color: #eeeeee; position: relative; }
+  .win { position: absolute; background: #212121; border: 1px solid #3f3f3f; border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,.5); overflow: hidden; transition: opacity .45s, transform .45s; }
+  .bar { height: 36px; background: #2a2a2a; border-bottom: 1px solid #3f3f3f; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; color: #b0b0b0; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #3f3f3f; }
+  .ttl { margin-left: 10px; font-weight: 600; color: #eeeeee; }
+  #term { left: 90px; top: 70px; width: 1100px; height: 470px; }
+  .tbody { padding: 18px 22px; font: 500 17px/1.55 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; }
+  .p { color: #14ffec; } .d { color: #b0b0b0; } .ok { color: #4ade80; } .k { color: #eeeeee; }
+  .caret { display: inline-block; width: 9px; height: 19px; background: #14ffec; vertical-align: -3px; animation: b 1s steps(1) infinite; }
+  @keyframes b { 50% { opacity: 0; } }
+  #app { left: 90px; top: 70px; width: 1100px; height: 560px; opacity: 0; transform: translateY(16px); }
+  .tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid #3f3f3f; background: #212121; }
+  .tab { padding: 10px 14px; font-size: 14px; color: #b0b0b0; }
+  .tab.on { color: #14ffec; border-bottom: 2px solid #14ffec; }
+  .content { padding: 18px 22px; }
+  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .btn { border: 1px solid #3f3f3f; background: #2a2a2a; color: #eeeeee; border-radius: 8px; padding: 7px 12px; font-size: 14px; }
+  .btn.pri { background: #14ffec; color: #212121; border-color: #14ffec; font-weight: 600; }
+  .spend { margin-left: auto; color: #b0b0b0; font-size: 14px; }
+  .card { border: 1px solid #3f3f3f; background: #2a2a2a; border-radius: 10px; padding: 16px 18px; transition: opacity .4s; }
+  .id { font: 600 15px "IBM Plex Mono", monospace; } .owner { color: #14ffec; font-size: 14px; margin-left: 8px; }
+  .goal { font-size: 17px; margin: 6px 0 4px; } .meta { color: #b0b0b0; font-size: 14px; }
+  .track { height: 6px; background: #3f3f3f; border-radius: 99px; margin: 12px 0 8px; overflow: hidden; }
+  .fill { height: 100%; width: 8%; background: #14ffec; transition: width .8s; }
+  .chips { display: flex; gap: 6px; margin: 10px 0 12px; }
+  .chip { font-size: 13px; padding: 3px 9px; border-radius: 6px; background: rgba(74,222,128,.14); color: #4ade80; }
+  .chip.n { background: #3a3a3a; color: #b0b0b0; }
+  .acts { display: flex; gap: 6px; }
+  #inner { position: absolute; left: 0; right: 0; top: 37px; bottom: 0; background: #212121; opacity: 0; transition: opacity .4s; }
+  .ihead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #3f3f3f; font-size: 14px; color: #b0b0b0; }
+  .ihead b { color: #eeeeee; font-family: "IBM Plex Mono", monospace; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 300px 1fr; height: calc(100% - 44px); }
+  .side { border-right: 1px solid #3f3f3f; padding: 14px; }
+  .w { border: 1px solid #3f3f3f; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; }
+  .w .s { color: #4ade80; font-size: 12px; }
+  .pane { padding: 14px 18px; font: 500 14px/1.6 "IBM Plex Mono", monospace; color: #b0b0b0; white-space: pre-wrap; }
+  .toast { position: absolute; left: 50%; top: 560px; transform: translateX(-50%) translateY(8px); background: #2a2a2a; border: 1px solid #14ffec; color: #eeeeee; padding: 10px 18px; border-radius: 99px; font-size: 16px; opacity: 0; transition: all .25s; white-space: nowrap; }
+  .toast.show { opacity: 1; transform: translateX(-50%); }
+  .cap { position: absolute; left: 0; right: 0; top: 655px; text-align: center; color: #eeeeee; font-size: 26px; font-weight: 600; opacity: 0; transition: opacity .3s; }
+  .cap.show { opacity: 1; }
+  .cursor { position: absolute; width: 22px; height: 22px; left: 1000px; top: 500px; transition: left .6s ease-in-out, top .6s ease-in-out; z-index: 20; opacity: 0; }
+  .end { position: absolute; inset: 0; background: #171717; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; transition: opacity .5s; }
+  .end.show { opacity: 1; }
+  .end h1 { font-size: 52px; margin: 0 0 14px; letter-spacing: -.02em; } .end h1 i { color: #14ffec; font-style: normal; }
+  .end p { font-size: 23px; color: #b0b0b0; margin: 0; }
+</style>
+</head>
+<body>
+<div class="win" id="term">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="ttl">Terminal</span></div>
+  <div class="tbody" id="tb"></div>
+</div>
+
+<div class="win" id="app">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="ttl">amux</span></div>
+  <div class="tabs"><span class="tab">Workers</span><span class="tab">Board</span><span class="tab">Messages</span><span class="tab on">Boxes</span><span class="tab">Files</span></div>
+  <div class="content">
+    <div class="row"><span class="btn pri">+ New box</span><span class="btn">All groups</span><span class="btn">Running</span><span class="spend" id="spend">$5.76/day of $50 cap</span></div>
+    <div class="card" id="card">
+      <div><span class="id">box-labeler-7c41e2</span><span class="owner">labeler</span></div>
+      <div class="goal">Label 20,000 articles and push the labels</div>
+      <div class="meta">n2-standard-8 · spot · us-east1-b &nbsp;·&nbsp; <span id="cost">$0.24/h · $0.02 so far</span></div>
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <div class="meta" id="left">3 h 52 min left · ends when the done check passes</div>
+      <div class="chips"><span class="chip">ready</span><span class="chip">private</span><span class="chip">codex</span><span class="chip">gemini</span><span class="chip n">grants: 2</span></div>
+      <div class="acts"><span class="btn pri" id="open">Open</span><span class="btn">Open in window</span><span class="btn">Files</span><span class="btn">Stop</span></div>
+    </div>
+  </div>
+  <div id="inner">
+    <div class="ihead"><span class="btn">&larr; Boxes</span><b>box-labeler-7c41e2</b><span style="color:#4ade80">● ready</span><span>3 h 41 min · $0.07</span></div>
+    <div class="grid">
+      <div class="side">
+        <div class="w"><b>labeler</b><div class="s">working · codex</div></div>
+        <div class="w"><b>checker</b><div class="s">idle · gemini</div></div>
+      </div>
+      <div class="pane" id="pane"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="cap" id="cap"></div>
+<svg class="cursor" id="cursor" viewBox="0 0 22 22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13 19.4 L10 13 L16 13 Z" fill="#212121" stroke="#eeeeee" stroke-width="1.4"/></svg>
+<div class="end" id="end"><h1>One goal. Your cloud. <i>It ends itself.</i></h1><p>amux box: a private amux in your own GCP project, gone when the work is done.</p></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function cap(t) { const c = $('cap'); if (!t) { c.classList.remove('show'); return; } c.textContent = t; c.classList.add('show'); }
+function toast(t) { const e = $('toast'); if (!t) { e.classList.remove('show'); return; } e.textContent = t; e.classList.add('show'); }
+function cursorTo(x, y) { const c = $('cursor'); c.style.opacity = 1; c.style.left = x + 'px'; c.style.top = y + 'px'; }
+const tb = $('tb');
+function line(html) { tb.insertAdjacentHTML('beforeend', html + '\n'); }
+async function type(text) {
+  const span = document.createElement('span'); span.className = 'k'; tb.appendChild(span);
+  const caret = document.createElement('span'); caret.className = 'caret'; tb.appendChild(caret);
+  for (const ch of text) { span.textContent += ch; await sleep(18); }
+  caret.remove(); tb.appendChild(document.createTextNode('\n'));
+}
+
+async function run() {
+  await sleep(500);
+  cap('One command');
+  tb.insertAdjacentHTML('beforeend', '<span class="p">$ </span>');
+  await type('amux box up --goal "Label 20,000 articles and push the labels" \\\n    --dir ~/data --repo mixpeek/labeler --grant github:mixpeek/labeler:push \\\n    --check "test -f ~/labeler/out/labels.parquet" --ttl 4h');
+  await sleep(300);
+  line('<span class="d">cost: 0.240 USD/h, at most 0.96 USD for 4 h  (fleet: 5.76 of 50 USD/day)</span>');
+  await sleep(450);
+  line('<span class="d">private: no public IP, reached only through IAP SSH</span>');
+  await sleep(450);
+  line('<span class="ok">✓</span> built like an amux Cloud server: door, sign-in, self-updates');
+  await sleep(500);
+  line('<span class="ok">✓</span> your settings copied, without your workers or secrets');
+  await sleep(500);
+  line('<span class="ok">✓</span> ~/data sent: 1,204 files, 1.9 GB   <span class="ok">✓</span> mixpeek/labeler cloned, push token for that repo only');
+  await sleep(600);
+  line('<span class="ok">✓</span> ready: box-labeler-7c41e2');
+  cap('A private amux in your own cloud');
+  await sleep(2600);
+  cap('');
+  $('term').style.opacity = 0; $('term').style.transform = 'translateY(-16px)';
+  $('app').style.opacity = 1; $('app').style.transform = 'none';
+  cap('Watch it from the Box tab');
+  await sleep(900);
+  $('fill').style.width = '14%';
+  $('cost').textContent = '$0.24/h · $0.06 so far';
+  await sleep(1500);
+  cursorTo(140, 495);
+  await sleep(900);
+  cap('Open it as a full amux');
+  $('open').style.outline = '2px solid #eeeeee';
+  await sleep(400);
+  $('inner').style.opacity = 1;
+  const pane = $('pane');
+  const work = ['$ python label.py --in ~/data --out out/', 'labeled 4,000 / 20,000', 'labeled 12,000 / 20,000', 'labeled 20,000 / 20,000', '$ git commit -am "labels for 20k articles"', '$ git push origin labels-20k', 'remote: Create a pull request for labels-20k'];
+  for (const l of work) { pane.textContent += l + '\n'; await sleep(520); }
+  await sleep(700);
+  cap('Done check passes, the box ends itself');
+  $('inner').style.opacity = 0;
+  $('cursor').style.opacity = 0;
+  await sleep(500);
+  $('fill').style.width = '100%';
+  $('card').style.opacity = .45;
+  $('left').textContent = 'ended: goal met';
+  toast('box-labeler-7c41e2 ended (goal met) after 1.6 h, 0.38 USD · receipt sent to labeler');
+  $('spend').textContent = '$0.00/day of $50 cap';
+  await sleep(3200);
+  toast(''); cap('');
+  $('end').classList.add('show');
+  await sleep(3400);
+  document.title = 'done';
+}
+run();
+</script>
+</body>
+</html>

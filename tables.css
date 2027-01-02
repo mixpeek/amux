@@ -1,0 +1,22 @@
+/* The table of the three ways to have amux (scripts/site-tables.mjs). Colors and type come from stage.css. */
+table.cmp { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; overflow: visible; }
+.cmp th:first-child { width: 25%; }
+.cmp tbody th { text-align: left; vertical-align: top; font: 500 15px/1.5 var(--sans); color: var(--fg); padding: 14px 16px 14px 0; border-bottom: 1px solid var(--line); }
+.cmp thead th { text-align: left; }
+.cmp thead th:nth-child(3) { color: var(--accent); }
+.cmp td { vertical-align: top; line-height: 1.5; color: var(--fg-dim); overflow-wrap: break-word; }
+.cmp td:nth-child(3) { color: var(--fg); }
+.cmp td:last-child { padding-right: 0; }
+.cmp tbody tr:last-child :is(th, td) { border-bottom: 1px solid var(--line); }
+/* On a phone each row's name goes above its three answers. */
+@media (max-width: 640px) {
+  .cmp, .cmp tbody { display: block; }
+  .cmp thead { display: block; position: sticky; top: 64px; z-index: 1; background: var(--bg); }
+  .cmp tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
+  .cmp thead th:first-child { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .cmp thead th { width: auto; font-size: 13px; padding: 10px 0; }
+  .cmp tbody tr { border-bottom: 1px solid var(--line); padding: 12px 0; }
+  .cmp tbody th:first-child { grid-column: 1 / -1; width: auto; font-size: 14px; padding: 0 0 4px; border: 0; }
+  .cmp tbody tr :is(td, th), .cmp tbody tr:last-child :is(th, td) { border: 0; }
+  .cmp td { font-size: 13px; padding: 0; }
+}

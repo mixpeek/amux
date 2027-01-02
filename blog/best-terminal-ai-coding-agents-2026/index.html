@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Best Terminal AI Coding Agents in 2026: Claude Code, Gemini CLI, Codex, OpenCode, Aider, Warp, Goose &amp; Q Developer Compared &mdash; amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="The definitive comparison of every terminal-native AI coding agent in 2026. 8 CLI tools compared on models, pricing, open source status, agent capabilities, and when to use each. Updated July 2026.">
+  <meta name="keywords" content="terminal AI coding agents, CLI coding agent, Claude Code vs Gemini CLI, Claude Code vs Codex CLI, OpenCode vs Claude Code, best CLI coding agent 2026, Aider vs Claude Code, Warp AI agent, Goose AI agent, Amazon Q Developer CLI, terminal coding tools compared">
+  <link rel="canonical" href="https://amux.io/blog/best-terminal-ai-coding-agents-2026/">
+  <meta property="og:title" content="Best Terminal AI Coding Agents in 2026: 8 CLI Tools Compared">
+  <meta property="og:description" content="Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider, Warp, Goose, and Amazon Q Developer CLI — head-to-head on models, pricing, features, and workflows.">
+  <meta property="og:url" content="https://amux.io/blog/best-terminal-ai-coding-agents-2026/">
+  <meta property="og:image" content="https://amux.io/og/blog-best-terminal-ai-coding-agents-2026.jpg">
+  <meta property="og:image:alt" content="Best Terminal AI Coding Agents in 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+
+  <script type="application/ld+json">{
+    "@context":"https://schema.org",
+    "@type":"BreadcrumbList",
+    "itemListElement":[
+      {"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},
+      {"@type":"ListItem","position":2,"name":"Blog","item":"https://amux.io/blog/"},
+      {"@type":"ListItem","position":3,"name":"Best Terminal AI Coding Agents 2026","item":"https://amux.io/blog/best-terminal-ai-coding-agents-2026/"}
+    ]
+  }</script>
+  <script type="application/ld+json">{
+    "@context":"https://schema.org",
+    "@type":"BlogPosting",
+    "headline":"Best Terminal AI Coding Agents in 2026: 8 CLI Tools Compared",
+    "description":"The definitive comparison of every terminal-native AI coding agent in 2026. Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider, Warp, Goose, and Amazon Q Developer CLI compared.",
+    "author":{"@type":"Organization","name":"amux","url":"https://amux.io"},
+    "publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},
+    "datePublished":"2026-05-11",
+    "dateModified":"2026-12-26",
+    "mainEntityOfPage":"https://amux.io/blog/best-terminal-ai-coding-agents-2026/"
+  }</script>
+  <script type="application/ld+json">{
+    "@context":"https://schema.org",
+    "@type":"ItemList",
+    "name":"Best Terminal AI Coding Agents in 2026",
+    "numberOfItems":8,
+    "itemListElement":[
+      {"@type":"ListItem","position":1,"name":"Claude Code","url":"https://code.claude.com/"},
+      {"@type":"ListItem","position":2,"name":"Gemini CLI","url":"https://github.com/google-gemini/gemini-cli"},
+      {"@type":"ListItem","position":3,"name":"OpenAI Codex CLI","url":"https://github.com/openai/codex"},
+      {"@type":"ListItem","position":4,"name":"OpenCode","url":"https://github.com/anomalyco/opencode"},
+      {"@type":"ListItem","position":5,"name":"Aider","url":"https://aider.chat/"},
+      {"@type":"ListItem","position":6,"name":"Warp","url":"https://www.warp.dev/"},
+      {"@type":"ListItem","position":7,"name":"Goose","url":"https://github.com/aaif-goose/goose"},
+      {"@type":"ListItem","position":8,"name":"Amazon Q Developer CLI","url":"https://aws.amazon.com/q/developer/"}
+    ]
+  }</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the best free terminal AI coding agent in 2026?", "acceptedAnswer": {"@type": "Answer", "text": "Codex CLI runs on a free ChatGPT account, and OpenCode offers free models with no account. Gemini CLI no longer has a free tier for individuals: since June 18, 2026 free Google access goes through Antigravity CLI, which has a free tier with a weekly quota. OpenCode, Aider, and Goose are all free and open source (MIT/Apache 2.0) but require you to bring your own API keys. Codex CLI is free (Apache 2.0) but needs an OpenAI API key or ChatGPT subscription. Claude Code requires a $20/month Claude Pro subscription or Anthropic API key."}}, {"@type": "Question", "name": "Which terminal AI coding agent has the best code quality?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code with Opus 4.7 leads SWE-bench Verified at approximately 82%, the highest of any AI coding agent. Codex CLI with OpenAI's latest models scores around 72-75%. Warp achieves 71% on SWE-bench Verified. Aider is the most-tested across models and publishes its own edit-format leaderboard. However, code quality depends primarily on the underlying model, not the CLI tool — and most open-source agents (OpenCode, Aider, Goose) let you choose any model, so you can use Opus 4.7 with any of them."}}, {"@type": "Question", "name": "Can I use local LLMs with terminal AI coding agents?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OpenCode supports 75+ providers including Ollama for local models. Aider works with any OpenAI-compatible API, including Ollama and LM Studio. Goose supports Ollama and local models natively. Codex CLI supports OpenAI-compatible endpoints. Claude Code is locked to Anthropic's Claude models. Gemini CLI is locked to Google's Gemini models. For privacy-first or offline development, OpenCode and Aider are the best choices."}}, {"@type": "Question", "name": "What is the difference between a terminal AI coding agent and an AI IDE like Cursor?", "acceptedAnswer": {"@type": "Answer", "text": "Terminal AI coding agents (Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider) run in your existing terminal — they read files, edit code, and run commands without a GUI. AI IDEs (Cursor, Windsurf) are full graphical editors with AI built in, including inline completions and visual diffs. Terminal agents are better for automation, scripting, headless operation, and parallel agent workflows. IDEs are better for interactive editing with inline completions. Many developers use both: an IDE for day-to-day coding and terminal agents for batch/autonomous work."}}, {"@type": "Question", "name": "Which terminal coding agent is best for running multiple agents in parallel?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code is purpose-built for parallel execution — it runs as a standalone CLI process that can be spawned in multiple tmux sessions. Tools like amux orchestrate fleets of 10-50+ Claude Code agents with usage-limit resume, stall alerts, task coordination, and a web dashboard. Codex CLI supports parallel cloud sandbox tasks via the Automations API. Warp runs up to 4 concurrent cloud agents on its free tier. OpenCode and Aider are single-session tools but can be manually parallelized in separate terminals."}}, {"@type": "Question", "name": "Is Gemini CLI really free?", "acceptedAnswer": {"@type": "Answer", "text": "Not for individuals any more. Gemini CLI had 1,000 free requests a day until June 18, 2026, when free Google access and Google AI Pro/Ultra moved to Antigravity CLI, which has a free tier with a weekly quota. Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers and paid API keys."}}, {"@type": "Question", "name": "What happened to Goose? Is it still maintained by Block?", "acceptedAnswer": {"@type": "Answer", "text": "Goose was originally created by Block (Square's parent company). In December 2025, it was transferred to the Agentic AI Foundation (AAIF) under the Linux Foundation, alongside Anthropic's MCP protocol and OpenAI's AGENTS.md standard. Goose is now an AAIF project with institutional backing, active development, and 70+ MCP extensions. It's not just a coding agent — it's a general-purpose AI agent for code, workflows, research, and automation."}}, {"@type": "Question", "name": "Claude Code vs Gemini CLI vs Codex CLI: which should I pick?", "acceptedAnswer": {"@type": "Answer", "text": "Choose Claude Code if you want the highest code quality (Opus 4.7 leads benchmarks), the deepest extensibility (hooks, subagents, MCP, Agent SDK), and the ability to run agent fleets. Choose Antigravity CLI (Gemini CLI's successor for individuals) if you want Google's models with a free tier and a 1M-token context. Choose Codex CLI if you want the strongest sandboxing (OS-level isolation), the fastest execution (Rust-native, 240+ tokens/sec), and deep OpenAI ecosystem integration. All three are strong choices — the best pick depends on your preferred model provider and whether you need free access (Gemini), maximum quality (Claude), or maximum safety (Codex)."}}]}</script>
+
+  <style>
+    .compare-grid{display:grid;gap:1.5rem;margin:2rem 0}
+    .tool-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.6rem}
+    .tool-card h3{margin:0 0 0.3rem;font-size:1.1rem}
+    .tool-card h3 a{color:inherit}
+    .tool-meta{font-size:0.8rem;color:var(--muted);margin-bottom:1rem;display:flex;gap:1rem;flex-wrap:wrap}
+    .tool-meta span{display:inline-flex;align-items:center;gap:0.3rem}
+    .tool-meta a{color:var(--dim);text-decoration:underline;text-decoration-color:var(--border)}
+    .tool-meta a:hover{color:var(--text)}
+    .tool-card p{font-size:0.88rem;color:var(--dim);margin-bottom:1rem;line-height:1.7}
+    .tool-card p a{color:var(--dim);text-decoration:underline;text-decoration-color:var(--border)}
+    .tool-card p a:hover{color:var(--text)}
+    .tool-card ul{font-size:0.88rem;line-height:1.7;padding-left:1.2rem;color:var(--dim)}
+    .tool-card ul li strong{color:var(--text)}
+    .tool-verdict{margin-top:1rem;padding-top:0.8rem;border-top:1px solid var(--border);font-size:0.85rem;color:var(--dim)}
+    .tool-verdict strong{color:var(--amber)}
+    .compare-table-wrap{overflow-x:auto;margin:2rem 0;-webkit-overflow-scrolling:touch}
+    .compare-table{width:100%;border-collapse:collapse;font-size:0.82rem;min-width:900px}
+    .compare-table th,.compare-table td{padding:0.7rem 0.8rem;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
+    .compare-table th{background:var(--surface);color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;font-size:0.72rem;position:sticky;top:0}
+    .compare-table td:first-child{font-weight:600;color:var(--text)}
+    .compare-table tr:hover td{background:var(--surface)}
+    .y{color:var(--green)}
+    .n{color:var(--red)}
+    .p{color:var(--amber)}
+    .tl{color:var(--text);text-decoration:underline;text-decoration-color:var(--border)}
+    .tl:hover{color:var(--green)}
+    .verdict-box{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.4rem 1.6rem;margin:1.2rem 0}
+    .verdict-box h3{margin:0 0 0.8rem;font-size:1rem}
+    .verdict-box ul{font-size:0.88rem;line-height:1.8;padding-left:1.2rem;color:var(--dim)}
+    .verdict-box ul li strong{color:var(--text)}
+    .axis-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;margin:1.5rem 0}
+    .axis-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem}
+    .axis-card h4{margin:0 0 0.4rem;font-size:0.9rem;color:var(--amber)}
+    .axis-card h4 a{color:inherit;text-decoration:none}
+    .axis-card h4 a:hover{text-decoration:underline}
+    .axis-card p{font-size:0.85rem;color:var(--dim);margin:0;line-height:1.6}
+    .tldr{background:oklch(0.82 0.17 85 / .08);border:1px solid oklch(0.82 0.17 85 / .25);border-radius:8px;padding:1.4rem 1.6rem;margin:2rem 0}
+    .tldr h3{margin:0 0 0.6rem;font-size:0.95rem;color:var(--amber)}
+    .tldr p{font-size:0.88rem;color:var(--dim);margin:0 0 0.3rem;line-height:1.7}
+    .tldr p:last-child{margin:0}
+    .winner-badge{display:inline-block;font-family:var(--font-mono);font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:2px 6px;border-radius:3px;background:oklch(0.80 0.18 145 / .15);color:var(--green);margin-left:0.4rem;vertical-align:middle}
+    @media(max-width:700px){
+      .axis-grid{grid-template-columns:1fr}
+    }
+  </style>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/blog-best-terminal-ai-coding-agents-2026.jpg">
+  <meta name="twitter:title" content="Best Terminal AI Coding Agents in 2026: 8 CLI Tools Compared">
+  <meta name="twitter:description" content="Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider, Warp, Goose, and Amazon Q Developer CLI — head-to-head on models, pricing, features, and workflows.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/lanes-2.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/blog/">Blog</a> <span class="sep">&rsaquo;</span> <span>Best Terminal AI Coding Agents 2026</span></div>
+
+    <h1>Best Terminal AI Coding Agents in 2026</h1>
+    <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.5rem">Updated December 2026</p>
+    <p class="subtitle">The IDE is optional. In 2026, the most productive developers run AI coding agents directly in the terminal: headless, scriptable, parallelizable. Eight CLI tools now dominate this space: <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a>, <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a>, and <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a>. This guide compares all of them.</p>
+
+    <!-- EXP-020: top-of-page CTA, 174 PVs / 2 GH clicks (1.2% CVR); same pattern as EXP-015 -->
+
+    <!-- ───────── TL;DR ───────── -->
+    <div class="tldr">
+      <h3>Quick picks</h3>
+      <p><strong>Best overall:</strong> <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>: strongest model, deepest extensibility, built for agent fleets</p>
+      <p><strong>Best free:</strong> <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>: included with every ChatGPT plan, Free included; OS-level sandboxing; Apache 2.0</p>
+      <p><strong>Best open source:</strong> <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>: about 236k GitHub stars, free models with no account, MIT license</p>
+      <p><strong>Best for Google models:</strong> <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>: replaced Gemini CLI for individual accounts in June 2026, with a free tier</p>
+      <p><strong>Best git integration:</strong> <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>: auto-commits every edit and keeps a repo map, though it has had no commits since May 2026</p>
+      <p data-cta-loc="exp174-pick"><strong>Best for running several at once:</strong> <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux</a>: runs Claude Code, Codex, Gemini CLI and OpenCode side by side as workers on one board, from your browser or phone, self-hosted free or on an always-on <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux Cloud</a> server, starting at $5K implementation and $5K per month</p>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
+      <strong>What changed since August 2026</strong> (checked December 26, 2026; the tool sections below were written in August):
+      <ul style="margin:0.6rem 0 0;">
+        <li><strong>Gemini CLI</strong> no longer has a free tier for individuals. On June 18, 2026 free and Google AI Pro/Ultra access moved to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> (<code>agy</code>, closed source); Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers (<a href="https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/" target="_blank" rel="noopener">Google&rsquo;s note</a>).</li>
+        <li><strong>Amazon Q Developer CLI</strong> is now <a href="https://kiro.dev/docs/upgrade-guides/migrating-from-q/" target="_blank" rel="noopener">Kiro CLI</a>; <code>q</code> still runs, but new features ship only in Kiro. Kiro plans: Free (50 credits), Pro $20, Pro+ $40, Pro Max $100, Power $200.</li>
+        <li><strong>Codex CLI</strong> is included on every ChatGPT plan, the free one too; Go is $8/mo. December releases added <code>codex --cloud</code> for cloud tasks.</li>
+        <li><strong>Warp</strong> open-sourced its client (AGPL-3.0, about 66k stars). Plans: Free with no included agent credits, Build $20, Max $200, Business $50 per user.</li>
+        <li><strong>Goose</strong> moved to <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">aaif-goose/goose</a> under the Linux Foundation&rsquo;s Agentic AI Foundation (about 58k stars).</li>
+        <li><strong>Aider</strong> has had no commits since May 2026; its last release is 0.86.2 (February 2026).</li>
+        <li><strong>New:</strong> <a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">Pi</a>, a minimal, extensible MIT-licensed coding agent (about 127k stars), and Factory&rsquo;s Droid CLI (Free with your own inference, Pro $20). Cursor&rsquo;s CLI now ships inside <strong>Grok Build</strong> after Cursor&rsquo;s rename on November 30.</li>
+      </ul>
+    </div>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>Running more than one of these?</strong> amux runs Claude Code, Codex, Gemini CLI and OpenCode side by side, each as a worker on one shared board you steer from your browser or phone. Self-host it free, or let <strong>amux Cloud</strong> keep them running on your own server at <code>yourname.amux.io</code> while your laptop sleeps, starting at $5K implementation and $5K per month.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=best-terminal-ai-coding-agents-2026">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">Self-host free on GitHub</a>
+      </div>
+    </div>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#why" style="color:var(--dim);text-decoration:none;">Why Terminal Agents Won</a></li>
+        <li><a href="#table" style="color:var(--dim);text-decoration:none;">Master Comparison Table</a></li>
+        <li><a href="#claude-code" style="color:var(--dim);text-decoration:none;">Claude Code</a></li>
+        <li><a href="#gemini-cli" style="color:var(--dim);text-decoration:none;">Gemini CLI</a></li>
+        <li><a href="#codex-cli" style="color:var(--dim);text-decoration:none;">Codex CLI</a></li>
+        <li><a href="#opencode" style="color:var(--dim);text-decoration:none;">OpenCode</a></li>
+        <li><a href="#aider" style="color:var(--dim);text-decoration:none;">Aider</a></li>
+        <li><a href="#warp" style="color:var(--dim);text-decoration:none;">Warp</a></li>
+        <li><a href="#goose" style="color:var(--dim);text-decoration:none;">Goose</a></li>
+        <li><a href="#q-developer" style="color:var(--dim);text-decoration:none;">Amazon Q Developer CLI</a></li>
+        <li><a href="#pricing" style="color:var(--dim);text-decoration:none;">Pricing Comparison</a></li>
+        <li><a href="#choose" style="color:var(--dim);text-decoration:none;">How to Choose</a></li>
+        <li><a href="#orchestration" style="color:var(--dim);text-decoration:none;">Orchestrating Multiple Agents</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         WHY TERMINAL
+         ═══════════════════════════════════════════════════════════════ -->
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
+    <h2 id="why">Why Terminal Agents Won</h2>
+    <p>The shift from AI-powered IDEs to terminal-native agents is the defining developer tools trend of 2026. Three forces drove it:</p>
+    <ul>
+      <li><strong>Parallelism</strong> &mdash; a CLI process is trivially spawnable. Run 10 agents in <a href="https://github.com/tmux/tmux" target="_blank" rel="noopener">tmux</a>, 50 in an orchestrator like <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a>. You can&rsquo;t open 50 IDE windows.</li>
+      <li><strong>Automation</strong> &mdash; terminal agents are scriptable. Pipe them into CI/CD, cron jobs, and <a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Actions</a>. An IDE needs a human sitting in front of it.</li>
+      <li><strong>Headless operation</strong> &mdash; agents that run overnight, on remote servers, or in cloud VMs don&rsquo;t need a display. Terminal agents are display-optional by design.</li>
+    </ul>
+    <p>The market validated this: <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> hit 150k stars in months. <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> launched with the most generous free tier in the space. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex</a> rewrote their CLI in Rust. Every major AI lab now ships a terminal agent.</p>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         MASTER TABLE
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="table">Master Comparison Table</h2>
+    <div class="compare-table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Feature</th>
+            <th><a href="https://code.claude.com/" target="_blank" rel="noopener" class="tl">Claude Code</a></th>
+            <th><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener" class="tl">Gemini CLI</a></th>
+            <th><a href="https://github.com/openai/codex" target="_blank" rel="noopener" class="tl">Codex CLI</a></th>
+            <th><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener" class="tl">OpenCode</a></th>
+            <th><a href="https://aider.chat/" target="_blank" rel="noopener" class="tl">Aider</a></th>
+            <th><a href="https://www.warp.dev/" target="_blank" rel="noopener" class="tl">Warp</a></th>
+            <th><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" class="tl">Goose</a></th>
+            <th><a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener" class="tl">Q Dev CLI</a></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Maker</td>
+            <td><a href="https://anthropic.com/" target="_blank" rel="noopener" class="tl">Anthropic</a></td>
+            <td><a href="https://google.com/" target="_blank" rel="noopener" class="tl">Google</a></td>
+            <td><a href="https://openai.com/" target="_blank" rel="noopener" class="tl">OpenAI</a></td>
+            <td><a href="https://opencode.ai/" target="_blank" rel="noopener" class="tl">Anomaly</a></td>
+            <td><a href="https://aider.chat/" target="_blank" rel="noopener" class="tl">Paul Gauthier</a></td>
+            <td><a href="https://www.warp.dev/" target="_blank" rel="noopener" class="tl">Warp Inc.</a></td>
+            <td><a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener" class="tl">AAIF / Linux Fdn</a></td>
+            <td><a href="https://aws.amazon.com/" target="_blank" rel="noopener" class="tl">AWS</a></td>
+          </tr>
+          <tr>
+            <td>License</td>
+            <td class="p">Source-available</td>
+            <td class="y">Apache 2.0</td>
+            <td class="y">Apache 2.0</td>
+            <td class="y">MIT</td>
+            <td class="y">Apache 2.0</td>
+            <td class="y">AGPL-3.0</td>
+            <td class="y">Apache 2.0</td>
+            <td class="y">MIT + Apache 2.0</td>
+          </tr>
+          <tr>
+            <td>GitHub stars (Dec 2026)</td>
+            <td>~159k</td>
+            <td>~110k</td>
+            <td>~138k</td>
+            <td>~232k</td>
+            <td>~50k</td>
+            <td>~66k</td>
+            <td>~57k</td>
+            <td>&mdash;</td>
+          </tr>
+          <tr>
+            <td>Language</td>
+            <td>TypeScript</td>
+            <td>TypeScript</td>
+            <td>Rust</td>
+            <td>Go</td>
+            <td>Python</td>
+            <td>Rust</td>
+            <td>Rust</td>
+            <td>Rust</td>
+          </tr>
+          <tr>
+            <td>Free tier</td>
+            <td class="p">Limited</td>
+            <td class="p">None for individuals (since June 2026)</td>
+            <td class="y">ChatGPT Free</td>
+            <td class="y">BYOK (free)</td>
+            <td class="y">BYOK (free)</td>
+            <td class="y">Free, bring your own AI</td>
+            <td class="y">BYOK (free)</td>
+            <td class="y">Free tier</td>
+          </tr>
+          <tr>
+            <td>Paid from</td>
+            <td>$20/mo</td>
+            <td>Code Assist or paid API</td>
+            <td>$8/mo (ChatGPT Go)</td>
+            <td>$0 (BYOK)</td>
+            <td>$0 (BYOK)</td>
+            <td>$18/mo</td>
+            <td>$0 (BYOK)</td>
+            <td>~$19/user/mo</td>
+          </tr>
+          <tr>
+            <td>Multi-model</td>
+            <td class="n">Claude only</td>
+            <td class="n">Gemini only</td>
+            <td class="n">OpenAI only</td>
+            <td class="y">75+ providers</td>
+            <td class="y">100+ models</td>
+            <td class="y">Claude, GPT, Gemini</td>
+            <td class="y">15+ providers</td>
+            <td class="n">Claude via Bedrock</td>
+          </tr>
+          <tr>
+            <td>Context window</td>
+            <td>200K</td>
+            <td class="y">1M</td>
+            <td>272K (up to 1M)</td>
+            <td>Varies by model</td>
+            <td>Varies by model</td>
+            <td>Varies by model</td>
+            <td>Varies by model</td>
+            <td>Varies</td>
+          </tr>
+          <tr>
+            <td>SWE-bench</td>
+            <td class="y">~82% (Opus 4.7)</td>
+            <td>&mdash;</td>
+            <td>~72&ndash;75%</td>
+            <td>Varies by model</td>
+            <td>Varies by model</td>
+            <td>71%</td>
+            <td>Varies by model</td>
+            <td>&mdash;</td>
+          </tr>
+          <tr>
+            <td>Sandboxing</td>
+            <td class="p">Permission system</td>
+            <td class="p">Permission system</td>
+            <td class="y">OS-level</td>
+            <td class="p">Confirmation prompts</td>
+            <td class="p">Confirmation prompts</td>
+            <td class="y">Cloud VMs</td>
+            <td class="p">Approval required</td>
+            <td class="p">Permission system</td>
+          </tr>
+          <tr>
+            <td>MCP support</td>
+            <td class="y">Yes</td>
+            <td class="y">Yes</td>
+            <td class="y">Yes</td>
+            <td class="p">Limited</td>
+            <td class="p">Limited</td>
+            <td class="p">Limited</td>
+            <td class="y">70+ extensions</td>
+            <td class="n">No</td>
+          </tr>
+          <tr>
+            <td>Subagents</td>
+            <td class="y">Built-in</td>
+            <td class="n">No</td>
+            <td class="p">Via Automations</td>
+            <td class="n">No</td>
+            <td class="p">Architect mode</td>
+            <td class="y">Multi-threading</td>
+            <td class="p">Recipes</td>
+            <td class="n">No</td>
+          </tr>
+          <tr>
+            <td>Hooks / lifecycle</td>
+            <td class="y">7 hook types</td>
+            <td class="p">Limited</td>
+            <td class="y">Hooks system</td>
+            <td class="n">No</td>
+            <td class="p">In-chat commands</td>
+            <td class="p">Agent configs</td>
+            <td class="y">YAML recipes</td>
+            <td class="n">No</td>
+          </tr>
+          <tr>
+            <td>SDK</td>
+            <td class="y"><a href="https://code.claude.com/docs/en/agent-sdk/overview" target="_blank" rel="noopener" class="tl">Python + TS</a></td>
+            <td class="n">No</td>
+            <td class="p">Automations API</td>
+            <td class="n">No</td>
+            <td class="n">No</td>
+            <td class="n">No</td>
+            <td class="p">goose serve API</td>
+            <td class="n">No</td>
+          </tr>
+          <tr>
+            <td>Git integration</td>
+            <td class="y">Full</td>
+            <td class="y">Full</td>
+            <td class="y">Auto-PR</td>
+            <td class="y">Full</td>
+            <td class="y">Auto-commit</td>
+            <td class="y">Full</td>
+            <td class="y">Full</td>
+            <td class="p">Limited</td>
+          </tr>
+          <tr>
+            <td>IDE extensions</td>
+            <td class="y">VS Code + JetBrains</td>
+            <td class="y">VS Code</td>
+            <td class="y">VS Code + Cursor</td>
+            <td class="y">Desktop app</td>
+            <td class="p">Via editor cmds</td>
+            <td class="y">Native IDE</td>
+            <td class="y">Desktop app</td>
+            <td class="p">VS Code (Q ext)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="font-size:0.78rem;color:var(--muted);margin-top:-1rem;">
+      <span class="y">Green</span> = full support &nbsp;
+      <span class="p">Amber</span> = partial/limited &nbsp;
+      <span class="n">Red</span> = not supported &nbsp;
+      Star counts approximate as of May 2026.
+    </p>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         CLAUDE CODE
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="claude-code"><a href="https://code.claude.com/" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Claude Code</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a><span class="winner-badge">best overall</span></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a></span>
+        <span>TypeScript</span>
+        <span><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">~159k stars on GitHub</a></span>
+      </div>
+      <p><a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s terminal agent is the most feature-complete CLI coding tool available. It runs as the <code>claude</code> command with support for <a href="https://code.visualstudio.com/" target="_blank" rel="noopener">VS Code</a>, <a href="https://www.jetbrains.com/" target="_blank" rel="noopener">JetBrains</a>, a native <a href="https://code.claude.com/docs/en/desktop" target="_blank" rel="noopener">desktop app</a>, and a <a href="https://claude.ai/code" target="_blank" rel="noopener">web interface</a>. The <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">source is on GitHub</a>.</p>
+      <ul>
+        <li><strong><a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a></strong> &mdash; ~82% SWE-bench Verified, the highest score of any AI coding agent</li>
+        <li><strong><a href="https://code.claude.com/docs/en/sub-agents" target="_blank" rel="noopener">Subagents</a></strong> &mdash; spawn specialized child agents with scoped tools and independent context windows</li>
+        <li><strong><a href="https://code.claude.com/docs/en/hooks" target="_blank" rel="noopener">Hooks</a></strong> &mdash; 7 lifecycle events trigger shell commands (PreToolUse, PostToolUse, Stop, etc.)</li>
+        <li><strong><a href="https://code.claude.com/docs/en/agent-sdk/overview" target="_blank" rel="noopener">Agent SDK</a></strong> &mdash; Python and TypeScript libraries for building custom agents programmatically</li>
+        <li><strong><a href="https://code.claude.com/docs/en/routines" target="_blank" rel="noopener">Routines</a></strong> &mdash; async automations on <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s cloud, triggered by schedule or GitHub events</li>
+        <li><strong><a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a></strong> &mdash; connect to <a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">hundreds of servers</a> for databases, browsers, and external APIs</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers who want the highest code quality, deepest extensibility, and the ability to scale from one agent to a fleet of 50+. The only CLI agent with a full SDK, hooks system, subagents, cloud routines, and mobile monitoring.<br>
+        <strong>Trade-off:</strong> Locked to Claude models. Requires $20/mo Pro subscription or API key. No true OS-level sandboxing (uses permission system instead).
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         GEMINI CLI
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="gemini-cli"><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Gemini CLI</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://google.com/" target="_blank" rel="noopener">Google</a></span>
+        <span>TypeScript &middot; Apache 2.0</span>
+        <span><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">~110k stars on GitHub</a></span>
+      </div>
+      <p><a href="https://google.com/" target="_blank" rel="noopener">Google</a>&rsquo;s entry into the terminal agent space launched with 1,000 free requests a day for any Google account. Since June 18, 2026 that free access, and Google AI Pro and Ultra, belong to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, and Gemini CLI serves Gemini Code Assist Standard and Enterprise customers and paid API keys. It uses the <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini 3 Pro</a> model with a 1M token context window &mdash; the largest default context of any CLI agent.</p>
+      <ul>
+        <li><strong>No free tier for individuals since June 2026:</strong> free and Google AI Pro/Ultra access moved to Antigravity CLI.</li>
+        <li><strong>1M token context</strong> &mdash; feed entire codebases, documentation, and specs into a single session without chunking</li>
+        <li><strong>Multimodal</strong> &mdash; process audio, video, PDFs, and images alongside code. Useful for debugging from screenshots or processing design specs.</li>
+        <li><strong><a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> integration</strong> &mdash; extensible via <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">Model Context Protocol</a> servers</li>
+        <li><strong><a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Action</a></strong> &mdash; run Gemini CLI in CI/CD workflows for automated code review and generation</li>
+        <li><strong><a href="https://code.visualstudio.com/" target="_blank" rel="noopener">VS Code</a> integration</strong> &mdash; available via <a href="https://cloud.google.com/gemini/docs/codeassist/overview" target="_blank" rel="noopener">Gemini Code Assist</a></li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Teams on Gemini Code Assist Standard or Enterprise, and anyone on a paid Gemini API key who wants the 1M context window for large codebases. For free Google access, use <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> instead.<br>
+        <strong>Trade-off:</strong> Locked to Gemini models. Gemini&rsquo;s code quality trails Opus 4.7 on benchmarks. No subagent system, hooks, or SDK for advanced automation.
+      </div>
+      <div style="background:color-mix(in srgb, var(--c-amber) 7%, transparent);border:1px solid color-mix(in srgb, var(--c-amber) 25%, transparent);border-radius:6px;padding:10px 14px;margin-top:1rem;font-size:0.83rem;color:var(--dim);">
+        <strong>July 2026 update:</strong> Google rebranded and relaunched Gemini CLI as <strong>Antigravity CLI (agy)</strong> on June 18, 2026. Free and Google AI Pro/Ultra access moved to Antigravity CLI; Gemini CLI itself now serves Gemini Code Assist Standard and Enterprise customers. If you installed <code>gemini-cli</code> before June 2026, it still works — but new installs use <code>npm i -g @antigravity/cli</code>. amux supports orchestrating multiple Antigravity CLI sessions the same way it does Gemini CLI.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         CODEX CLI
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="codex-cli"><a href="https://github.com/openai/codex" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Codex CLI</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://github.com/openai/codex" target="_blank" rel="noopener">OpenAI Codex CLI</a><span class="winner-badge">safest sandbox</span></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a></span>
+        <span>Rust &middot; Apache 2.0</span>
+        <span><a href="https://github.com/openai/codex" target="_blank" rel="noopener">~138k stars on GitHub</a></span>
+      </div>
+      <p><a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>&rsquo;s Rust-native terminal agent combines speed with the strongest sandboxing of any CLI tool. It uses <a href="https://developer.apple.com/documentation/security/app-sandbox" target="_blank" rel="noopener">Apple Seatbelt</a> on macOS and <a href="https://docs.kernel.org/userspace-api/landlock.html" target="_blank" rel="noopener">Landlock</a>/<a href="https://man7.org/linux/man-pages/man2/seccomp.2.html" target="_blank" rel="noopener">seccomp</a> on Linux for true OS-level isolation &mdash; the agent physically cannot access files or network resources outside its sandbox.</p>
+      <ul>
+        <li><strong>OS-level sandboxing</strong> &mdash; not just permission prompts; kernel-level restrictions prevent unauthorized filesystem and network access</li>
+        <li><strong>Rust-native speed</strong> &mdash; 240+ tokens/sec throughput, fast startup, low memory footprint</li>
+        <li><strong>Hooks system</strong> &mdash; policy and auditing hooks for enterprise compliance workflows</li>
+        <li><strong>Auto-PR workflow</strong> &mdash; generates and submits pull requests automatically from agent output</li>
+        <li><strong>Cloud platform</strong> &mdash; the Automations API runs agents in sandboxed cloud environments, triggered by issues, CI events, and webhooks</li>
+        <li><strong>272K default context</strong> &mdash; configurable up to 1M tokens</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Security-conscious teams that need provable isolation between agent and host. Enterprise environments with compliance requirements. Developers who want fast Rust-native execution.<br>
+        <strong>Trade-off:</strong> Locked to OpenAI models. Cloud tasks take 1&ndash;30 minutes (not instant). The CLI and cloud platform are different products with different APIs. No subagent system within the CLI.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         OPENCODE
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="opencode"><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">OpenCode</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a><span class="winner-badge">most popular</span></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://opencode.ai/" target="_blank" rel="noopener">Anomaly Innovations</a> (SST team)</span>
+        <span>Go &middot; MIT</span>
+        <span><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">~232k stars on GitHub</a></span>
+      </div>
+      <p>The fastest-growing open-source AI coding agent, built by the team behind <a href="https://sst.dev/" target="_blank" rel="noopener">SST</a> (Serverless Stack, YC 2021). <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> supports <strong>75+ LLM providers</strong> out of the box &mdash; no vendor lock-in. The Go-based <a href="https://github.com/charmbracelet/bubbletea" target="_blank" rel="noopener">Bubble Tea</a> TUI is fast and polished, with session management, an integrated editor, and persistent <a href="https://sqlite.org/" target="_blank" rel="noopener">SQLite</a> storage.</p>
+      <ul>
+        <li><strong>75+ providers</strong> &mdash; <a href="https://anthropic.com/" target="_blank" rel="noopener">Claude</a>, <a href="https://openai.com/" target="_blank" rel="noopener">GPT</a>, <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini</a>, <a href="https://www.deepseek.com/" target="_blank" rel="noopener">DeepSeek</a>, <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> (local), <a href="https://openrouter.ai/" target="_blank" rel="noopener">OpenRouter</a>, <a href="https://aws.amazon.com/bedrock/" target="_blank" rel="noopener">Bedrock</a>, <a href="https://azure.microsoft.com/en-us/products/ai-services/openai-service" target="_blank" rel="noopener">Azure OpenAI</a>, <a href="https://groq.com/" target="_blank" rel="noopener">Groq</a>, and more</li>
+        <li><strong>Rich TUI</strong> &mdash; built with <a href="https://github.com/charmbracelet/bubbletea" target="_blank" rel="noopener">Bubble Tea</a> for a polished in-terminal experience with syntax highlighting and session management</li>
+        <li><strong>LSP support</strong> &mdash; language server integration for code intelligence and diagnostics</li>
+        <li><strong>Session persistence</strong> &mdash; conversations stored in <a href="https://sqlite.org/" target="_blank" rel="noopener">SQLite</a>, resume any session later</li>
+        <li><strong><a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Action</a></strong> &mdash; mention <code>@opencode</code> in comments to trigger agent runs in CI</li>
+        <li><strong>Desktop app</strong> &mdash; optional GUI alongside the CLI for those who want it</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers who want maximum model flexibility with zero vendor lock-in. Privacy-conscious users who want to run local models via <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a>. Anyone who wants the most-starred open-source option with an active community.<br>
+        <strong>Trade-off:</strong> No subagent system, hooks, or SDK. Code quality depends entirely on which model you choose. Newer project with less battle-testing than <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> or <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         AIDER
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="aider"><a href="https://aider.chat/" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Aider</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a><span class="winner-badge">best git integration</span></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://aider.chat/" target="_blank" rel="noopener">Paul Gauthier</a></span>
+        <span>Python &middot; Apache 2.0</span>
+        <span><a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener">~50k stars on GitHub</a></span>
+      </div>
+      <p>The original terminal AI coding agent, first released in 2023. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> pioneered the &ldquo;AI pair programmer in your terminal&rdquo; pattern. Its defining feature is <strong>git-native workflow</strong>: every AI edit automatically becomes a git commit with a meaningful message, making changes reviewable, revertible, and auditable. 72% of Aider&rsquo;s own codebase was written by Aider.</p>
+      <ul>
+        <li><strong>Auto-commit</strong> &mdash; every edit is a git commit with an AI-generated message. Full audit trail, easy revert.</li>
+        <li><strong>100+ models</strong> &mdash; works best with <a href="https://anthropic.com/" target="_blank" rel="noopener">Claude Sonnet</a>, <a href="https://www.deepseek.com/" target="_blank" rel="noopener">DeepSeek</a>, <a href="https://openai.com/" target="_blank" rel="noopener">GPT-4o/o3</a>. Also supports <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini</a>, <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a>, and any <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>-compatible API.</li>
+        <li><strong>Repo map</strong> &mdash; uses <a href="https://tree-sitter.github.io/tree-sitter/" target="_blank" rel="noopener">tree-sitter</a> to understand codebase structure without ingesting every file into context</li>
+        <li><strong>Architect mode</strong> &mdash; two-model workflow where a &ldquo;thinking&rdquo; model plans changes and a &ldquo;coding&rdquo; model implements them</li>
+        <li><strong>5.3M+ installs</strong> &mdash; the most battle-tested terminal agent with years of real-world usage via <a href="https://pypi.org/project/aider-chat/" target="_blank" rel="noopener">PyPI</a></li>
+        <li><strong>Edit-format leaderboard</strong> &mdash; Aider maintains its own <a href="https://aider.chat/docs/leaderboards/" target="_blank" rel="noopener">public benchmark</a> measuring real edit quality across models</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers who want clean git history from AI edits. Teams that need auditable, reviewable AI-generated changes. Anyone who values maturity and battle-testing over cutting-edge features.<br>
+        <strong>Trade-off:</strong> No subagent system, hooks, or cloud automation. Single-session design (no built-in parallelism). Python dependency can be a friction point. Less agentic than <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> &mdash; designed more for pair programming than autonomous operation.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         WARP
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="warp"><a href="https://www.warp.dev/" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Warp</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp Inc.</a></span>
+        <span>Rust &middot; AGPL-3.0</span>
+        <span><a href="https://github.com/warpdotdev/warp" target="_blank" rel="noopener">~66k stars on GitHub</a></span>
+      </div>
+      <p><a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a> is the terminal itself rather than a CLI agent you run inside one. It calls itself an agentic development environment: the Warp Terminal (macOS, Linux and Windows) has its own Warp Agent that routes work across models from OpenAI, Anthropic and others, and it can host the other agents on this list.</p>
+      <ul>
+        <li><strong>Runs other agents:</strong> Claude Code, Codex, OpenCode and Gemini CLI in vertical tabs that show each session's git branch, worktree and pull request</li>
+        <li><strong>Cloud agents:</strong> the Oz platform runs agents on Warp's servers, and Warp Factories define fleets of agents in a YAML file</li>
+        <li><strong>Open client:</strong> the client code is on GitHub under AGPL v3, with the UI crates under MIT</li>
+        <li><strong>Large user base:</strong> Warp says more than 800,000 developers use it</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers who want a modern terminal with an agent built in and their other CLI agents in tabs.<br>
+        <strong>Trade-off:</strong> It is a desktop app, so it is not headless. Plans run from free to $200 a month, or $50 per seat for teams. For a shared board and phone access across many agents, see <a href="/compare/amux-vs-warp/">amux vs Warp</a>.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         GOOSE
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="goose"><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Goose</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a></h3>
+      <div class="tool-meta">
+        <span>Originally <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a>, now <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">AAIF / Linux Foundation</a></span>
+        <span>Rust &middot; Apache 2.0</span>
+        <span><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">~57k stars on GitHub</a></span>
+      </div>
+      <p>Not just a coding agent &mdash; <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> is a <strong>general-purpose AI agent</strong> for code, workflows, research, and automation. Originally created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> (Square&rsquo;s parent company), it was donated to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025 alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>.</p>
+      <ul>
+        <li><strong>70+ <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> extensions</strong> &mdash; the largest MCP extension ecosystem of any agent. Connect to databases, APIs, browsers, and cloud services.</li>
+        <li><strong>15+ providers</strong> &mdash; <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>, <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>, <a href="https://google.com/" target="_blank" rel="noopener">Google</a>, <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a>, <a href="https://openrouter.ai/" target="_blank" rel="noopener">OpenRouter</a>, <a href="https://aws.amazon.com/bedrock/" target="_blank" rel="noopener">Bedrock</a>, <a href="https://azure.microsoft.com/" target="_blank" rel="noopener">Azure</a>, and more</li>
+        <li><strong>YAML recipes</strong> &mdash; portable, shareable workflow configurations for repeatable tasks</li>
+        <li><strong><code>goose serve</code></strong> &mdash; background service mode with a REST API for programmatic control</li>
+        <li><strong>Multi-interface</strong> &mdash; CLI, desktop app, and API all available</li>
+        <li><strong>Linux Foundation governance</strong> &mdash; institutional backing ensures long-term maintenance and neutrality</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers who need an agent that goes beyond coding &mdash; research, workflow automation, data analysis, and operations tasks. Teams that value vendor-neutral, foundation-governed open source. MCP power users who want the largest extension ecosystem.<br>
+        <strong>Trade-off:</strong> Broader scope means it&rsquo;s less specialized for pure coding tasks than <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>. No built-in subagent system or hooks. Quality depends heavily on the model you choose.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         AMAZON Q DEVELOPER CLI
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="q-developer"><a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Amazon Q Developer CLI</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://aws.amazon.com/" target="_blank" rel="noopener">AWS</a></span>
+        <span>Rust &middot; MIT + Apache 2.0</span>
+        <span><a href="https://github.com/aws/amazon-q-developer-cli" target="_blank" rel="noopener">GitHub</a></span>
+      </div>
+      <p><a href="https://aws.amazon.com/" target="_blank" rel="noopener">AWS</a>&rsquo;s terminal agent packs three capabilities into one tool: an AI chat agent that reads and edits files, inline ghost-text shell autocompletion, and natural-language-to-bash translation. Powered by <a href="https://anthropic.com/" target="_blank" rel="noopener">Claude 3.7 Sonnet</a> via <a href="https://aws.amazon.com/bedrock/" target="_blank" rel="noopener">Amazon Bedrock</a>, with deep native knowledge of AWS services.</p>
+      <ul>
+        <li><strong>Deep AWS knowledge</strong> &mdash; query live AWS resources, inspect IAM roles, generate least-privilege policies. The only agent with native cloud infrastructure awareness.</li>
+        <li><strong>Shell autocompletion</strong> &mdash; ghost-text completions for shell commands, not just code. Natural-language-to-bash translation.</li>
+        <li><strong>Free tier</strong> &mdash; genuinely useful monthly limits with no credit card required. Also available as a <a href="https://github.com/marketplace" target="_blank" rel="noopener">GitHub Marketplace</a> integration with no AWS account needed.</li>
+        <li><strong>Multi-turn conversations</strong> &mdash; maintains context across turns for complex debugging sessions</li>
+        <li><strong>Cross-platform</strong> &mdash; macOS, Linux, and Windows (via WSL, native Windows in preview)</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> AWS-heavy teams who want AI assistance that understands their cloud infrastructure natively. DevOps engineers managing IAM, Lambda, ECS, and other AWS services from the terminal.<br>
+        <strong>Trade-off:</strong> Limited model choice (Claude via Bedrock). AWS-centric &mdash; less useful if you&rsquo;re not on AWS. No MCP support, subagents, or hooks. Less capable as a general coding agent than <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>.
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         PRICING
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="pricing">Pricing Comparison</h2>
+    <div class="compare-table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Free tier</th>
+            <th>Paid plan</th>
+            <th>Model cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener" class="tl">Gemini CLI</a></td>
+            <td class="p">None for individuals (moved to Antigravity CLI)</td>
+            <td>Gemini Code Assist Standard or Enterprise</td>
+            <td>Included, or paid API key</td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener" class="tl">OpenCode</a></td>
+            <td class="y">Free (BYOK)</td>
+            <td>$0</td>
+            <td>Your API costs</td>
+          </tr>
+          <tr>
+            <td><a href="https://aider.chat/" target="_blank" rel="noopener" class="tl">Aider</a></td>
+            <td class="y">Free (BYOK)</td>
+            <td>$0</td>
+            <td>Your API costs</td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" class="tl">Goose</a></td>
+            <td class="y">Free (BYOK)</td>
+            <td>$0</td>
+            <td>Your API costs</td>
+          </tr>
+          <tr>
+            <td><a href="https://www.warp.dev/" target="_blank" rel="noopener" class="tl">Warp</a></td>
+            <td class="y">Free, bring your own AI</td>
+            <td>$20/mo (Build)</td>
+            <td>Included in credits</td>
+          </tr>
+          <tr>
+            <td><a href="https://kiro.dev/pricing/" target="_blank" rel="noopener" class="tl">Kiro CLI (was Q Developer CLI)</a></td>
+            <td class="y">50 credits</td>
+            <td>$20/mo (Pro)</td>
+            <td>Included</td>
+          </tr>
+          <tr>
+            <td><a href="https://code.claude.com/" target="_blank" rel="noopener" class="tl">Claude Code</a></td>
+            <td class="p">Limited</td>
+            <td>$20/mo (Pro)</td>
+            <td>Included (or API)</td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/openai/codex" target="_blank" rel="noopener" class="tl">Codex CLI</a></td>
+            <td class="y">ChatGPT Free</td>
+            <td>$8/mo (ChatGPT Go)</td>
+            <td>Included (or API)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p><strong>Bottom line:</strong> For zero-cost entry, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> runs on a free ChatGPT account and <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> offers free models with no account. Antigravity CLI has a free tier for Google accounts. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> and Goose are free with your own API keys. For heavy agentic work, Claude Code on a Max or Ultra plan or on the API gives the most predictable scaling.</p>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         HOW TO CHOOSE
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="choose">How to Choose</h2>
+
+    <div class="verdict-box">
+      <h3>By priority</h3>
+      <ul>
+        <li><strong>Best code quality</strong> &rarr; <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> with <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a> (~82% SWE-bench)</li>
+        <li><strong>Best free option</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (runs on a free ChatGPT account)</li>
+        <li><strong>Best for parallel agents</strong> &rarr; <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> + <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></li>
+        <li><strong>Best model flexibility</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> (75+ providers) or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (100+ models)</li>
+        <li><strong>Best security / sandboxing</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (OS-level isolation)</li>
+        <li><strong>Best git workflow</strong> &rarr; <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (auto-commit every edit)</li>
+        <li><strong>Best for AWS teams</strong> &rarr; <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a></li>
+        <li><strong>Best MCP ecosystem</strong> &rarr; <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> (70+ extensions)</li>
+        <li><strong>Best all-in-one environment</strong> &rarr; <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a></li>
+        <li><strong>Best for local/offline models</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> with <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></li>
+      </ul>
+    </div>
+
+    <div class="verdict-box">
+      <h3>By workflow</h3>
+      <ul>
+        <li><strong>Solo dev, maximum output</strong> &rarr; <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> in multiple tmux sessions, orchestrated by <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></li>
+        <li><strong>Team with mixed model preferences</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (each dev picks their model)</li>
+        <li><strong>Enterprise with compliance requirements</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (sandboxing) + <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Q Developer</a> (AWS-native)</li>
+        <li><strong>Learning / exploring AI coding</strong> &rarr; <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> (free) then graduate to <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a></li>
+        <li><strong>Open-source-only stack</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> (MIT) + <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> (Apache 2.0) + <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></li>
+      </ul>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         ORCHESTRATION
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="orchestration">Orchestrating Multiple Agents</h2>
+    <p>A single terminal agent is powerful. A fleet of them is transformative. The challenge isn&rsquo;t running one agent well &mdash; it&rsquo;s managing 10, 20, or 50 agents running in parallel without losing track of what each one is doing.</p>
+
+    <div class="axis-grid">
+      <div class="axis-card">
+        <h4><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></h4>
+        <p>Self-hosted control plane for <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> agent fleets. Web dashboard, mobile PWA, usage-limit resume and stall alerts, shared kanban board with atomic task claiming. Single Rust binary, zero dependencies.</p>
+      </div>
+      <div class="axis-card">
+        <h4>DIY tmux</h4>
+        <p>Roll your own with <a href="https://github.com/tmux/tmux" target="_blank" rel="noopener">tmux</a> scripts. Works for 2&ndash;5 agents. Breaks down at scale: no crash recovery, no dashboard, no task coordination, no mobile monitoring.</p>
+      </div>
+      <div class="axis-card">
+        <h4>Cloud platforms</h4>
+        <p><a href="https://code.claude.com/docs/en/routines" target="_blank" rel="noopener">Claude Code Routines</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex</a> Automations, and <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a> Background Agents run agents on cloud infrastructure. No local compute, but less control and higher cost.</p>
+      </div>
+    </div>
+
+    <div class="tool-card" style="border-color:var(--amber);">
+      <h3><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> &mdash; fleet orchestration for terminal agents</h3>
+      <div class="tool-meta">
+        <span>By <a href="https://mixpeek.com/" target="_blank" rel="noopener">Mixpeek</a></span>
+        <span>Source-available (MIT + Commons Clause)</span>
+        <span><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a></span>
+      </div>
+      <p>Each agent above is one session in one terminal. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> runs a team of them: Claude Code, Codex, Gemini CLI and OpenCode sessions as named workers on one shared board, which you watch and steer from a browser or your phone. It is one Rust binary plus SQLite, with about 600 GitHub stars.</p>
+      <p data-cta-loc="exp185-amux" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;margin:1rem 0;"><strong>Two ways to run it:</strong> install it free on your own Mac or Linux box with the command below, or skip the setup with <a href="/start/?source=best-terminal-ai-coding-agents-2026-amux" style="color:var(--accent);font-weight:600;">amux Cloud</a>: your own server at <code>yourname.amux.io</code>, so your terminal agents keep running when your laptop sleeps and you steer them from your phone. It starts at $5K implementation and $5K per month.</p>
+      <ul style="margin:0.8rem 0 0;font-size:0.88rem;color:var(--dim);">
+        <li><strong>One board:</strong> workers claim cards themselves, and two never take the same one</li>
+        <li><strong>Usage limits:</strong> amux holds the work at a limit and continues at the provider&rsquo;s reset</li>
+        <li><strong>Phone:</strong> a native iPhone and iPad app shows each worker&rsquo;s live terminal and the cards that need you</li>
+        <li><strong>Schedules:</strong> start an agent every night, or only when a check finds something to do</li>
+        <li><strong>Beyond code:</strong> email, CRM and browser work from the same dashboard, with sends held for your approval</li>
+      </ul>
+    </div>
+
+    <!-- EXP-014 GitHub CTA -->
+    <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px">
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux: run your whole team of terminal agents from one dashboard</div>
+        <div style="color:var(--muted);font-size:.9rem">Self-hosted control plane for Claude Code, Codex, Gemini CLI and OpenCode, with a shared board, usage-limit resume and an iPhone app. Source-available under MIT + Commons Clause, about 600 GitHub stars.</div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
+    </div>
+
+    <pre><code><span class="dim"># Install and run 5 agents on your project</span>
+curl -fsSL https://amux.io/install.sh | bash
+for i in 1 2 3 4 5; do amux register myproject-$i --dir ~/Dev/myproject --yolo; amux start myproject-$i --detach; done
+amux serve  <span class="dim"># → https://localhost:8824</span></code></pre>
+
+    <p>See our <a href="/blog/best-multi-agent-orchestrators-2026/">complete orchestrator comparison</a> for the full landscape.</p>
+
+    <!-- ═══════════════════════════════════════════════════════════════
+         FAQ
+         ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="faq">FAQ</h2>
+    <div style="margin:1.5rem 0;">
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What is the best free terminal AI coding agent in 2026?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p><a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> is the simplest free start: it runs on a free ChatGPT account. <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, Gemini CLI&rsquo;s successor for individuals, has a free tier with a weekly quota. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> are all free and open source but require bring-your-own API keys. Codex CLI itself is open source under Apache 2.0.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Which terminal AI coding agent has the best code quality?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> with <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a> leads <a href="https://www.swebench.com/" target="_blank" rel="noopener">SWE-bench Verified</a> at ~82%. However, code quality depends primarily on the model, not the tool. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> all let you use any model, so you can get top-tier quality from any of them by choosing the right provider.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Can I use local LLMs with terminal AI coding agents?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p>Yes. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and 75+ other providers. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> works with any <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>-compatible API including <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a>. <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> natively. <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> and <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> are locked to their respective cloud models.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What is the difference between a terminal AI coding agent and an AI IDE like Cursor?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p>Terminal agents run in your existing terminal &mdash; no GUI. They&rsquo;re scriptable, parallelizable, and can run headless on servers. AI IDEs like <a href="https://www.cursor.com/" target="_blank" rel="noopener">Cursor</a> and <a href="https://windsurf.com/" target="_blank" rel="noopener">Windsurf</a> are full graphical editors with inline completions and visual diffs. Terminal agents are better for automation and parallel work. IDEs are better for interactive editing. See our <a href="/blog/claude-code-vs-cursor-vs-windsurf/">Claude Code vs Cursor vs Windsurf</a> comparison for the full breakdown.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Which tool is best for running multiple agents in parallel?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> is purpose-built for parallel execution. Tools like <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> orchestrate fleets of 10&ndash;50+ <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> sessions with usage-limit resume, stall alerts, task coordination, and a web dashboard. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> supports parallel cloud sandbox tasks via the Automations API. <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a> runs up to 4 concurrent cloud agents on its free tier.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Is Gemini CLI really free?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p>Not for individuals any more. <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> had 1,000 free requests a day until June 18, 2026, when free <a href="https://google.com/" target="_blank" rel="noopener">Google</a> access and Google AI Pro/Ultra moved to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, which has a free tier with a weekly quota. Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers and paid API keys.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What happened to Goose? Is it still maintained by Block?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> was created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> and transferred to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025, alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>. It&rsquo;s actively maintained with 70+ MCP extensions and institutional backing.</p>
+        </div>
+      </details>
+
+      <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
+        <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Claude Code vs Gemini CLI vs Codex CLI: which should I pick?</summary>
+        <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
+          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> for highest quality (<a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a>, ~82% SWE-bench) and deepest features (hooks, subagents, SDK). <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> (Gemini CLI&rsquo;s successor for individuals) for Google&rsquo;s models with a free tier and a 1M-token context. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> for strongest security (OS-level sandboxing) and fastest execution (Rust-native, 240+ tok/s). All three are strong &mdash; pick based on your preferred model provider.</p>
+        </div>
+      </details>
+    </div>
+
+    <!-- ───────── CTA ───────── -->
+    <div style="background:var(--accent-dim);border:1px solid var(--amber);border-radius:8px;padding:1.4rem 1.6rem;margin:3rem 0 2rem;text-align:center;">
+      <p style="font-size:1rem;font-weight:600;margin:0 0 0.5rem;">One agent is a tool. A fleet is a force multiplier.</p>
+      <p style="font-size:0.88rem;color:var(--dim);margin:0 0 1rem;">amux orchestrates dozens of Claude Code agents with usage-limit resume, stall alerts, task coordination, and a web dashboard.</p>
+      <a href="/guides/getting-started/" style="display:inline-block;background:var(--amber);color:var(--bg);padding:0.6rem 1.4rem;border-radius:6px;text-decoration:none;font-weight:600;font-size:0.88rem;">Get Started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="display:inline-block;background:var(--surface);color:var(--text);padding:0.6rem 1.4rem;border-radius:6px;text-decoration:none;font-weight:600;font-size:0.88rem;margin-left:0.6rem;border:1px solid var(--border);">View on GitHub</a>
+    </div>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-end">
+      <h3>Or let amux Cloud run it for you</h3>
+      <p>Your agents keep running when your laptop sleeps, and you steer them from your phone with the web app or the iOS app. You get your own always-on server at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month, signed in with your own Claude, ChatGPT or Gemini account or an API key.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=best-terminal-ai-coding-agents-2026">Start amux Cloud</a>
+        <a class="btn" href="/pricing/">See pricing</a>
+      </div>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=best-terminal-ai-coding-agents-2026">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=best-terminal-ai-coding-agents-2026#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+    </div>
+
+    <!-- ───────── Related ───────── -->
+    <div class="related-guides" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Related</strong>
+      <ul style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="/blog/claude-code-vs-cursor-vs-windsurf/" style="color:var(--dim);text-decoration:none;">Claude Code vs Cursor vs Windsurf (2026)</a></li>
+        <li><a href="/blog/best-ai-coding-tools-2026/" style="color:var(--dim);text-decoration:none;">Best AI Coding Tools 2026 (all categories)</a></li>
+        <li><a href="/blog/best-multi-agent-orchestrators-2026/" style="color:var(--dim);text-decoration:none;">Best Multi-Agent Orchestrators 2026</a></li>
+        <li><a href="/guides/best-ai-coding-agent-dashboards-2026/" style="color:var(--dim);text-decoration:none;">Best AI Coding Agent Dashboards 2026</a></li>
+        <li><a href="/guides/best-claude-code-session-managers-2026/" style="color:var(--dim);text-decoration:none;">Best Claude Code Session Managers 2026</a></li>
+        <li><a href="/blog/best-ai-agent-sdks-2026/" style="color:var(--dim);text-decoration:none;">Best AI Agent SDKs 2026</a></li>
+        <li><a href="/compare/amux-vs-aider/" style="color:var(--dim);text-decoration:none;">amux vs Aider</a></li>
+        <li><a href="/compare/amux-vs-codex/" style="color:var(--dim);text-decoration:none;">amux vs OpenAI Codex</a></li>
+        <li><a href="/compare/amux-vs-goose/" style="color:var(--dim);text-decoration:none;">amux vs Goose</a></li>
+      </ul>
+    </div>
+
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+  <script>
+    fetch('https://api.github.com/repos/mixpeek/amux')
+      .then(r=>r.json())
+      .then(d=>{if(d.stargazers_count){const e=document.getElementById('gh-stars');if(e)e.textContent='('+d.stargazers_count.toLocaleString()+')'}})
+      .catch(()=>{});
+  </script>
+</body>
+</html>

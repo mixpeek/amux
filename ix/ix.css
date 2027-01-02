@@ -1,0 +1,15 @@
+/* amux.io live bars (site/ix/ix.js). The interactive figures are styled in scenes.css. */
+/* bars: the brand's night-shift lanes, as live decoration */
+.ix-lanes { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: inherit; overflow: hidden; cursor: crosshair; }
+.ix-lanes i { position: absolute; height: 10%; border-radius: 999px; background: var(--c); left: var(--x); width: var(--w); top: var(--y);
+  transition: transform .5s cubic-bezier(.2,.7,.2,1), filter .2s; transform: translateX(calc(var(--px, 0) * var(--d) * 1px)); }
+.ix-lanes i:hover { filter: brightness(1.08) saturate(1.1); }
+.ix-lanes .now { position: absolute; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--fg) 55%, transparent); left: var(--now, 30%); transition: left .2s linear; }
+.ix-lanes .t { position: absolute; left: 10px; bottom: 8px; font: 500 12px/1 var(--mono); color: var(--fg); background: color-mix(in srgb, var(--card) 80%, transparent); padding: 4px 8px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .ix-lanes * { animation: none !important; transition: none !important; } }
+.way > .ix-lanes { height: 168px; aspect-ratio: auto; border-radius: 0; }
+.proof > .ix-lanes { height: 100%; min-height: 220px; aspect-ratio: auto; border-radius: 0; }
+.stage > .ix-lanes { position: absolute; inset: 0; aspect-ratio: auto; border-radius: inherit; z-index: 0; cursor: default; }
+.stage > .ix-lanes .t { display: none; }
+.stage > .browser, .stage > .phone { z-index: 1; } .stage > .browser { position: relative; }
+@media (max-width: 900px) { .stage > .phone { position: relative; } }

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs GitHub Copilot 2026: Agent Fleet vs IDE Completion Assistant</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs GitHub Copilot 2026: AI engineering team control plane vs IDE-integrated AI completion assistant. Run parallel overnight fleets with Claude Code, Codex, or Gemini CLI — different layers of the stack, most teams use both.">
+  <meta name="keywords" content="amux vs github copilot, github copilot alternative, claude code vs copilot, copilot workspace alternative, open source copilot alternative, AI coding agent vs IDE assistant">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-github-copilot/">
+  <meta property="og:title" content="amux vs GitHub Copilot 2026: Agent Fleet vs IDE Completion Assistant">
+  <meta property="og:description" content="Compare amux (self-hosted AI engineering team control plane) with GitHub Copilot (IDE-integrated AI assistant). Different layers of the stack — most teams run both.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-github-copilot/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-github-copilot.jpg">
+  <meta property="og:image:alt" content="amux vs GitHub Copilot">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs GitHub Copilot","item":"https://amux.io/compare/amux-vs-github-copilot/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs GitHub Copilot 2026","description":"Detailed comparison of amux (self-hosted AI engineering team control plane) and GitHub Copilot (IDE AI assistant). Covers use cases, feature table, cost breakdown, August 2026 updates, and decision guide.","url":"https://amux.io/compare/amux-vs-github-copilot/","datePublished":"2026-01-15","dateModified":"2026-10-06","author":{"@type":"Organization","name":"amux","url":"https://amux.io"},"publisher":{"@type":"Organization","name":"amux","logo":{"@type":"ImageObject","url":"https://amux.io/icon.svg"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is GitHub Copilot?","acceptedAnswer":{"@type":"Answer","text":"GitHub Copilot is Microsoft's AI coding assistant with over 1.8 million paid users. It lives inside your IDE — VS Code, JetBrains, Neovim, Xcode, Eclipse — providing inline completions, a chat interface, and Copilot Workspace for multi-file autonomous tasks. Powered by OpenAI GPT-4o/4.5 plus GitHub's code-specialized models. Pricing: $10/month individual, $19/month business, $39/month enterprise."}},{"@type":"Question","name":"What is the main difference between amux and GitHub Copilot?","acceptedAnswer":{"@type":"Answer","text":"They operate at different layers of the stack. Copilot is an IDE companion — it helps you write code faster by suggesting completions and answering questions while you are in your editor. amux is an execution fleet — it autonomously runs 10 to 50 Claude Code sessions in parallel on tasks you have queued, overnight, without you being present. Copilot augments your active coding session; amux replaces entire coding sessions with automated parallel runs."}},{"@type":"Question","name":"Is amux a GitHub Copilot alternative?","acceptedAnswer":{"@type":"Answer","text":"Not exactly — they solve fundamentally different problems. If you want inline completions as you type in VS Code, amux does not do that. If you want to run 20 parallel coding tasks overnight and wake up to pull requests, Copilot does not do that. Most high-output developers use both: Copilot for interactive IDE work during the day, amux for unattended batch runs while they sleep."}},{"@type":"Question","name":"Does GitHub Copilot support parallel agents?","acceptedAnswer":{"@type":"Answer","text":"Limited parallelism. Copilot Workspace can run agentic multi-file tasks but is single-session per user. amux runs 10 to 50 Claude Code sessions simultaneously, each claiming tasks from a shared kanban board via atomic SQLite compare-and-swap, with usage-limit resume and stall alerts for overnight unattended operation. Multiple sessions watch the same board and never double-claim the same task."}},{"@type":"Question","name":"Which is more cost-effective for batch coding work?","acceptedAnswer":{"@type":"Answer","text":"amux is typically more cost-effective for batch work. amux itself is free to self-host; you pay only for Claude API tokens (roughly $5 to $20 per session-hour depending on the task). Copilot at $10 to $39/month is flat-rate and excellent value for interactive use, but does not support unattended parallel execution. For running 20 tasks overnight in parallel, amux on API tokens is the only option."}},{"@type":"Question","name":"Can I use amux and GitHub Copilot together?","acceptedAnswer":{"@type":"Answer","text":"Yes — this is the recommended setup for high-output developers. Use Copilot in VS Code for interactive sessions where you are actively writing and reviewing code. Use amux for queued batch work: test generation, refactoring, bug-fix sweeps, documentation — tasks you define but do not want to execute manually. amux runs overnight while you sleep; Copilot helps during active hours."}},{"@type":"Question","name":"What is Copilot Workspace and how does it compare to amux?","acceptedAnswer":{"@type":"Answer","text":"Copilot Workspace is GitHub's agentic feature that can plan and implement multi-file changes from a task description. It is single-threaded (one task at a time per user), requires you to review and approve each step, and lives inside the GitHub web UI. amux runs tens of sessions in parallel, unattended, overnight, from a web dashboard or iOS app. They serve different jobs: Copilot Workspace for interactive supervised changes, amux for large-scale parallel unsupervised runs."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-github-copilot.jpg">
+  <meta name="twitter:title" content="amux vs GitHub Copilot 2026: Agent Fleet vs IDE Completion Assistant">
+  <meta name="twitter:description" content="Compare amux (self-hosted AI engineering team control plane) with GitHub Copilot (IDE-integrated AI assistant). Different layers of the stack — most teams run both.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+
+
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-4.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs GitHub Copilot</span></div>
+
+    <h1>amux vs GitHub Copilot</h1>
+    <p class="subtitle">IDE completion assistant vs. AI engineering team control plane — different layers of the stack. Most high-output teams run both.</p>
+    <p class="freshness-stamp">Updated October 2026</p>
+
+    <p><strong>GitHub Copilot</strong> (Microsoft/GitHub) is the world's most widely used AI coding assistant with over 1.8 million paid users. It lives inside your IDE — VS Code, JetBrains, Neovim, Xcode, Eclipse — providing inline completions, a chat interface, and Copilot Workspace for autonomous multi-file tasks. Powered by OpenAI GPT-4o/4.5 and GitHub's code-specialized models. Pricing ranges from $10/month individual to $39/month enterprise.</p>
+
+    <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of Claude Code, Codex, or Gemini CLI sessions in parallel, with a built-in kanban board, browser automation, scheduler, email, CRM, and notes. Single Rust binary, 514+ GitHub stars, MIT + Commons Clause licensed, zero external dependencies. Free to self-host.</p>
+
+    <figure class="vx" data-scene="night" data-topic="default" data-label="Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/night-tall.svg?v=20261226"><img src="/ix/art/night-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A night of work on amux. Five workers fill their lanes with jobs from 9 pm to 7 am as the sun crosses the sky, and one job waits for a person to decide."></picture></div><figcaption>Drag the sun from 9 pm to 7 am. Tap the orange bar when it asks.</figcaption></figure>
+    <h2>Different layers of the stack</h2>
+
+    <p>This is the essential point: amux and Copilot are not substitutes. They solve fundamentally different problems at different layers of the development workflow.</p>
+
+    <p><strong>Copilot</strong> is an IDE companion. It watches what you are typing, suggests the next line or block, answers questions in chat, and can make targeted multi-file edits via Copilot Workspace. You are present; you review every suggestion; you stay in control of the keyboard. It makes your active coding sessions faster.</p>
+
+    <p><strong>amux</strong> is an execution fleet. You queue 20 tasks before you go to sleep. Ten Claude Code sessions claim tasks from the shared board and run in parallel overnight — writing tests, fixing bugs, refactoring modules, generating documentation. You wake up to pull requests. No IDE open. No keyboard. Just results.</p>
+
+    <p>Copilot answers the question: "How do I write this code faster right now?" amux answers: "How do I execute this backlog without doing it myself?"</p>
+
+    <h2>Feature comparison</h2>
+
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Feature</th><th>amux</th><th>GitHub Copilot</th></tr></thead>
+      <tbody>
+        <tr><td>Interaction model</td><td>Autonomous fleet — unattended async execution</td><td>IDE companion — inline, synchronous, interactive</td></tr>
+        <tr><td>Parallel agents</td><td>Unlimited (10–50+ typical)</td><td>Single Copilot Workspace per user</td></tr>
+        <tr><td>Overnight operation</td><td>Built-in: usage-limit resume, stall alerts, YOLO mode, 529 error detection</td><td>IDE must remain open and active</td></tr>
+        <tr><td>Mobile management</td><td>Native iOS app + installable PWA</td><td>None</td></tr>
+        <tr><td>Task coordination</td><td>Kanban board with atomic SQLite claiming — no double-claiming</td><td>GitHub Issues integration (Copilot Workspace)</td></tr>
+        <tr><td>Recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts; API error flagging</td><td>Not applicable — synchronous interaction</td></tr>
+        <tr><td>IDE integration</td><td>None (terminal + web dashboard)</td><td>Deep — VS Code, JetBrains, Vim, Xcode, Eclipse</td></tr>
+        <tr><td>Inline completions</td><td>No</td><td>Yes — core feature</td></tr>
+        <tr><td>Chat interface</td><td>No (Claude Code handles it in the terminal)</td><td>Yes — Copilot Chat in IDE</td></tr>
+        <tr><td>PR review</td><td>No</td><td>Yes — Copilot for PRs</td></tr>
+        <tr><td>Model / runtime</td><td>Claude Code, Codex CLI, or Gemini CLI (your choice)</td><td>GPT-4o/4.5 + GitHub fine-tunes — no model choice</td></tr>
+        <tr><td>Message reliability</td><td>Sends to rate-limited sessions HOLD until limit releases — no message loss</td><td>Not applicable — synchronous interaction</td></tr>
+        <tr><td>Standing approvals</td><td>Pre-approve recurring decisions — fleet runs without interrupting you</td><td>Not applicable (synchronous IDE flow)</td></tr>
+        <tr><td>Phone companion chat</td><td>iOS app lets you text any running agent mid-task — inspect, steer, approve</td><td>No mobile agent management</td></tr>
+        <tr><td>Open source</td><td>Yes (MIT + Commons Clause)</td><td>No</td></tr>
+        <tr><td>Self-hostable</td><td>Yes — single Rust binary, runs on any Linux/Mac</td><td>No — SaaS only</td></tr>
+        <tr><td>Cost</td><td>Free + Claude API tokens (~$5–$20/session-hour)</td><td>$10/mo individual · $19/mo business · $39/mo enterprise</td></tr>
+        <tr><td>Paid user count (2026)</td><td>—</td><td>~1.8 million</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2>The throughput question</h2>
+
+    <p>If you have 20 independent coding tasks and a Copilot subscription, you work through them one at a time — manually, with Copilot suggesting code as you type. At 30 minutes each, that is 10 hours of active coding time. With amux running 10 parallel Claude Code sessions from the same task list overnight, all 20 tasks complete in roughly 1 hour of wall-clock time — while you sleep.</p>
+
+    <p>The math compounds further when the tasks are well-defined: test generation, adding type annotations, fixing lint errors, translating code between frameworks, writing documentation. These are tasks where an experienced developer spends most of their time executing rather than thinking. amux executes them in parallel at machine speed.</p>
+
+    <p>Copilot makes each individual session faster. amux eliminates the need to have most sessions at all.</p>
+
+    <h2>Copilot Workspace vs amux fleet</h2>
+
+    <p>Copilot Workspace (2025+) is GitHub's most agent-like feature: give it a GitHub Issue and it generates a plan, writes code across multiple files, and proposes a PR. It is genuinely useful for supervised agentic work inside the GitHub ecosystem.</p>
+
+    <p>The key differences from amux:</p>
+    <ul>
+      <li><strong>Single-threaded.</strong> One Workspace task per user at a time. amux runs 10–50 simultaneous sessions claiming from the same queue.</li>
+      <li><strong>Supervised.</strong> Copilot Workspace shows you each step and asks for confirmation. amux's YOLO mode runs unattended: permission prompts are skipped, usage limits pause and resume at the provider's reset, and stalls or API errors reach you as alerts.</li>
+      <li><strong>GitHub-anchored.</strong> Workspace works best when your task is a GitHub Issue. amux is model-agnostic on the task side — your kanban lives in amux's SQLite, not in GitHub.</li>
+      <li><strong>No fleet observability.</strong> Workspace does not show you a dashboard of running agent sessions, token spend per session, or live output. amux does.</li>
+    </ul>
+
+    <h2>Cost breakdown</h2>
+
+    <p>Copilot Individual at $10/month is a flat fee for unlimited interactive use — excellent value for developers who write code actively every day. The ROI is immediate: even a modest speed improvement on 8 hours/day of coding easily justifies $10/month.</p>
+
+    <p>amux pricing works differently: the software is free, and you pay only for Claude API tokens consumed by your sessions. Rough estimates for typical tasks:</p>
+
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Task type</th><th>Approx. token cost</th><th>Sessions × time</th></tr></thead>
+      <tbody>
+        <tr><td>Write tests for one module</td><td>$0.50–$2.00</td><td>1 session × 15–30 min</td></tr>
+        <tr><td>Refactor 5 files</td><td>$1.00–$4.00</td><td>1 session × 30–60 min</td></tr>
+        <tr><td>Fix 20 lint errors across a codebase</td><td>$8.00–$20.00</td><td>10 sessions × 30 min</td></tr>
+        <tr><td>Generate docs for an entire API</td><td>$5.00–$15.00</td><td>5 sessions × 45 min</td></tr>
+        <tr><td>Nightly test suite expansion</td><td>$10.00–$30.00</td><td>10–20 sessions × 60 min</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <p>For high-frequency batch work, both tools running concurrently cost $10–$50/month total — Copilot for the daytime interactive sessions, amux tokens for overnight batch runs. That is a modest total investment for a developer who wants to function like a small team.</p>
+
+    <h2>Why not both?</h2>
+
+    <p>The most common setup among developers who adopt amux: they already have Copilot and keep it. The tools are genuinely complementary.</p>
+
+    <ul>
+      <li><strong>Copilot in VS Code during the day</strong> — inline completions, chat for questions, Workspace for supervised agentic edits.</li>
+      <li><strong>amux overnight</strong> — queue 15 tasks before dinner, check the dashboard from your phone, wake up with the results committed.</li>
+    </ul>
+
+    <p>The only reason to drop Copilot when adopting amux would be budget, not feature overlap. They do not compete for the same workflow.</p>
+
+    <h2>Where Copilot is the better fit</h2>
+
+    <ul>
+      <li><strong>Active, interactive coding.</strong> Inline completions while you type, context-aware suggestions, immediate feedback — Copilot's core value is in the real-time interactive loop. amux does not touch this.</li>
+      <li><strong>You live in your IDE.</strong> If VS Code or JetBrains is your primary environment, Copilot integrates natively into your existing workflow without context switching.</li>
+      <li><strong>Flat-rate economics.</strong> $10/month for unlimited interactive use is excellent ROI for active developers. You know the cost up front.</li>
+      <li><strong>GitHub-native workflows.</strong> Copilot for PRs, Copilot Chat in GitHub.com, and Copilot Workspace all connect to GitHub Issues and PRs natively — the right choice if your project lives entirely in GitHub.</li>
+      <li><strong>Broad IDE support.</strong> VS Code, JetBrains, Neovim, Xcode, Eclipse — Copilot meets you in the editor you already use.</li>
+    </ul>
+
+    <h2>Where amux is the better fit</h2>
+
+    <ul>
+      <li><strong>Batch, parallel, unattended work.</strong> 20 tasks overnight, no keyboard, wake up to results — this is amux's core use case. Nothing in Copilot's feature set covers this.</li>
+      <li><strong>Fleet observability.</strong> Monitor token spend, peek into any running session's output, steer running agents from your iOS app. Copilot has no fleet management or cross-session visibility.</li>
+      <li><strong>Recovery for overnight runs.</strong> Usage limits pause delivery and resume at the provider's reset, on macOS every worker comes back after a reboot, and stalls and API capacity errors (529s) are flagged with an alert. Copilot requires you to be present.</li>
+      <li><strong>Multi-runtime flexibility.</strong> amux runs Claude Code (Anthropic), Codex CLI (OpenAI), Gemini CLI (Google), or any terminal-based coding agent — mix runtimes in the same fleet. Copilot is locked to GitHub's model selection.</li>
+      <li><strong>Team task coordination.</strong> Multiple developers sharing one amux server, each with their own sessions, coordinated via the shared kanban board. Tasks are atomically claimed — no two sessions work on the same item.</li>
+      <li><strong>Open source and self-hostable.</strong> Full code visibility, no data sent to a third-party SaaS platform, deployable on your own infrastructure.</li>
+    </ul>
+
+    <h2>Decision guide</h2>
+
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>I want to…</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td>Get inline code suggestions while I type in VS Code</td><td>GitHub Copilot</td></tr>
+        <tr><td>Ask my IDE a question about a function I'm looking at</td><td>GitHub Copilot Chat</td></tr>
+        <tr><td>Have an agent implement a GitHub Issue end-to-end, supervised</td><td>Copilot Workspace</td></tr>
+        <tr><td>Run 20 coding tasks in parallel overnight while I sleep</td><td>amux</td></tr>
+        <tr><td>Monitor 10 parallel agent sessions from my phone</td><td>amux iOS app</td></tr>
+        <tr><td>Resume agents after usage limits and flag API errors</td><td>amux</td></tr>
+        <tr><td>Coordinate a backlog of tasks across multiple developers</td><td>amux kanban board</td></tr>
+        <tr><td>Run agents that control a browser for web automation tasks</td><td>amux browser profiles</td></tr>
+        <tr><td>Write tests, docs, or refactors on an entire codebase at once</td><td>amux parallel fleet</td></tr>
+        <tr><td>Keep my existing editor workflow and add AI assistance</td><td>GitHub Copilot</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2>Quick start</h2>
+
+    <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject
+amux serve  # → https://localhost:8824</code></pre>
+
+    <p>Add tasks to the kanban board, open the dashboard on your laptop or phone, and watch sessions claim and run them in parallel. Stall detection alerts you if a session stops.</p>
+
+    <h2>See also</h2>
+    <ul>
+      <li><a href="/guides/getting-started/">Getting started with amux</a></li>
+      <li><a href="/guides/ai-coding-agents-overnight/">Running agents overnight</a></li>
+      <li><a href="/guides/claude-code-headless/">Claude Code headless mode</a></li>
+      <li><a href="/compare/amux-vs-cursor/">amux vs Cursor</a></li>
+      <li><a href="/compare/amux-vs-devin/">amux vs Devin</a></li>
+      <li><a href="/compare/amux-vs-cline/">amux vs Cline</a></li>
+    </ul>
+
+    <h2>What's New — October 2026</h2>
+    <ul>
+      <li><strong>Standing approvals.</strong> Pre-approve recurring decisions — spend gates, publish thresholds, merge permissions — and the fleet runs without pinging you for items you have already answered. Approvals are scoped globally, per group, or per worker.</li>
+      <li><strong>Workspace isolation.</strong> Each worker session now runs in its own git worktree. Parallel edits to the same file no longer race or corrupt each other's changes. Enable with <code>AMUX_WORKSPACE_ISOLATION=1</code> per worker, group, or globally.</li>
+      <li><strong>Vault secrets.</strong> Store API keys, tokens, and credentials in amux's encrypted vault, scoped to global, group, or individual workers. Workers pull their secrets at runtime — keys never appear in config files or agent prompts.</li>
+      <li><strong>Companion chat.</strong> The iOS app now supports real-time text check-ins with any running agent. Ask what it is working on, redirect its focus, approve a gate — without opening your laptop or a terminal.</li>
+      <li><strong>Pinned notes.</strong> Pin notes to any session — they appear at every context reload, so agents keep standing instructions across restarts and context compactions.</li>
+      <li><strong>Goal keeper.</strong> Set a <code>/goal</code> for any session. The harness auto-continues the agent until the goal is met, including after usage-limit pauses.</li>
+    </ul>
+
+    <h2>What's New — August 2026</h2>
+    <ul>
+      <li><strong>Rate-limit message hold.</strong> Sends to a rate-limited session now hold until the rate limit is confirmed released, rather than failing. No more lost messages or failed overnight queues when Claude Code hits a capacity limit mid-run.</li>
+      <li><strong>Schedule cost estimation.</strong> Schedules now show their estimated turns per day at creation time, so you can plan token cost before committing a recurring job to a fleet of agents.</li>
+      <li><strong>Direct worker addressing.</strong> Send tasks to a specific worker by its ID (<code>POST /api/sessions/&lt;worker-id&gt;/send</code>). Enables external CI/CD triggers and scripted dispatch to named agents.</li>
+      <li><strong>Board analytics.</strong> Every board card now stores a <code>closed_at</code> timestamp when it moves to done. Query "what did the fleet close this week?" without scanning activity logs.</li>
+      <li><strong>Board audit trail.</strong> Status transitions now record which permission layer approved each move — agent-auto, human-review, or force-override — for governance visibility.</li>
+    </ul>
+
+    <div class="cta-box">
+      <h3>Run an AI engineering team tonight</h3>
+      <p>Source-available (MIT + Commons Clause), single Rust binary. Runs on any Mac or Linux machine. Free to self-host.</p>
+      <a class="btn btn-primary" href="https://github.com/mixpeek/amux">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg> <span id="cta-stars"></span></a>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-github-copilot">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-github-copilot#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+    </div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');var el2=document.getElementById('cta-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count;if(el2&&d.stargazers_count) el2.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

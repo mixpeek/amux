@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs Devin 2026 — Self-Hosted AI Agent Fleet vs Managed Engineer</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs Devin 2026: self-hosted fleet of 10-50 agents at $10-50/month vs Devin's managed $500/month single-agent cloud. Full feature comparison, cost breakdown, and honest trade-offs.">
+  <meta name="keywords" content="amux vs devin, devin alternative open source, cheap devin alternative, open source autonomous AI engineer, devin 2026, amux devin comparison">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-devin/">
+  <meta property="og:title" content="amux vs Devin 2026 — Self-Hosted AI Agent Fleet vs Managed Engineer">
+  <meta property="og:description" content="amux vs Devin: run 10-50 agents at $10-50/month vs one managed agent at $500/month. Full comparison of cost, control, parallelism, and autonomy.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-devin/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-devin.jpg">
+  <meta property="og:image:alt" content="amux vs Devin 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs Devin","item":"https://amux.io/compare/amux-vs-devin/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs Devin 2026","description":"Full comparison of amux self-hosted AI agent fleet and Devin managed autonomous engineer — cost, control, parallelism, and use cases.","datePublished":"2026-07-29","dateModified":"2026-10-07","author":{"@type":"Organization","name":"amux"},"about":{"@type":"SoftwareApplication","name":"amux","url":"https://amux.io/","applicationCategory":"DeveloperApplication"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is amux cheaper than Devin?","acceptedAnswer":{"@type":"Answer","text":"Yes, significantly. Devin costs $500/month for the Teams plan (250 Agent Compute Units). amux is free to self-host — you pay only for the underlying API tokens (Claude Code, Codex, or Gemini CLI). Heavy parallel use typically costs $10–50/month in API tokens. For the same $500 Devin budget, amux users run 50–200 agent-sessions per month."}},{"@type":"Question","name":"What is the open-source alternative to Devin?","acceptedAnswer":{"@type":"Answer","text":"amux is the leading self-hosted alternative for teams that want autonomous AI engineering at scale. Instead of one managed agent in a cloud sandbox, amux runs a fleet of 10–50 Claude Code, Codex, or Gemini CLI sessions simultaneously on your own machine — with a shared kanban board, usage-limit and reboot recovery, and iOS app for phone management. MIT + Commons Clause, single Rust binary."}},{"@type":"Question","name":"Can amux run as many tasks as Devin?","acceptedAnswer":{"@type":"Answer","text":"amux runs significantly more tasks in parallel than Devin. Devin handles one task at a time per session. amux runs 10–50 parallel agent sessions simultaneously — each an independent coding agent working on a different task from the shared kanban board. With amux, a solo developer can wake up to 20-50 completed tasks instead of one."}},{"@type":"Question","name":"Does amux have the same level of autonomy as Devin?","acceptedAnswer":{"@type":"Answer","text":"amux provides comparable autonomy through Claude Code, Codex, or Gemini CLI agents — which are themselves state-of-the-art autonomous coding systems. The key difference is that amux adds fleet orchestration, recovery (usage-limit resume, macOS reboot recovery, NEEDS INPUT and stall alerts), and overnight operation on top of these agents. Devin provides a more turnkey managed experience with built-in Slack/Jira integrations. For raw coding autonomy, Claude Code via amux matches or exceeds Devin on most benchmark tasks."}},{"@type":"Question","name":"Can I use amux and Devin together?","acceptedAnswer":{"@type":"Answer","text":"Yes. A common pattern: use Devin for high-stakes, client-facing tasks where you want a fully managed, auditable record with Slack notifications. Run amux with 20 background agents simultaneously on the rest of your backlog — feature work, tests, documentation, refactors. Both can share a GitHub repo. The fleet output from amux often exceeds what Devin produces in the same time window, at a fraction of the cost."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-devin.jpg">
+  <meta name="twitter:title" content="amux vs Devin 2026 — Self-Hosted AI Agent Fleet vs Managed Engineer">
+  <meta name="twitter:description" content="amux vs Devin: run 10-50 agents at $10-50/month vs one managed agent at $500/month. Full comparison of cost, control, parallelism, and autonomy.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-1.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs Devin</span></div>
+
+    <h1>amux vs Devin 2026</h1>
+    <p class="subtitle">Self-hosted AI agent fleet vs. managed autonomous engineer — cost, control, and parallel output compared. Updated October 2026.</p>
+
+    <!-- Answer box -->
+    <div style="background:var(--bg-2,var(--panel));border:1px solid var(--line,var(--panel-3));border-radius:8px;padding:1.125rem 1.25rem;margin:1.5rem 0">
+      <p style="margin:0;font-size:.95rem;line-height:1.65"><strong>The short answer:</strong> Devin is a fully managed, zero-setup autonomous engineer — one task at a time, $500/month, cloud sandbox. amux is a self-hosted control plane that runs a fleet of 10–50 Claude Code, Codex, or Gemini CLI agents simultaneously on your own machine, at $10–50/month in API tokens. If you want maximum parallel throughput, local file access, and full control, choose amux. If you want a turnkey managed product with Slack integrations and no setup, Devin is worth the premium.</p>
+    </div>
+
+    <!-- EXP-120: /compare/amux-vs-devin/ top-of-page CTA October 2026 -->
+
+    <!-- Quick pick cards -->
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
+    <h2>Which one is right for you?</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1rem 0 2rem">
+      <div style="background:var(--bg-2,var(--panel));border:1px solid var(--line,var(--panel-3));border-radius:8px;padding:1.125rem 1.25rem">
+        <div style="font-weight:700;font-size:.95rem;margin-bottom:.75rem;color:var(--fg,var(--fg))">Choose Devin if...</div>
+        <ul style="margin:0;padding-left:1.1rem;font-size:.875rem;line-height:1.9;color:var(--fg-mute,var(--fg-mute))">
+          <li>You want zero local setup — just sign up and go</li>
+          <li>Your workflow lives in Slack, Jira, or Linear</li>
+          <li>You want session replay and a polished audit trail</li>
+          <li>You're delegating one complex task at a time</li>
+          <li>Budget is $500+/month and managed experience is worth it</li>
+          <li>You need the agent to browse the web during the task</li>
+        </ul>
+      </div>
+      <div style="background:var(--bg-2,var(--panel));border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:1.125rem 1.25rem">
+        <div style="font-weight:700;font-size:.95rem;margin-bottom:.75rem;color:var(--c-green)">Choose amux if...</div>
+        <ul style="margin:0;padding-left:1.1rem;font-size:.875rem;line-height:1.9;color:var(--fg-mute,var(--fg-mute))">
+          <li>You want 10–50 tasks running in parallel overnight</li>
+          <li>Your codebase is local and the agent needs full filesystem access</li>
+          <li>You need to switch between Claude Code, Codex, and Gemini CLI</li>
+          <li>You want to manage your agent fleet from your iPhone</li>
+          <li>Budget is under $100/month (API tokens only)</li>
+          <li>You want readable source, self-hosting and no vendor lock-in</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Feature comparison table -->
+    <h2>Full feature comparison</h2>
+    <div style="overflow-x:auto;margin:1rem 0 2rem">
+      <table style="width:100%;border-collapse:collapse;font-size:.875rem">
+        <thead>
+          <tr style="background:var(--bg-2,var(--panel))">
+            <th style="text-align:left;padding:.625rem .875rem;border-bottom:2px solid var(--line,var(--panel-3));font-weight:600">Feature</th>
+            <th style="text-align:center;padding:.625rem .875rem;border-bottom:2px solid var(--line,var(--panel-3));font-weight:600;color:var(--c-green)">amux</th>
+            <th style="text-align:center;padding:.625rem .875rem;border-bottom:2px solid var(--line,var(--panel-3));font-weight:600;color:var(--fg-mute,var(--fg-mute))">Devin</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Hosting</td>
+            <td style="padding:.6rem .875rem;text-align:center">Your machine (local-first)</td>
+            <td style="padding:.6rem .875rem;text-align:center">Cognition cloud (Ubuntu sandbox)</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Parallel agent sessions</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">10–50+ simultaneously</td>
+            <td style="padding:.6rem .875rem;text-align:center">1 task at a time</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Pricing</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Free + API tokens ($10–50/mo typical)</td>
+            <td style="padding:.6rem .875rem;text-align:center">$500/month (Teams), Enterprise custom</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Underlying model</td>
+            <td style="padding:.6rem .875rem;text-align:center">Claude Code, Codex, Gemini CLI (your choice)</td>
+            <td style="padding:.6rem .875rem;text-align:center">Proprietary Cognition model</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Local file / environment access</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Full access to your local machine</td>
+            <td style="padding:.6rem .875rem;text-align:center">Isolated cloud sandbox only</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Recovery</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Usage-limit resume, macOS reboot recovery, stall and NEEDS INPUT alerts</td>
+            <td style="padding:.6rem .875rem;text-align:center">Proprietary recovery (managed)</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Mobile management</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">iOS app + PWA (native fleet control)</td>
+            <td style="padding:.6rem .875rem;text-align:center">Slack notifications</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Open source</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Source-available, MIT + Commons Clause, single Rust binary</td>
+            <td style="padding:.6rem .875rem;text-align:center">No — proprietary SaaS</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Setup time</td>
+            <td style="padding:.6rem .875rem;text-align:center">~5 minutes (curl -fsSL https://amux.io/install.sh | bash)</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Zero (SaaS, sign up and go)</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Web browsing during task</td>
+            <td style="padding:.6rem .875rem;text-align:center">Via browser automation tab</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Native (built-in browser)</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Slack / Jira / Linear integrations</td>
+            <td style="padding:.6rem .875rem;text-align:center">Via scheduler + board webhooks</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Native, built-in</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Session replay / audit</td>
+            <td style="padding:.6rem .875rem;text-align:center">Event-sourced execution log + scrollback</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Full session replay (polished UI)</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))">
+            <td style="padding:.6rem .875rem;font-weight:500">Vendor lock-in</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">None — switch runtimes freely</td>
+            <td style="padding:.6rem .875rem;text-align:center">Proprietary model + platform</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))">
+            <td style="padding:.6rem .875rem;font-weight:500">Kanban board, CRM, email, scheduler</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">Built-in</td>
+            <td style="padding:.6rem .875rem;text-align:center">Task-focused only</td>
+          </tr>
+          <tr>
+            <td style="padding:.6rem .875rem;font-weight:500">Overnight / unattended operation</td>
+            <td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">First-class: usage-limit resume and stall alerts</td>
+            <td style="padding:.6rem .875rem;text-align:center">Yes (managed)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Cost breakdown -->
+    <h2>Cost comparison: the real math</h2>
+    <p>This is where the gap is widest. For a developer running 20 tasks per week:</p>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1rem 0 1.5rem">
+      <div style="background:var(--bg-2,var(--panel));border:1px solid var(--line,var(--panel-3));border-radius:8px;padding:1.125rem 1.25rem">
+        <div style="font-weight:700;font-size:.95rem;margin-bottom:.5rem;color:var(--fg-mute,var(--fg-mute))">Devin — $500/month</div>
+        <ul style="margin:0;padding-left:1.1rem;font-size:.875rem;line-height:1.9;color:var(--fg-mute,var(--fg-mute))">
+          <li>250 ACU (Agent Compute Units) per month</li>
+          <li>~$2/ACU effective cost</li>
+          <li>A medium task uses 5–20 ACU → 12–50 tasks/month</li>
+          <li>Cannot exceed plan without upgrading</li>
+          <li>Runs one task at a time</li>
+        </ul>
+      </div>
+      <div style="background:var(--bg-2,var(--panel));border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:1.125rem 1.25rem">
+        <div style="font-weight:700;font-size:.95rem;margin-bottom:.5rem;color:var(--c-green)">amux — $10–50/month typical</div>
+        <ul style="margin:0;padding-left:1.1rem;font-size:.875rem;line-height:1.9;color:var(--fg-mute,var(--fg-mute))">
+          <li>Free platform — only pay for API tokens</li>
+          <li>Claude Sonnet: ~$3/MTok input, $15/MTok output</li>
+          <li>A typical coding session: $0.50–$5</li>
+          <li>20 sessions/month × $2 avg = ~$40/month</li>
+          <li>Runs 10–50 sessions in parallel — more output per dollar</li>
+        </ul>
+      </div>
+    </div>
+
+    <p>At the same $500/month budget, an amux user can run approximately 100–500 agent-sessions per month depending on task complexity. The output is not linear — 50 parallel overnight sessions can close an entire sprint's worth of GitHub issues.</p>
+
+    <!-- When to choose Devin -->
+    <h2>When Devin is the right choice</h2>
+    <p>Devin genuinely excels in specific situations, and it is worth being honest about them:</p>
+    <ul>
+      <li><strong>Zero-setup requirement:</strong> If you do not want to install anything locally, Devin is a signup-and-go experience. No tmux, no Python, no API key management.</li>
+      <li><strong>Deep Slack/Jira/Linear integration:</strong> Devin's native integrations let you assign tasks from your existing project management tools without leaving them. amux requires a webhook setup or board-to-scheduler wiring for the same result.</li>
+      <li><strong>Polished session replay:</strong> Devin's session replay gives a clean, shareable record of everything the agent did — useful for team transparency, code reviews, or client-facing work.</li>
+      <li><strong>Single coherent product:</strong> One vendor, one support team, one SLA. For teams that do not want to manage infrastructure, this has real value.</li>
+      <li><strong>Web browsing as a first-class primitive:</strong> Devin can browse the web mid-task (checking docs, verifying endpoints, reading error pages). amux has a browser automation tab but it requires more explicit configuration.</li>
+    </ul>
+
+    <!-- When to choose amux -->
+    <h2>When amux is the right choice</h2>
+    <p>amux wins when output volume, cost, and local environment access matter more than managed convenience:</p>
+    <ul>
+      <li><strong>Parallel fleet output:</strong> While Devin works on one task, amux can run 20–50 tasks simultaneously overnight. You wake up to a full sprint of work, not one completed task. See <a href="/guides/run-ai-engineering-team/">how to run an AI engineering team</a>.</li>
+      <li><strong>Local codebase access:</strong> Agents running via amux have full access to your filesystem, local databases, internal tools, private NPM packages, and company VPN — anything on your machine. Devin's sandbox is isolated.</li>
+      <li><strong>Cost at scale:</strong> At $500/month for Devin, you are paying for managed infrastructure. amux is free; you pay API costs directly. Heavy users (20+ sessions/day) typically spend $30–80/month versus $500+ for comparable Devin usage.</li>
+      <li><strong>Runtime flexibility:</strong> Switch between Claude Code (Anthropic), Codex (OpenAI), and Gemini CLI (Google) from one dashboard — amux is model-agnostic. Devin uses its proprietary model exclusively.</li>
+      <li><strong>Phone-first management:</strong> The amux iOS app and PWA let you monitor, steer, and message your entire agent fleet from your iPhone. Push alerts when an agent needs input. Check scrollback from the couch.</li>
+      <li><strong>Overnight operation:</strong> when a usage limit hits, amux holds delivery and resumes at the provider's reset; on macOS every worker comes back in its own conversation after a reboot; and stall detection alerts you when a session stops, so you wake up to finished work or a clear note on what stalled. See <a href="/use-cases/ai-coding-while-you-sleep/">running agents overnight</a>.</li>
+      <li><strong>Source-available, self-hosted:</strong> One Rust binary, MIT + Commons Clause. Audit the code, modify it, self-host on your server, integrate with your own tools. No data leaves your machine unless you explicitly use the cloud features.</li>
+    </ul>
+
+    <!-- Why not both -->
+    <h2>Why not both?</h2>
+    <p>Devin and amux are not mutually exclusive — they target different parts of a developer's workload. A practical combination:</p>
+    <ul>
+      <li><strong>Devin</strong> handles 2–3 high-stakes, client-visible tasks per week where you want a fully managed, auditable, Slack-notified outcome with zero local setup overhead.</li>
+      <li><strong>amux</strong> runs 20–50 background agents simultaneously on the rest of your backlog — feature work, tests, documentation, refactors, dependency updates — at $0.50–$5 each.</li>
+    </ul>
+    <p>Both tools share a GitHub repo. The agent fleet output from amux typically eclipses what Devin produces in the same time window, at a fraction of the cost. Use Devin where the managed premium is worth it; use amux everywhere else.</p>
+
+    <!-- Decision guide -->
+    <h2>Decision guide</h2>
+    <div style="overflow-x:auto;margin:1rem 0 2rem">
+      <table style="width:100%;border-collapse:collapse;font-size:.875rem">
+        <thead>
+          <tr style="background:var(--bg-2,var(--panel))">
+            <th style="text-align:left;padding:.625rem .875rem;border-bottom:2px solid var(--line,var(--panel-3));font-weight:600">Situation</th>
+            <th style="text-align:center;padding:.625rem .875rem;border-bottom:2px solid var(--line,var(--panel-3));font-weight:600">Best pick</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))"><td style="padding:.6rem .875rem">I want zero local setup</td><td style="padding:.6rem .875rem;text-align:center;color:var(--fg-mute)">Devin</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))"><td style="padding:.6rem .875rem">I want to run 20+ tasks overnight</td><td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">amux</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))"><td style="padding:.6rem .875rem">I need Slack/Jira/Linear task assignment</td><td style="padding:.6rem .875rem;text-align:center;color:var(--fg-mute)">Devin</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))"><td style="padding:.6rem .875rem">I have a large local codebase</td><td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">amux</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))"><td style="padding:.6rem .875rem">My budget is under $100/month</td><td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">amux</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))"><td style="padding:.6rem .875rem">I want to manage agents from my iPhone</td><td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">amux</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3))"><td style="padding:.6rem .875rem">I need a polished session replay for clients</td><td style="padding:.6rem .875rem;text-align:center;color:var(--fg-mute)">Devin</td></tr>
+          <tr style="border-bottom:1px solid var(--line,var(--panel-3));background:var(--bg-2,var(--panel))"><td style="padding:.6rem .875rem">I want to switch between AI models freely</td><td style="padding:.6rem .875rem;text-align:center;color:var(--c-green);font-weight:600">amux</td></tr>
+          <tr><td style="padding:.6rem .875rem">I want both managed and fleet options</td><td style="padding:.6rem .875rem;text-align:center">Both</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- October 2026 updates -->
+    <h2>What's new in amux — October 2026</h2>
+    <p>Recent amux features that change the amux vs Devin comparison:</p>
+    <ul>
+      <li><strong>Workspace isolation (<code>AMUX_WORKSPACE_ISOLATION=1</code>):</strong> each agent now gets its own git worktree. Parallel agents never conflict on shared checkouts. Devin isolates via a cloud sandbox; amux now isolates at the git layer for local fleets.</li>
+      <li><strong>Vault secrets (AMUX-5375):</strong> API keys scoped to a worker, group, or the whole fleet, stored server-side. Agents never see raw values. Devin handles credentials in its managed environment; amux now matches this for self-hosted runs.</li>
+      <li><strong>Standing approvals:</strong> pre-approved action rules — install packages, rewrite tests within scope, delete files matching a pattern. Agents run overnight without stalling on routine decisions. Devin handles approvals inside its own planning loop; amux's standing approvals apply fleet-wide.</li>
+      <li><strong>Companion chat:</strong> send mid-run messages to any agent from the iOS app. Steer without interrupting — the message lands at the agent's next turn boundary.</li>
+      <li><strong>Goal keeper:</strong> set a goal string per worker; amux checks alignment every N turns and re-focuses if the agent drifts. Relevant to Devin's single-task deep autonomy: amux now offers comparable steering for overnight fleet tasks.</li>
+      <li><strong>Pinned notes:</strong> persistent context injected at every context reload. Agents keep their standing constraints through compaction and restarts.</li>
+    </ul>
+    <p>amux is now at 514+ stars on GitHub. See the full <a href="/changelog/">amux changelog</a>.</p>
+
+    <!-- August 2026 updates (historical) -->
+    <h2>What's changed in August 2026</h2>
+    <ul>
+      <li><strong>OAuth broker:</strong> Connectors tab — authorize a third-party service once. Every fleet agent shares the grant.</li>
+      <li><strong>Server self-adoption (zero-downtime deploys):</strong> the Rust binary swaps in place when a new build lands. Sessions keep running.</li>
+      <li><strong>Board progress notes:</strong> agents post mid-task notes to board cards; card owners receive in-app alerts.</li>
+      <li><strong>Disk watchdog:</strong> weekly scan warns before build caches fill the drive.</li>
+    </ul>
+
+    <!-- FAQ section -->
+    <h2>Frequently asked questions</h2>
+
+    <h3>Is amux cheaper than Devin?</h3>
+    <p>Yes, significantly. Devin costs $500/month for the Teams plan (250 Agent Compute Units). amux is free to self-host — you pay only the underlying API tokens for Claude Code, Codex, or Gemini CLI. Heavy parallel use typically costs $10–50/month. For the same $500 Devin budget, amux users commonly run 50–200 agent-sessions per month.</p>
+
+    <h3>What is the open-source alternative to Devin?</h3>
+    <p>amux is the leading self-hosted alternative for autonomous AI engineering at scale. Instead of one managed agent in a cloud sandbox, amux runs a fleet of 10–50 Claude Code, Codex, or Gemini CLI sessions simultaneously on your own machine — with a shared kanban board, usage-limit and reboot recovery, and iOS app. MIT + Commons Clause, single Rust binary. <a href="/guides/getting-started/">Get started in 5 minutes →</a></p>
+
+    <h3>Can amux run as many tasks as Devin at once?</h3>
+    <p>amux runs significantly more tasks in parallel. Devin handles one task at a time per session. amux runs 10–50 parallel agent sessions simultaneously — each an independent coding agent working on a different task from the shared kanban board. With amux, a solo developer can wake up to 20–50 completed tasks instead of one. See the <a href="/guides/run-ai-engineering-team/">AI engineering team guide</a> for fleet patterns.</p>
+
+    <h3>Does amux have the same level of autonomy as Devin?</h3>
+    <p>amux provides comparable autonomy through Claude Code (Anthropic), Codex (OpenAI), or Gemini CLI (Google) — which are themselves state-of-the-art autonomous coding systems. The key difference is that amux adds fleet orchestration, recovery (usage-limit resume, macOS reboot recovery, NEEDS INPUT and stall alerts), and overnight operation on top of these agents. For raw coding autonomy, Claude Code via amux matches or exceeds Devin on most real-world tasks.</p>
+
+    <h3>Can I use amux and Devin together?</h3>
+    <p>Yes. A common pattern: use Devin for 2–3 high-stakes, client-visible tasks per week where you want a fully managed, auditable outcome. Run amux with 20 background agents on the rest of your backlog simultaneously. Both share a GitHub repo. The fleet output from amux typically exceeds what Devin produces in the same window, at a fraction of the cost.</p>
+
+    <!-- See also -->
+    <h2>See also</h2>
+    <ul>
+      <li><a href="/guides/getting-started/">Getting started with amux</a> — first agent running in 5 minutes</li>
+      <li><a href="/guides/run-ai-engineering-team/">How to run an AI engineering team</a> — fleet patterns, team sizes, overnight operation</li>
+      <li><a href="/use-cases/ai-coding-while-you-sleep/">Running coding agents overnight</a> — unattended operation with usage-limit resume and stall alerts</li>
+      <li><a href="/guides/self-healing-configuration/">Recovery and restarts</a> — how amux keeps agents going through usage limits and reboots</li>
+      <li><a href="/for/enterprise/">amux for enterprise teams</a> — self-hosted deployment, audit logs, multi-runtime</li>
+      <li><a href="/compare/amux-vs-claude-managed-agents/">amux vs Claude Managed Agents</a></li>
+      <li><a href="/compare/amux-vs-openhands/">amux vs OpenHands</a></li>
+      <li><a href="/compare/">All comparisons →</a></li>
+    </ul>
+
+    <div class="cta-box">
+      <h3>Try amux, free to self-host</h3>
+      <p>Run an AI engineering team from one dashboard. Claude Code, Codex, Gemini CLI — all from your phone or browser. Usage-limit and reboot recovery built in.</p>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject
+amux start myproject
+amux serve  # → https://localhost:8824</code></pre>
+      <a class="btn btn-primary" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">⭐ Star amux on GitHub</a>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-devin">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-devin#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+    </div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

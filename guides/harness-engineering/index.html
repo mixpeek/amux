@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Harness Engineering: The Complete Guide to Building AI Agent Harnesses (2026) &mdash; amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="The definitive guide to harness engineering — the discipline of designing everything around the AI model that makes it a useful agent. Covers the Agent = Model + Harness formula, guides-and-sensors framework, the ratchet principle, and practical implementation with Claude Code, CLAUDE.md, hooks, MCP, and multi-agent orchestration.">
+  <meta name="keywords" content="harness engineering, harness engineering ai, agent harness, model plus harness, harness engineering guide 2026, harness engineering vs prompt engineering, harness engineering vs context engineering, claude code harness, CLAUDE.md harness engineering, ai agent harness components, guides and sensors, ratchet principle ai">
+  <link rel="canonical" href="https://amux.io/guides/harness-engineering/">
+  <meta property="og:title" content="Harness Engineering: The Complete Guide (2026) &mdash; amux">
+  <meta property="og:description" content="Agent = Model + Harness. The definitive guide to the discipline that replaced prompt engineering as the core skill of AI-native development.">
+  <meta property="og:url" content="https://amux.io/guides/harness-engineering/">
+  <meta property="og:image" content="https://amux.io/og/guides-harness-engineering.jpg">
+  <meta property="og:image:alt" content="Harness Engineering: The Complete Guide">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Harness Engineering","item":"https://amux.io/guides/harness-engineering/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Harness Engineering: The Complete Guide to Building AI Agent Harnesses (2026)","description":"The definitive guide to harness engineering — the discipline of designing the entire operational environment around AI agents. Covers the Agent = Model + Harness formula, guides-and-sensors framework, practical implementation, and multi-agent orchestration.","url":"https://amux.io/guides/harness-engineering/","datePublished":"2026-05-17","dateModified":"2026-11-21","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is harness engineering?","acceptedAnswer":{"@type":"Answer","text":"Harness engineering is the discipline of designing everything around an AI model that makes it a useful agent — context pipelines, guides, sensors, tools, memory, orchestration, permissions, and observability. The formula is Agent = Model + Harness. The term was coined by Mitchell Hashimoto in February 2026 and formalized by OpenAI, Thoughtworks, and others."}},{"@type":"Question","name":"What is the difference between harness engineering and prompt engineering?","acceptedAnswer":{"@type":"Answer","text":"Prompt engineering shapes behavior within a single interaction by crafting instructions. Context engineering shapes reasoning by architecting the complete information environment. Harness engineering shapes execution by designing the entire operational environment — it contains both prompt and context engineering alongside tool interfaces, sensors, memory systems, orchestration logic, and permissions. Prompt engineering didn't die; it was reclassified as one component inside the harness."}},{"@type":"Question","name":"What is the Agent = Model + Harness formula?","acceptedAnswer":{"@type":"Answer","text":"Coined by Mitchell Hashimoto, this formula states that a model alone is not an agent. The harness is every piece of code, configuration, and execution logic that isn't the model itself — it gives the model state, tool execution, feedback loops, and enforceable constraints. The metaphor comes from horse tack: the model is the horse, the harness is what makes it useful."}},{"@type":"Question","name":"What are guides and sensors in harness engineering?","acceptedAnswer":{"@type":"Answer","text":"Guides are feedforward controls that constrain the agent before it acts — system prompts, CLAUDE.md files, constraint documents, and tool definitions. Sensors are feedback controls that validate the agent after it acts — linters, type checkers, test suites, evals, and output parsers. Together they form a feedforward-feedback control system. This taxonomy was established by Birgitta Böckeler at Thoughtworks."}},{"@type":"Question","name":"What is the ratchet principle in harness engineering?","acceptedAnswer":{"@type":"Answer","text":"Coined by Addy Osmani, the ratchet principle states that every agent mistake should become a permanent fix in the harness. The harness only tightens, never loosens. When an agent makes an error, you add a rule to CLAUDE.md, a hook to enforce it, or a sensor to catch it — so the agent never makes that mistake again. Over time, the harness accumulates institutional knowledge about what goes wrong."}},{"@type":"Question","name":"Why does the harness matter more than the model?","acceptedAnswer":{"@type":"Answer","text":"On SWE-bench, swapping the harness changes scores by 22 points, but swapping the model changes scores by only 1 point. LangChain improved from 52.8% to 66.5% on Terminal Bench 2.0 by changing only the harness — same model, 13.7 points of pure architecture gain. The model is increasingly a commodity; the harness is the competitive moat."}},{"@type":"Question","name":"How does amux implement harness engineering?","acceptedAnswer":{"@type":"Answer","text":"amux is a harness for multi-agent systems. It provides orchestration (parallel session management, task claiming via kanban board, voice-driven fleet commands from your phone), sensors (health monitoring, stall detection, context exhaustion detection, Simple tab plain-English status summaries, event-driven subagent lifecycle count), context pipelines (CLAUDE.md, session memory, MCP servers), tool interfaces (REST API, browser automation, email), and recovery (resume after usage limits, a settable compaction threshold, workers back after a macOS reboot). It wraps Claude Code sessions with the complete operational environment that turns raw model access into a fleet of coordinated agents."}},{"@type":"Question","name":"What is the Simple tab in harness engineering?","acceptedAnswer":{"@type":"Answer","text":"The Simple tab is a sensor component that queries each worker for a plain-English status summary and displays it as a human-readable card. It turns raw terminal output (an unreliable signal) into a model-generated status the operator can act on without reading logs. As models improve, the summaries improve: the sensor compounds with model capability. amux ships it as a first-class harness component alongside health monitoring and context-exhaustion detection."}},{"@type":"Question","name":"Where should a multi-agent harness run?","acceptedAnswer":{"@type":"Answer","text":"On a machine that stays on, because a harness on a laptop stops when the laptop sleeps. Self-host amux free on any Mac or Linux machine you keep running, or use amux Cloud for your own always-on server at yourname.amux.io, starting at $5K implementation and $5K per month, managed from your phone."}}]}</script>
+  <style>
+    .formula-box { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 2%, transparent)); border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 14px; padding: 2rem; margin: 2rem 0; text-align: center; }
+    .formula-box .formula { font-size: 1.8rem; font-weight: 700; font-family: 'IBM Plex Mono', monospace; color: var(--c-green); margin: 0.5rem 0; letter-spacing: 0.02em; }
+    .formula-box .attribution { font-size: 0.85rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.5rem; }
+    @media (max-width: 600px) { .formula-box .formula { font-size: 1.3rem; } }
+    .layer-card { background: var(--bg-card, var(--panel-2)); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.25rem; border: 1px solid var(--tint); }
+    .layer-card h3 { margin-top: 0; font-size: 1.1rem; }
+    .layer-card .layer-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--c-green); font-weight: 600; margin-bottom: 0.3rem; }
+    .evolution-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
+    .evolution-grid .evo-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); }
+    .evolution-grid .evo-card.current { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+    .evolution-grid .evo-card h4 { margin-top: 0; font-size: 0.95rem; }
+    .evolution-grid .evo-card .era { font-size: 0.75rem; color: var(--text-muted, var(--fg-mute)); }
+    @media (max-width: 600px) { .evolution-grid { grid-template-columns: 1fr; } }
+    .key-insight { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .key-insight strong { color: var(--c-green); }
+    .harness-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.9rem; }
+    .harness-table th, .harness-table td { padding: 0.6rem 0.75rem; text-align: left; border-bottom: 1px solid var(--tint-2); }
+    .harness-table th { font-weight: 600; white-space: nowrap; }
+    .ratchet-box { background: var(--bg-card, var(--panel-2)); border-left: 3px solid var(--c-green); border-radius: 0 10px 10px 0; padding: 1.25rem; margin: 1.5rem 0; }
+    .ratchet-box h4 { margin-top: 0; color: var(--c-green); }
+  [data-theme="light"] .formula-box { border-color: oklch(0.36 0.18 145 / .3); background: oklch(0.36 0.18 145 / .06); }
+  [data-theme="light"] .formula     { color: var(--ok); }
+  [data-theme="light"] .layer-label { color: var(--ok); }
+  [data-theme="light"] .layer-card  { border-color: var(--border); }
+  [data-theme="light"] .updated-badge { background: oklch(0.36 0.18 145 / .12); color: var(--ok); border-color: oklch(0.36 0.18 145 / .3); }
+  [data-theme="light"] .key-insight   { background: oklch(0.36 0.18 145 / .07); border-color: oklch(0.36 0.18 145 / .25); }
+  [data-theme="light"] .key-insight strong { color: var(--ok); }
+  [data-theme="light"] .cmp-table th,
+  [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
+  </style>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-harness-engineering.jpg">
+  <meta name="twitter:title" content="Harness Engineering: The Complete Guide (2026) — amux">
+  <meta name="twitter:description" content="Agent = Model + Harness. The definitive guide to the discipline that replaced prompt engineering as the core skill of AI-native development.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/hours-1.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Harness Engineering</span></div>
+    <h1>Harness Engineering: The Complete Guide</h1>
+    <p class="subtitle">The model is the horse. The harness is what makes it useful. This is the practitioner's guide to the discipline that replaced prompt engineering as the defining skill of AI-native development &mdash; from the formula that started it all to the multi-agent orchestration patterns that make it real.</p>
+
+
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, and you steer them from your phone. You get your own server at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=harness-engineering">Start amux Cloud</a>
+        <a class="btn" href="/pricing/">See pricing</a>
+      </div>
+    </div>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#what" style="color:var(--dim);text-decoration:none;">What Is Harness Engineering?</a></li>
+        <li><a href="#formula" style="color:var(--dim);text-decoration:none;">The Formula: Agent = Model + Harness</a></li>
+        <li><a href="#evolution" style="color:var(--dim);text-decoration:none;">Prompt &rarr; Context &rarr; Harness: The Evolution</a></li>
+        <li><a href="#guides-sensors" style="color:var(--dim);text-decoration:none;">Guides and Sensors: The Two Controls</a></li>
+        <li><a href="#components" style="color:var(--dim);text-decoration:none;">The 10 Components of a Harness</a></li>
+        <li><a href="#ratchet" style="color:var(--dim);text-decoration:none;">The Ratchet Principle</a></li>
+        <li><a href="#building" style="color:var(--dim);text-decoration:none;">Building Your First Harness</a></li>
+        <li><a href="#multi-agent" style="color:var(--dim);text-decoration:none;">Harness Engineering for Multi-Agent Systems</a></li>
+        <li><a href="#evidence" style="color:var(--dim);text-decoration:none;">The Evidence: Harness &gt; Model</a></li>
+        <li><a href="#practices" style="color:var(--dim);text-decoration:none;">10 Best Practices</a></li>
+        <li><a href="#tools" style="color:var(--dim);text-decoration:none;">Tools and Resources</a></li>
+        <li><a href="#aug-2026" style="color:var(--dim);text-decoration:none;">The Harness in August 2026</a></li>
+        <li><a href="#oct-2026" style="color:var(--dim);text-decoration:none;">The Harness in October 2026</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <figure class="vx" data-scene="branches" data-topic="default" data-label="Start an agent. When its tests pass, tap its branch to merge." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/branches-tall.svg?v=20261226"><img src="/ix/art/branches-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Four agents, each on its own git worktree, branch off main, pass their tests and merge back."></picture></div><figcaption>Start an agent. When its tests pass, tap its branch to merge.</figcaption></figure>
+    <h2 id="what">What Is Harness Engineering?</h2>
+    <p>Harness engineering is the discipline of designing everything around an AI model that makes it a useful agent &mdash; context pipelines, guides, sensors, tools, memory, orchestration, permissions, and observability.</p>
+    <p>The term emerged in February 2026 from two near-simultaneous publications. <a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">Mitchell Hashimoto</a> (co-founder of <a href="https://www.hashicorp.com" target="_blank" rel="noopener">HashiCorp</a>, creator of <a href="https://www.terraform.io" target="_blank" rel="noopener">Terraform</a> and <a href="https://ghostty.org" target="_blank" rel="noopener">Ghostty</a>) described a discipline he'd developed while working with AI coding agents: <em>"Anytime you find an agent makes a mistake, you take the time to engineer a solution such that the agent never makes that mistake again."</em> Six days later, <a href="https://openai.com/index/harness-engineering/" target="_blank" rel="noopener">Ryan Lopopolo at OpenAI</a> published a case study where a small team built and shipped a product with <strong>zero lines of manually-written code</strong> &mdash; 1 million lines generated by <a href="https://openai.com/codex/" target="_blank" rel="noopener">Codex</a> agents, 1,500 PRs merged by 3 engineers at 3.5 PRs/engineer/day.</p>
+    <p>The insight from both: when AI writes all the code, the craft shifts from writing code to <strong>designing the system around the code writer</strong>.</p>
+    <p><a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">Birgitta B&ouml;ckeler at Thoughtworks</a> then published the canonical framework on Martin Fowler's site, establishing the vocabulary that the industry now uses: <strong>guides</strong> (feedforward controls) and <strong>sensors</strong> (feedback controls), borrowed from cybernetics.</p>
+
+    <div class="formula-box">
+      <div class="formula">Agent = Model + Harness</div>
+      <div class="attribution">&mdash; <a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">Mitchell Hashimoto</a>, February 2026</div>
+    </div>
+
+    <h2 id="formula">The Formula: Agent = Model + Harness</h2>
+    <p>A model alone is not an agent. GPT-4o, Claude, Gemini &mdash; these are reasoning engines. They become agents only when a harness gives them: state, tool execution, feedback loops, and enforceable constraints.</p>
+    <p>The metaphor comes from horse tack &mdash; reins, saddle, bit &mdash; the complete set of equipment for channeling a powerful but unpredictable animal. The model is the horse. The harness is what makes it useful.</p>
+    <p>What's in the harness? Everything that isn't the model:</p>
+    <ul>
+      <li><strong>Context pipelines</strong> &mdash; the information the agent reasons over (<a href="/guides/context-engineering/">CLAUDE.md</a>, schemas, retrieved docs)</li>
+      <li><strong>Guides</strong> &mdash; constraints that steer the agent <em>before</em> it acts (system prompts, rules files, tool definitions)</li>
+      <li><strong>Sensors</strong> &mdash; checks that validate the agent <em>after</em> it acts (linters, tests, evals, output parsers)</li>
+      <li><strong>Tool interfaces</strong> &mdash; controlled access to external systems (<a href="/guides/using-mcp-servers/">MCP servers</a>, filesystem, APIs)</li>
+      <li><strong>Memory</strong> &mdash; durable state across sessions (MEMORY.md, vector stores, conversation history)</li>
+      <li><strong>Orchestration</strong> &mdash; multi-agent coordination (task boards, session management, worktree isolation)</li>
+      <li><strong>Hooks</strong> &mdash; programmatic interception points (<a href="/guides/claude-code-hooks-cookbook/">PreToolUse, PostToolUse</a>, pre-commit)</li>
+      <li><strong>Permissions</strong> &mdash; what the agent can and cannot do (allowlists, tool-risk ratings, human-in-the-loop triggers)</li>
+      <li><strong>Sandboxes</strong> &mdash; safe execution environments (<a href="/guides/ai-agent-sandboxing/">Docker, E2B, Firecracker</a>)</li>
+      <li><strong>Observability</strong> &mdash; monitoring and debugging (traces, token usage, error rates)</li>
+    </ul>
+
+    <div class="key-insight">
+      <strong>The model is a commodity. The harness is the moat.</strong> On <a href="https://www.swebench.com" target="_blank" rel="noopener">SWE-bench</a>, swapping the harness changes scores by 22 points, but swapping the model changes scores by only 1 point. <a href="https://www.langchain.com/blog/the-anatomy-of-an-agent-harness" target="_blank" rel="noopener">LangChain</a> improved from 52.8% to 66.5% on Terminal Bench 2.0 by changing only the harness &mdash; same model, 13.7 points of pure architecture gain.
+    </div>
+
+
+    <h2 id="evolution">Prompt &rarr; Context &rarr; Harness: The Evolution</h2>
+    <p>Harness engineering didn't replace prompt engineering &mdash; it <strong>absorbed</strong> it. The hierarchy is additive, not competitive.</p>
+
+    <div class="evolution-grid">
+      <div class="evo-card">
+        <span class="era">2022&ndash;2024</span>
+        <h4>Prompt Engineering</h4>
+        <p>Shapes <strong>behavior</strong> within a single interaction. Crafting instructions, examples, and formatting for a single model call.</p>
+        <p style="font-size:0.85rem;color:var(--text-muted);">Still essential &mdash; but now one component inside the harness, not the whole skill.</p>
+      </div>
+      <div class="evo-card">
+        <span class="era">2025</span>
+        <h4>Context Engineering</h4>
+        <p>Shapes <strong>reasoning</strong> by architecting the complete information environment &mdash; conversation history, retrieved docs, tools, output formats.</p>
+        <p style="font-size:0.85rem;color:var(--text-muted);">Recognized that what the model <em>sees</em> matters more than how you <em>ask</em>. See our <a href="/guides/context-engineering/">complete guide</a>.</p>
+      </div>
+      <div class="evo-card current">
+        <span class="era">2026</span>
+        <h4>Harness Engineering</h4>
+        <p>Shapes <strong>execution</strong> by designing the entire operational environment &mdash; context, tools, sensors, orchestration, guardrails.</p>
+        <p style="font-size:0.85rem;color:var(--text-muted);">Contains both prompt and context engineering. The complete system around the model.</p>
+      </div>
+    </div>
+
+    <p>As <a href="https://atlan.com/know/harness-engineering-vs-prompt-engineering/" target="_blank" rel="noopener">Atlan</a> puts it: prompt engineering <em>"did not die; it was reclassified."</em> It's now one tool inside the harness, alongside a dozen others. 82% of IT leaders say prompt engineering alone is insufficient for production agents.</p>
+
+    <h2 id="guides-sensors">Guides and Sensors: The Two Controls</h2>
+    <p><a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">B&ouml;ckeler's framework</a> splits the harness into two types of controls, borrowed from cybernetics:</p>
+
+    <div class="layer-card">
+      <div class="layer-label">Feedforward</div>
+      <h3>Guides</h3>
+      <p>Constrain and direct the agent <strong>before</strong> it acts. These are proactive controls that shape what the agent does.</p>
+      <ul>
+        <li><strong>CLAUDE.md / AGENTS.md</strong> &mdash; project-level rules, build commands, forbidden patterns</li>
+        <li><strong>System prompts</strong> &mdash; role definitions, output format constraints</li>
+        <li><strong>Skills / reference docs</strong> &mdash; on-demand knowledge loaded when relevant</li>
+        <li><strong>Tool definitions</strong> &mdash; what tools exist, their parameters, when to use them</li>
+        <li><strong>Task specs</strong> &mdash; per-task instructions (goal, requirements, acceptance criteria)</li>
+        <li><strong>Architectural constraints</strong> &mdash; file structure rules, API contracts, schema definitions</li>
+      </ul>
+      <p style="font-size:0.85rem;color:var(--text-muted);">Guides are followed ~70% of the time. They influence, they don't enforce.</p>
+    </div>
+
+    <div class="layer-card">
+      <div class="layer-label">Feedback</div>
+      <h3>Sensors</h3>
+      <p>Observe and validate the agent's behavior <strong>after</strong> it acts. These are reactive controls that catch mistakes.</p>
+      <ul>
+        <li><strong>Computational sensors</strong> (deterministic) &mdash; linters, type checkers, formatters, test suites, syntax validators</li>
+        <li><strong>Inferential sensors</strong> (LLM-based) &mdash; semantic code review, output quality scoring, drift detection</li>
+        <li><strong>Hooks</strong> &mdash; <a href="/guides/claude-code-hooks-cookbook/">PreToolUse and PostToolUse</a> that block dangerous actions with exit code 2</li>
+        <li><strong>Evals</strong> &mdash; automated grading of agent output against expected behavior</li>
+        <li><strong>UI automation</strong> &mdash; browser-based verification that the app actually works</li>
+      </ul>
+      <p style="font-size:0.85rem;color:var(--text-muted);">Sensors enforce at ~100%. <a href="https://www.thoughtworks.com/en-us/insights/blog/generative-ai/harness-engineering-agent-feedback-exploring-ai-coding-sensors" target="_blank" rel="noopener">B&ouml;ckeler argues</a> sensors are the "powerful and underdiscussed" component &mdash; most teams over-invest in guides and under-invest in sensors.</p>
+    </div>
+
+    <p>The key insight: <strong>guides tell the agent what to do; sensors verify it did it right.</strong> A harness with only guides is like a car with a steering wheel but no brakes. A harness with only sensors catches errors but can't prevent them. You need both.</p>
+
+    <h2 id="components">The 10 Components of a Harness</h2>
+    <p>Aggregated from <a href="https://openai.com/index/harness-engineering/" target="_blank" rel="noopener">OpenAI</a>, <a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">Thoughtworks</a>, <a href="https://www.langchain.com/blog/the-anatomy-of-an-agent-harness" target="_blank" rel="noopener">LangChain</a>, <a href="https://addyosmani.com/blog/agent-harness-engineering/" target="_blank" rel="noopener">Addy Osmani</a>, and <a href="https://developers.redhat.com/articles/2026/04/07/harness-engineering-structured-workflows-ai-assisted-development" target="_blank" rel="noopener">Red Hat</a>, here are the building blocks of a production harness:</p>
+
+    <table class="harness-table">
+      <thead>
+        <tr><th>Component</th><th>Role</th><th>Claude Code Implementation</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Context pipelines</strong></td><td>Supply information the agent reasons over</td><td><a href="/guides/context-engineering/">CLAUDE.md</a>, <code>.claude/rules/</code>, subdirectory CLAUDE.md files</td></tr>
+        <tr><td><strong>Guides / Skills</strong></td><td>Feedforward constraints that steer before action</td><td><code>.claude/skills/</code>, system prompts, session instructions</td></tr>
+        <tr><td><strong>Sensors</strong></td><td>Feedback controls that validate after action</td><td><a href="/guides/claude-code-hooks-cookbook/">Hooks</a> (PreToolUse, PostToolUse), linters, test suites</td></tr>
+        <tr><td><strong>Tool interfaces</strong></td><td>Controlled access to external systems</td><td><a href="/guides/using-mcp-servers/">MCP servers</a>, bash execution, browser automation</td></tr>
+        <tr><td><strong>Memory</strong></td><td>Durable state across sessions</td><td>MEMORY.md, <a href="/guides/session-memory-and-context/">session memory</a>, shared notes</td></tr>
+        <tr><td><strong>Sandboxes</strong></td><td>Safe execution environments</td><td><a href="/guides/ai-agent-sandboxing/">Docker, E2B, Firecracker</a>, permissions allowlists</td></tr>
+        <tr><td><strong>Orchestration</strong></td><td>Multi-agent coordination</td><td><a href="https://amux.io" target="_blank" rel="noopener">amux</a> &mdash; session management, task boards, worktrees</td></tr>
+        <tr><td><strong>Hooks / Lifecycle</strong></td><td>Programmatic interception at key events</td><td><a href="/guides/claude-code-hooks-cookbook/">PreToolUse, PostToolUse</a>, pre-commit hooks</td></tr>
+        <tr><td><strong>Permissions</strong></td><td>What the agent can and cannot do</td><td><code>settings.json</code> allowlists, tool-risk ratings, YOLO mode</td></tr>
+        <tr><td><strong>Observability</strong></td><td>Monitoring and debugging agent behavior</td><td>Session peek, SSE real-time events, token tracking</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="ratchet">The Ratchet Principle</h2>
+
+    <div class="ratchet-box">
+      <h4>Every agent mistake becomes a permanent fix.</h4>
+      <p><a href="https://addyosmani.com/blog/agent-harness-engineering/" target="_blank" rel="noopener">Addy Osmani</a> calls this the <strong>ratchet principle</strong>: the harness only tightens, never loosens. When an agent makes an error, you don't fix the output &mdash; you fix the harness so the error <em>can never happen again</em>.</p>
+    </div>
+
+    <p>This is the core workflow of harness engineering. When an agent produces bad output, diagnose <em>which harness component failed</em>:</p>
+    <ol>
+      <li><strong>Agent didn't know a rule?</strong> &rarr; Add it to CLAUDE.md (guide)</li>
+      <li><strong>Agent knew the rule but violated it?</strong> &rarr; Add a hook to enforce it (sensor)</li>
+      <li><strong>Agent lacked information?</strong> &rarr; Add a skill or MCP server (context pipeline)</li>
+      <li><strong>Agent used a dangerous tool?</strong> &rarr; Restrict permissions (guardrail)</li>
+      <li><strong>Agent's context was polluted?</strong> &rarr; Use a subagent for isolation (orchestration)</li>
+      <li><strong>Agent crashed and nobody noticed?</strong> &rarr; Add monitoring (observability)</li>
+    </ol>
+    <p><a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">Hashimoto's rule</a>: every line in your AGENTS.md should trace to a real agent failure. If you can't point to the specific mistake that prompted the line, delete it. Zero aspirational rules.</p>
+
+    <div class="key-insight">
+      <strong>Information parity:</strong> If information is available to humans but not to agents, the harness has a hole in it. Every doc you read, every convention you "just know," every tribal knowledge shortcut &mdash; these need to be encoded in the harness or the agent will make mistakes that a human never would.
+    </div>
+
+    <h2 id="building">Building Your First Harness</h2>
+    <p>You don't need a framework. Start with the tools you already have.</p>
+
+    <h3>Step 1: Write a lean CLAUDE.md</h3>
+    <p>This is your primary guide &mdash; the always-loaded project rules. Keep it under 500 lines. Include only what the agent cannot infer from code: build commands, test commands, style rules, forbidden patterns, and pointers to deeper docs. See our <a href="/guides/claude-md-templates/">CLAUDE.md templates</a>.</p>
+    <pre style="background:var(--bg-card);padding:1rem;border-radius:8px;overflow-x:auto;font-size:0.85rem;"><code># CLAUDE.md
+
+## Build &amp; test
+- `npm run build` &mdash; builds the project
+- `npm test` &mdash; runs all tests (must pass before committing)
+- `npm run lint` &mdash; ESLint + Prettier (auto-fix with --fix)
+
+## Rules
+- Never modify files in `src/generated/` &mdash; these are auto-generated
+- All API endpoints must have request validation with zod
+- Use `pnpm` not `npm` for package management
+- Database migrations go in `prisma/migrations/` &mdash; never edit existing ones</code></pre>
+
+    <h3>Step 2: Add sensors (hooks)</h3>
+    <p>Move any CLAUDE.md rule that must be enforced 100% of the time into a <a href="/guides/claude-code-hooks-cookbook/">hook</a>. CLAUDE.md instructions are followed ~70% of the time. Hooks enforce at 100%.</p>
+    <pre style="background:var(--bg-card);padding:1rem;border-radius:8px;overflow-x:auto;font-size:0.85rem;"><code>// .claude/settings.json
+{
+  "hooks": {
+    "PostToolUse": [{
+      "matcher": "Write|Edit",
+      "command": "if echo '$TOOL_INPUT' | grep -q 'src/generated/'; then echo 'BLOCKED: never modify generated files' &gt;&amp;2; exit 2; fi"
+    }]
+  }
+}</code></pre>
+
+    <h3>Step 3: Add skills for on-demand context</h3>
+    <p>Large reference docs, API specs, and workflow instructions go in <code>.claude/skills/</code>. The agent sees only the skill's name and description at startup (~200 tokens) and loads the full content on demand.</p>
+
+    <h3>Step 4: Wire in fast feedback loops</h3>
+    <p>Tests, linters, type checkers &mdash; these are computational sensors. Make them run automatically after every edit. The faster the feedback, the fewer bad outputs cascade into more bad outputs.</p>
+
+    <h3>Step 5: Add memory for cross-session knowledge</h3>
+    <p>MEMORY.md stores what the agent learned across sessions &mdash; user preferences, project conventions, past decisions. This prevents the same mistakes from recurring in new conversations.</p>
+
+    <h3>Step 6: Iterate based on failures</h3>
+    <p>Apply the ratchet: every failure tightens the harness. After a week of running agents, your CLAUDE.md will be twice as long, your hooks will catch twice as many edge cases, and your agents will be dramatically more reliable.</p>
+
+    <h2 id="multi-agent">Harness Engineering for Multi-Agent Systems</h2>
+    <p>A harness for one agent is configuration. A harness for <em>ten</em> agents is an orchestration platform. This is where <a href="https://amux.io" target="_blank" rel="noopener">amux</a> comes in.</p>
+    <p>When you scale from 1 agent to 10+, the harness gains new components that single-agent setups don't need:</p>
+
+    <table class="harness-table">
+      <thead>
+        <tr><th>Challenge</th><th>Single-Agent Harness</th><th>Multi-Agent Harness (amux)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Task assignment</td><td>You type the prompt</td><td>Kanban board with atomic task claiming via REST API</td></tr>
+        <tr><td>Git isolation</td><td>One branch</td><td>One worktree per agent, branched from main</td></tr>
+        <tr><td>Recovery</td><td>You restart manually</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td></tr>
+        <tr><td>Coordination</td><td>N/A</td><td>Inter-session messaging, shared board, session peek</td></tr>
+        <tr><td>Monitoring</td><td>Watch the terminal</td><td>Web dashboard with real-time SSE status for all sessions</td></tr>
+        <tr><td>Cost tracking</td><td>Check your API dashboard</td><td>Per-session token accounting in the dashboard</td></tr>
+        <tr><td>Context pipelines</td><td>One CLAUDE.md</td><td>Root CLAUDE.md + per-session steering + shared memory via REST API</td></tr>
+        <tr><td>Where it runs</td><td>Your laptop, so work stops when the lid closes</td><td>Self-hosted on any machine, or your own always-on server with <a href="/start/?source=harness-engineering">amux Cloud</a></td></tr>
+        <tr><td>Overnight operation</td><td>Screen + hope</td><td><a href="/guides/ai-coding-agents-overnight/">Unattended operation</a> with health monitoring and stall alerts</td></tr>
+      </tbody>
+    </table>
+
+    <p><a href="https://www.latent.space/p/harness-eng" target="_blank" rel="noopener">OpenAI's Symphony project</a> demonstrated this at scale: 1 million lines of code, 1 billion tokens per day, zero human-written code, all driven by agents managed through a harness. <a href="https://www.mindstudio.ai/blog/what-is-harness-engineering-beyond-prompt-context-engineering" target="_blank" rel="noopener">Stripe's "Minions"</a> ship 1,300 AI-generated PRs per week using a harness that separates deterministic nodes (run a linter, push a commit) from agentic nodes (implement a feature, fix CI).</p>
+    <p>You don't need to be Stripe or OpenAI. A solo developer with <a href="https://amux.io" target="_blank" rel="noopener">amux</a> and 5-10 <a href="https://claude.ai/code" target="_blank" rel="noopener">Claude Code</a>, Codex or Gemini CLI sessions has the same harness architecture: orchestration, sensors, guides, memory and recovery, in one Rust binary plus SQLite.</p>
+    <p>Choosing a multi-agent harness rather than building one? These roundups compare the tools side by side: <a href="/guides/best-ai-agent-multiplexers-2026/">the best AI agent multiplexers</a>, <a href="/guides/best-claude-code-session-managers-2026/">the best Claude Code session managers</a> and <a href="/guides/best-ai-coding-agent-dashboards-2026/">the best coding agent dashboards</a>. For the category itself, see <a href="/glossary/agent-multiplexer/">what an agent multiplexer is</a>.</p>
+
+    <h3 id="where-it-runs">Where should a multi-agent harness run?</h3>
+    <p>On a machine that stays on. A harness whose sensors and recovery live on your laptop stops when the laptop sleeps, so overnight runs and long refactors need a server. You can self-host amux on any Mac or Linux box you keep running, or let amux Cloud give you a dedicated server at <code>yourname.amux.io</code> that you steer from your phone.</p>
+    <div class="cta-box" data-cta-loc="cloud-inline-mid">
+      <p style="margin:0;"><strong>Run your harness on a server that never sleeps.</strong> amux Cloud is your own always-on amux at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month. Your agents keep running when your laptop sleeps, and you check on them from your phone.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=harness-engineering">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">Self-host free on GitHub</a>
+      </div>
+    </div>
+
+    <h2 id="evidence">The Evidence: Harness &gt; Model</h2>
+    <p>The most surprising finding of 2026 is that the harness matters more than the model. The data is consistent across benchmarks:</p>
+    <ul>
+      <li><strong>SWE-bench:</strong> Swapping the harness changes scores by 22 points. Swapping the model changes scores by 1 point.</li>
+      <li><strong>Terminal Bench 2.0:</strong> <a href="https://www.langchain.com/blog/the-anatomy-of-an-agent-harness" target="_blank" rel="noopener">LangChain</a> gained 13.7 points by redesigning the harness alone &mdash; same model, 52.8% &rarr; 66.5%.</li>
+      <li><strong>Atlan's data pipelines:</strong> Without governed context, bare schema accuracy is 10-31%. <em>With</em> a proper harness: 94-99%.</li>
+      <li><strong>Princeton research:</strong> Harness configurations can improve solve rates by 64% compared to basic setups.</li>
+    </ul>
+    <p>This is why <a href="https://www.augmentcode.com/guides/harness-engineering-ai-coding-agents" target="_blank" rel="noopener">Augment Code</a>, <a href="https://developers.redhat.com/articles/2026/04/07/harness-engineering-structured-workflows-ai-assisted-development" target="_blank" rel="noopener">Red Hat</a>, and <a href="https://www.softwareimprovementgroup.com/blog/what-is-harness-engineering/" target="_blank" rel="noopener">SIG</a> are all investing in harness engineering as a discipline &mdash; the returns are dramatically higher than chasing the latest model.</p>
+
+    <h2 id="practices">10 Best Practices</h2>
+    <ol>
+      <li><strong>Start simple.</strong> A good CLAUDE.md and pre-commit hooks are more impactful than complex middleware. Add complexity only when simple controls fail.</li>
+      <li><strong>Apply the ratchet.</strong> Every agent mistake becomes a permanent harness fix. The harness only tightens, never loosens. (<a href="https://addyosmani.com/blog/agent-harness-engineering/" target="_blank" rel="noopener">Osmani</a>)</li>
+      <li><strong>Zero aspirational rules.</strong> Every line in CLAUDE.md should trace to a real agent failure. If you can't point to the mistake, delete the line. (<a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">Hashimoto</a>)</li>
+      <li><strong>Invest in sensors, not just guides.</strong> Most teams over-invest in markdown files and under-invest in automated checks. <a href="https://www.thoughtworks.com/en-us/insights/blog/generative-ai/harness-engineering-agent-feedback-exploring-ai-coding-sensors" target="_blank" rel="noopener">Sensors are the underdiscussed component.</a></li>
+      <li><strong>Separate planning from execution.</strong> A planner agent expands prompts into specs. A generator implements. An evaluator tests and grades. Agents rate their own work too generously &mdash; separation creates honest feedback.</li>
+      <li><strong>Context structure &gt; prompt wording.</strong> Most practitioners spend hours on prompt wording and minutes on context structure. This is backwards.</li>
+      <li><strong>Achieve information parity.</strong> If it's available to humans but not agents, the harness has a hole. Encode every convention, shortcut, and tribal knowledge.</li>
+      <li><strong>Wire fast feedback loops.</strong> Tests, linters, type checkers running after every edit. The faster the feedback, the fewer cascading failures.</li>
+      <li><strong>Use computational sensors before inferential ones.</strong> A linter is faster, cheaper, and more reliable than an LLM-based code reviewer. Use deterministic tools first; add LLM-based judgment where deterministic tools can't reach. (<a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">B&ouml;ckeler</a>)</li>
+      <li><strong>Design for overnight operation.</strong> The harness should carry agents through usage limits, context exhaustion, and reboots, and alert you when work stalls. If you can't walk away from your agents, your harness has gaps. See <a href="/guides/self-healing-configuration/">Recovery configuration</a>.</li>
+    </ol>
+
+    <h2 id="tools">Tools and Resources</h2>
+
+    <h3>Agent platforms and orchestrators</h3>
+    <ul>
+      <li><a href="https://amux.io" target="_blank" rel="noopener"><strong>amux</strong></a> &mdash; open-source multi-agent orchestration for <a href="https://claude.ai/code" target="_blank" rel="noopener">Claude Code</a>. Session management, kanban board, stall alerts, REST API. The complete harness for parallel agents.</li>
+      <li><a href="https://claude.ai/code" target="_blank" rel="noopener"><strong>Claude Code</strong></a> &mdash; terminal-native coding agent by <a href="https://www.anthropic.com" target="_blank" rel="noopener">Anthropic</a>. Built-in harness primitives: CLAUDE.md, hooks, skills, subagents, MCP.</li>
+      <li><a href="https://openai.com/codex/" target="_blank" rel="noopener"><strong>OpenAI Codex</strong></a> &mdash; cloud-sandboxed coding agent. AGENTS.md for guides, containerized execution for isolation.</li>
+      <li><a href="https://cursor.com" target="_blank" rel="noopener"><strong>Cursor</strong></a> &mdash; AI-native IDE. <code>.cursorrules</code> for guides, built-in linting for sensors.</li>
+    </ul>
+
+    <h3>Harness components</h3>
+    <ul>
+      <li><a href="/guides/claude-md-templates/"><strong>CLAUDE.md templates</strong></a> &mdash; starter configs for different project types</li>
+      <li><a href="/guides/claude-code-hooks-cookbook/"><strong>Hooks cookbook</strong></a> &mdash; 20 production-ready sensor recipes</li>
+      <li><a href="/guides/using-mcp-servers/"><strong>MCP servers</strong></a> &mdash; tool interfaces for agents</li>
+      <li><a href="/guides/ai-agent-sandboxing/"><strong>Sandboxing guide</strong></a> &mdash; Docker, E2B, Firecracker, gVisor compared</li>
+      <li><a href="/guides/agent-config-files-compared/"><strong>Config files compared</strong></a> &mdash; CLAUDE.md vs .cursorrules vs AGENTS.md</li>
+    </ul>
+
+    <h3>Further reading</h3>
+    <ul>
+      <li><a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">Mitchell Hashimoto: My AI Adoption Journey</a> &mdash; the origin of Agent = Model + Harness</li>
+      <li><a href="https://openai.com/index/harness-engineering/" target="_blank" rel="noopener">OpenAI: Harness Engineering</a> &mdash; the Codex case study (0% human code)</li>
+      <li><a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">Thoughtworks / Martin Fowler: Harness Engineering</a> &mdash; the guides-and-sensors framework</li>
+      <li><a href="https://www.thoughtworks.com/en-us/insights/blog/generative-ai/harness-engineering-agent-feedback-exploring-ai-coding-sensors" target="_blank" rel="noopener">Thoughtworks: Exploring AI Coding Sensors</a> &mdash; the case for investing in sensors</li>
+      <li><a href="https://addyosmani.com/blog/agent-harness-engineering/" target="_blank" rel="noopener">Addy Osmani: Agent Harness Engineering</a> &mdash; the ratchet principle and harness primitives</li>
+      <li><a href="https://www.langchain.com/blog/the-anatomy-of-an-agent-harness" target="_blank" rel="noopener">LangChain: The Anatomy of an Agent Harness</a> &mdash; components defined by working backwards from behaviors</li>
+      <li><a href="https://developers.redhat.com/articles/2026/04/07/harness-engineering-structured-workflows-ai-assisted-development" target="_blank" rel="noopener">Red Hat: Harness Engineering for AI-Assisted Development</a> &mdash; structured workflows, symbol analysis</li>
+      <li><a href="https://www.latent.space/p/harness-eng" target="_blank" rel="noopener">Latent Space: Extreme Harness Engineering</a> &mdash; 1M LOC, 1B tokens/day, 0% human code</li>
+      <li><a href="https://github.com/ai-boost/awesome-harness-engineering" target="_blank" rel="noopener">Awesome Harness Engineering</a> &mdash; curated list of tools, patterns, and resources</li>
+      <li><a href="https://www.humanlayer.dev/blog/skill-issue-harness-engineering-for-coding-agents" target="_blank" rel="noopener">HumanLayer: Skill Issue &mdash; Harness Engineering for Coding Agents</a></li>
+    </ul>
+
+    <h2 id="faq">FAQ</h2>
+
+    <h3>What is harness engineering?</h3>
+    <p>Harness engineering is the discipline of designing everything around an AI model that makes it a useful agent &mdash; context pipelines, guides, sensors, tools, memory, orchestration, permissions, and observability. The formula is <strong>Agent = Model + Harness</strong>. The term was <a href="https://mitchellh.com/writing/my-ai-adoption-journey" target="_blank" rel="noopener">coined by Mitchell Hashimoto</a> in February 2026 and <a href="https://openai.com/index/harness-engineering/" target="_blank" rel="noopener">formalized by OpenAI</a>, <a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">Thoughtworks</a>, and others.</p>
+
+    <h3>How is harness engineering different from prompt engineering?</h3>
+    <p>Prompt engineering shapes behavior within a single interaction. Context engineering shapes reasoning by architecting the complete information environment. Harness engineering shapes <em>execution</em> by designing the entire operational environment &mdash; it contains both prompt and context engineering alongside tool interfaces, sensors, memory, orchestration, and permissions. Prompt engineering didn't die; it was reclassified as one component inside the harness.</p>
+
+    <h3>What are guides and sensors?</h3>
+    <p><strong>Guides</strong> are feedforward controls that constrain the agent <em>before</em> it acts &mdash; CLAUDE.md, system prompts, tool definitions. <strong>Sensors</strong> are feedback controls that validate the agent <em>after</em> it acts &mdash; linters, tests, hooks, evals. Together they form a control system. <a href="https://martinfowler.com/articles/harness-engineering.html" target="_blank" rel="noopener">Framework by Birgitta B&ouml;ckeler at Thoughtworks.</a></p>
+
+    <h3>What is the ratchet principle?</h3>
+    <p><a href="https://addyosmani.com/blog/agent-harness-engineering/" target="_blank" rel="noopener">Coined by Addy Osmani</a>: every agent mistake should become a permanent fix in the harness. The harness only tightens, never loosens. This means every line in your CLAUDE.md traces to a real failure, every hook traces to a real violation, and the harness accumulates institutional knowledge about what goes wrong.</p>
+
+    <h3>Why does the harness matter more than the model?</h3>
+    <p>On SWE-bench, swapping the harness changes scores by 22 points; swapping the model changes scores by 1 point. <a href="https://www.langchain.com/blog/the-anatomy-of-an-agent-harness" target="_blank" rel="noopener">LangChain</a> improved 13.7 points on Terminal Bench 2.0 by changing only the harness. The model is increasingly a commodity; the harness is the competitive moat.</p>
+
+    <h3>How does amux implement harness engineering?</h3>
+    <p><a href="https://amux.io" target="_blank" rel="noopener">amux</a> is a harness for multi-agent systems. It provides orchestration (parallel session management, atomic task claiming via kanban board, voice-driven fleet commands from your phone), sensors (health monitoring, stall detection, context exhaustion detection, Simple tab plain-English status summaries, event-driven subagent lifecycle count), context pipelines (CLAUDE.md, session memory, MCP servers), tool interfaces (REST API, browser automation), and recovery (resume after usage limits, a settable compaction threshold, workers back after a macOS reboot). It wraps <a href="https://claude.ai/code" target="_blank" rel="noopener">Claude Code</a> sessions with the complete operational environment that turns raw model access into a coordinated agent fleet.</p>
+
+    <h3>What is the Simple tab in harness engineering?</h3>
+    <p>The Simple tab is a sensor component that queries each worker for a plain-English status summary and displays it as a human-readable card. It turns raw terminal output (an unreliable signal) into a model-generated status the operator can act on without reading logs. As models improve, the summaries improve: the sensor compounds with model capability. amux ships it as a first-class harness component alongside health monitoring and context-exhaustion detection.</p>
+
+    <h3>Where should a multi-agent harness run?</h3>
+    <p>On a machine that stays on, because a harness on a laptop stops when the laptop sleeps. Self-host amux free on any Mac or Linux machine you keep running, or use <a href="/start/?source=harness-engineering">amux Cloud</a> for your own always-on server at yourname.amux.io, starting at $5K implementation and $5K per month, managed from your phone.</p>
+
+    <h3>Do I need amux to practice harness engineering?</h3>
+    <p>No. Harness engineering starts with a CLAUDE.md file and a pre-commit hook &mdash; tools you already have. amux becomes valuable when you scale to 3+ parallel agents and need orchestration, monitoring, and recovery that a single terminal session can't provide. Start simple, scale when the single-agent harness isn't enough.</p>
+
+    <h2 id="aug-2026">The Harness in August 2026</h2>
+    <p>Harness engineering is a practice, not a product. Its components evolve as the agents they wrap become more capable. Three additions in August 2026 illustrate this:</p>
+
+    <div class="key-insight">
+      <strong>The harness gets better as the models get better</strong> only if the harness compounds with model capability. A static sensor gives you the same information at GPT-3 quality as at GPT-6 quality. A model-driven sensor gives you richer signal every time the underlying model improves. The Simple tab is a concrete example of this design pattern.
+    </div>
+
+    <div class="layer-card">
+      <div class="layer-label">New Sensor</div>
+      <h3>Simple tab</h3>
+      <p>A per-worker sensor that asks the model what it is doing and renders the answer as a plain-English card. Instead of parsing terminal output (brittle, ANSI-polluted, truncated at arbitrary widths), the operator reads a three-sentence summary the model generated about its own state. The summary is configurable: a standing prompt like "one sentence, present tense" gives you a consistent format across 20 workers. Read-aloud support ships the summary through the iOS audio player so you can monitor a fleet without looking at a screen.</p>
+      <p>Why this matters for the harness: as models improve, their self-reports improve. A sensor wired to a better model becomes a better sensor for free.</p>
+    </div>
+
+    <div class="layer-card">
+      <div class="layer-label">New Orchestration Interface</div>
+      <h3>Voice fleet-orchestrator</h3>
+      <p>A new guide delivery mechanism: dispatch a task to your entire agent fleet by speaking into your phone. The voice input is transcribed and sent as a steering message to all active workers. The harness receives a natural-language instruction and distributes it as structured work. Practical application: standing in your kitchen at 8am, you say "focus on the checkout flow today" and every coding agent receives the priority. No keyboard, no SSH session.</p>
+    </div>
+
+    <div class="layer-card">
+      <div class="layer-label">New Observability Sensor</div>
+      <h3>Event-driven subagent lifecycle count</h3>
+      <p>The harness now tracks subagents spawned by each worker as a first-class metric. When Claude Code launches a subagent (for isolation, for a parallel task, for a risky operation), the event propagates to the dashboard in real time. The ratchet principle applied to observability: once you can see subagent spawning, you can set policy on it. A worker that spawns 40 subagents in an hour is doing something very different from one that spawns 2.</p>
+    </div>
+
+    <p>The pattern in all three: close the gap between what the model is doing and what the operator can see. A harness that cannot express a discriminator cannot enforce policy on it. These additions are sensors and observability improvements, not configuration additions. They compound with model capability rather than constraining it.</p>
+
+    <h2 id="oct-2026">The Harness in October 2026</h2>
+    <p>Two additions in the October 2026 cycle extend the harness into resource management and unattended operation.</p>
+
+    <div class="layer-card">
+      <div class="layer-label">New Harness Primitive</div>
+      <h3>Worker boundaries registry</h3>
+      <p>Workers now get explicit execution envelopes defined in <code>boundaries.toml</code>. The harness enforces these limits from the outside, independent of what the agent tries to do. Two new commands ship with this: <code>amux resources</code> shows what each worker is consuming in real time; <code>amux boundaries</code> lets you inspect and adjust per-worker limits.</p>
+      <p>A fleet without resource boundaries can be exhausted by one misbehaving agent. Once limits are declarative, they become policy. Once they become policy, they can be tightened on failure and applied uniformly across all workers. The ratchet principle applied to resource governance.</p>
+    </div>
+
+    <div class="layer-card">
+      <div class="layer-label">New Self-Healing Mechanism</div>
+      <h3>Automatic account rotation on quota limits</h3>
+      <p>The harness now rotates between multiple registered Claude CLI accounts when one hits a usage ceiling. Previously, a rate-limited account blocked its worker until the next window. The harness detects the limit, picks the next verified account, and continues without human intervention. The fleet keeps running overnight even when individual accounts reach their usage ceilings.</p>
+      <p>This extends the ratchet principle to identity management: a failure mode that once required a human response is handled automatically. Unattended operation across multiple overnight windows is now practical for larger agent fleets.</p>
+    </div>
+
+    <div class="cta-box"><h3>amux is the harness</h3><p>Orchestration, sensors, guides, memory, and recovery for your AI agent fleet. Open source. One Rust binary.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject   # dashboard at https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a></div>
+    <div class="cta-box" data-cta-loc="cloud-inline-end">
+      <h3>Or let amux Cloud run it for you</h3>
+      <p>Your agents keep running when your laptop sleeps, and you steer them from your phone with the web app or the iOS app. You get your own always-on server at <code>yourname.amux.io</code>, starting at $5K implementation and $5K per month, signed in with your own Claude, ChatGPT or Gemini account or an API key.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=harness-engineering">Start amux Cloud</a>
+        <a class="btn" href="/pricing/">See pricing</a>
+      </div>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=harness-engineering">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=harness-engineering#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+    </div>
+
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

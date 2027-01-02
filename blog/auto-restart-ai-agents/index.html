@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Detecting When Your AI Agent Dies (By Reading the Terminal) — amux</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="How to build a watchdog that detects when Claude Code exhausts its context window and exits — by parsing terminal output for shell prompts.">
+  <meta name="keywords" content="ai agent watchdog, claude code crash detection, terminal monitoring, agent reliability">
+  <link rel="canonical" href="https://amux.io/blog/auto-restart-ai-agents/">
+  <meta property="og:title" content="Detecting When Your AI Agent Dies (By Reading the Terminal) — amux">
+  <meta property="og:description" content="How to build a watchdog that detects when Claude Code exhausts its context window and exits — by parsing terminal output for shell prompts.">
+  <meta property="og:url" content="https://amux.io/blog/auto-restart-ai-agents/">
+  <meta property="og:image" content="https://amux.io/og/blog-auto-restart-ai-agents.jpg">
+  <meta property="og:image:alt" content="Detecting When Your AI Agent Dies (By Reading the Terminal)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://amux.io/blog/"},{"@type":"ListItem","position":3,"name":"Detecting When Your AI Agent Dies","item":"https://amux.io/blog/auto-restart-ai-agents/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Detecting When Your AI Agent Dies (By Reading the Terminal)","description":"How to build a watchdog that detects when Claude Code exhausts its context window and exits — by parsing terminal output for shell prompts.","url":"https://amux.io/blog/auto-restart-ai-agents/","datePublished":"2026-03-18","dateModified":"2026-03-18","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/blog/auto-restart-ai-agents/"}}</script>
+    <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/blog-auto-restart-ai-agents.jpg">
+  <meta name="twitter:title" content="Detecting When Your AI Agent Dies (By Reading the Terminal) — amux">
+  <meta name="twitter:description" content="How to build a watchdog that detects when Claude Code exhausts its context window and exits — by parsing terminal output for shell prompts.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/hours-4.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/blog/">Blog</a> <span class="sep">›</span> <span>Auto-Restart AI Agents</span></div>
+    <h1>Detecting When Your AI Agent Dies (By Reading the Terminal)</h1>
+<p class="subtitle">A watchdog that screen-scrapes tmux to detect crashed agents and restart them. It's crude and it worked.</p>
+<p class="correction"><em>Correction, 2026-10-29: the amux server does not restart crashed agent processes today. It resumes agents after usage limits, restarts its own server process through launchd or systemd, and on macOS brings every worker back after a reboot. An optional macOS script restarts crashed Claude Code workers; it is not installed by default.</em></p>
+
+<p>When you run AI coding agents in long-running sessions, they eventually hit a wall. Claude Code exhausts its context window, prints a farewell message, and exits to a bare shell prompt. If you're running one agent interactively, you notice immediately. If you're running 20 overnight, you wake up to find half of them have been sitting at a <code>$</code> prompt for 6 hours.</p>
+
+<p>amux's original Python server handled this with a watchdog that periodically reads the terminal output, detects the shell prompt pattern, and auto-restarts the agent. The detection is a screen scrape. It's the kind of thing that feels wrong but works surprisingly well.</p>
+
+    <figure class="vx" data-scene="limit" data-topic="default" data-label="Turn the dial past the usage limit." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/limit-tall.svg?v=20261226"><img src="/ix/art/limit-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="A dial of the night. Work stops at a usage limit at 12:55, waits, and resumes by itself when the limit resets at 3:10."></picture></div><figcaption>Turn the dial past the usage limit.</figcaption></figure>
+<h2>The detection problem</h2>
+
+<p>You need to distinguish four states from terminal output alone:</p>
+
+<ol>
+<li><strong>Claude Code is running.</strong> The TUI is visible — you can see the <code>❯</code> prompt, tool output, status indicators.</li>
+<li><strong>Claude Code exited to a shell.</strong> The terminal shows a bare <code>$</code> or <code>%</code> prompt. This is what we want to detect and restart.</li>
+<li><strong>The user is working in the shell.</strong> They intentionally exited Claude and are doing something else. Don't restart.</li>
+<li><strong>Claude was never started.</strong> Fresh shell session. Don't restart.</li>
+</ol>
+
+<p>States 2, 3, and 4 all look the same on screen: a shell prompt. The difference is context — was Claude running recently? Did it exit on its own? You can't tell from a single snapshot. You need history.</p>
+
+<h2>Step 1: Capture the terminal</h2>
+
+<p>tmux gives you <code>capture-pane</code>, which dumps the visible terminal content as plain text:</p>
+
+<pre><code>tmux capture-pane -t mysession -p</code></pre>
+
+<p>This returns whatever is on screen, including ANSI escape codes. Strip them:</p>
+
+<pre><code>import re
+
+def strip_ansi(text):
+    return re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', text)
+
+output = subprocess.check_output(
+    ["tmux", "capture-pane", "-t", target, "-p"],
+    text=True, timeout=5
+)
+clean = strip_ansi(output)</code></pre>
+
+<p>Now you have the terminal content as plain text. This is your "API response."</p>
+
+<h2>Step 2: Detect Claude's TUI</h2>
+
+<p>When Claude Code is running, it draws a distinctive terminal UI. The most reliable indicator is the <code>❯</code> character (Unicode U+276F, "heavy right-pointing angle quotation mark ornament") — this is Claude's input prompt. It also has tool-use patterns, status bars, and other TUI elements.</p>
+
+<pre><code>def claude_ui_visible(clean_output):
+    """Return True if Claude Code's TUI elements are visible."""
+    if "\u276f" in clean_output:  # ❯ prompt
+        return True
+    # Other heuristics: tool output patterns, status indicators
+    return False</code></pre>
+
+<p>If the Claude UI is visible, the agent is alive. No action needed.</p>
+
+<h2>Step 3: Detect the shell prompt</h2>
+
+<p>If Claude's UI isn't visible, check if we're looking at a bare shell prompt:</p>
+
+<pre><code>def at_shell_prompt(clean_output):
+    """Return True if the terminal looks like a bare shell prompt."""
+    if claude_ui_visible(clean_output):
+        return False
+
+    lines = [l for l in clean_output.splitlines() if l.strip()]
+    for line in lines[-5:]:  # check last 5 non-empty lines
+        stripped = line.strip()
+        # Bash ends with $, zsh ends with %
+        if re.search(r'[$%]\s*$', stripped):
+            # Make sure it's not Claude's prompt character
+            if "\u276f" not in stripped:
+                return True
+    return False</code></pre>
+
+<p>We check the last 5 lines rather than just the last line because the terminal might have trailing blank lines, or the prompt might span multiple lines (common with fancy PS1 configurations like powerline or starship).</p>
+
+<h2>Step 4: The "was it ever alive?" guard</h2>
+
+<p>This is the critical insight that separates states 2, 3, and 4. We track a timestamp of the last time we saw Claude's UI in each session:</p>
+
+<pre><code># During regular monitoring (runs every 30 seconds)
+if claude_ui_visible(clean_output):
+    session_state["last_claude_alive"] = time.time()</code></pre>
+
+<p>The auto-restart logic only fires if Claude was seen alive within the last 10 minutes:</p>
+
+<pre><code>last_alive = session_state.get("last_claude_alive", 0)
+if time.time() - last_alive > 600:  # 10 minutes
+    # Claude wasn't alive recently — this is a fresh shell
+    # or the user exited a long time ago. Don't restart.
+    return</code></pre>
+
+<p>This handles two cases:</p>
+
+<ul>
+<li><strong>State 3 (user working in shell):</strong> If the user exited Claude 30 minutes ago and has been typing shell commands, <code>last_claude_alive</code> is >10 minutes old. No restart.</li>
+<li><strong>State 4 (never started):</strong> <code>last_claude_alive</code> is 0 or doesn't exist. No restart.</li>
+</ul>
+
+<p>State 2 (just exited) has a <code>last_claude_alive</code> within the last few minutes. Restart.</p>
+
+<p>The 10-minute window is generous. In practice, Claude's context exhaustion happens suddenly — it's running, then it exits. The time between "last seen alive" and "detected at shell prompt" is typically under 60 seconds (one or two monitoring cycles).</p>
+
+<h2>Step 5: Rate limiting</h2>
+
+<p>Without rate limiting, a crash loop kills your system. Imagine Claude starts, immediately hits an error, and exits. The watchdog detects the exit, restarts Claude, Claude crashes again, watchdog restarts, ad infinitum.</p>
+
+<pre><code>last_restart = session_state.get("last_auto_restart", 0)
+if time.time() - last_restart < 90:  # 90 second cooldown
+    return  # too soon, skip</code></pre>
+
+<p>90 seconds between restarts means the worst case is ~40 restarts per hour, which is annoying but not catastrophic. In practice, crash loops are rare — the typical failure mode (context exhaustion) doesn't repeat immediately because the fresh Claude instance starts with a full context window.</p>
+
+<h2>Step 6: The restart sequence</h2>
+
+<pre><code>def auto_restart(session_name, session_state):
+    # Prevent concurrent restart attempts
+    if session_state.get("restarting"):
+        return
+    session_state["restarting"] = True
+    session_state["last_auto_restart"] = time.time()
+
+    def do_restart():
+        time.sleep(3)  # let any exit animation finish
+        start_session(session_name)  # relaunch claude in the pane
+        session_state.pop("restarting", None)
+        push_alert(f"Claude exited in '{session_name}' — auto-restarted")
+
+    threading.Thread(target=do_restart, daemon=True).start()</code></pre>
+
+<p>The 3-second delay before restart is important. When Claude exits, it sometimes prints a summary or cleanup message. If you restart immediately, the new Claude instance's TUI might collide with the tail end of the old output. Three seconds lets the terminal settle.</p>
+
+<p>The restart itself is just launching Claude Code in the tmux pane — the same command that created the session originally. Claude starts fresh with no memory of the previous conversation.</p>
+
+<h2>The "no memory" question</h2>
+
+<p>When Claude restarts after context exhaustion, it starts with a clean context window. The previous conversation is gone. This sounds like a problem, but in practice it works well for two reasons:</p>
+
+<ol>
+<li><strong>CLAUDE.md provides persistent context.</strong> The project instructions file is loaded on every start. If the agent's task is defined there (or on the shared board), the new instance picks it up automatically.</li>
+<li><strong>The codebase is the ground truth.</strong> For batch operations (write tests, refactor, fix bugs), the agent examines the code, finds what needs doing, and does it. It doesn't need to remember that it already fixed 3 out of 5 files — it reads the codebase and finds the remaining 2.</li>
+</ol>
+
+<p>For interactive sessions where conversation history matters, auto-restart is less useful. That's why it's opt-in.</p>
+
+<h2>Configuration: opt-in per session</h2>
+
+<p>Auto-restart is controlled by a per-session environment variable:</p>
+
+<pre><code># In the session's .env file
+CC_AUTO_CONTINUE=1</code></pre>
+
+<p>This is deliberately opt-in. Reasons:</p>
+
+<ul>
+<li>Some users want to review the context state before restarting</li>
+<li>Interactive sessions shouldn't auto-restart (the user might want to inspect the terminal)</li>
+<li>Debugging sessions might intentionally exit Claude to run shell commands</li>
+</ul>
+
+<p>For batch/overnight sessions, you enable it once and forget about it.</p>
+
+<h2>The broader pattern: terminal as API</h2>
+
+<p>What we're really doing here is treating <code>tmux capture-pane</code> as a read endpoint. The terminal is the interface, and we're screen-scraping it for state. This feels hacky, but consider the alternative approaches:</p>
+
+<ul>
+<li><strong>Process monitoring (check if Claude's PID is alive):</strong> Doesn't tell you if Claude is stuck, and Claude might spawn subprocesses that outlive it.</li>
+<li><strong>Log file parsing:</strong> Claude Code doesn't write structured logs to a file you can monitor.</li>
+<li><strong>Exit code detection:</strong> You'd need to wrap Claude in a script that reports exit codes. Works, but adds a layer.</li>
+<li><strong>Claude's own status API:</strong> Doesn't exist for the CLI tool.</li>
+</ul>
+
+<p>Screen-scraping the terminal works because Claude Code <em>is</em> a TUI application. Its visual state is its state. If you can see the <code>❯</code> prompt, it's alive. If you see a <code>$</code> prompt, it's dead. The terminal is an unintentional but perfectly reliable status API.</p>
+
+<p>The heuristics are simple, but they've been running in production across hundreds of agent sessions with zero false positives (restarting when Claude was still running) and near-zero false negatives (missing an exit). The 10-minute alive window and the TUI detection are sufficient to disambiguate every real-world case we've encountered.</p>
+
+<h2>The full monitoring loop</h2>
+
+<p>For completeness, here's how it fits together:</p>
+
+<pre><code>def monitor_sessions():
+    """Run every 30 seconds."""
+    for session in get_all_sessions():
+        output = capture_pane(session.name)
+        clean = strip_ansi(output)
+        state = session_states[session.name]
+
+        # Track when Claude was last seen alive
+        if claude_ui_visible(clean):
+            state["last_claude_alive"] = time.time()
+            state.pop("restarting", None)
+            continue
+
+        # Check for auto-restart conditions
+        if not at_shell_prompt(clean):
+            continue
+        if state.get("restarting"):
+            continue
+
+        env = parse_env_file(session.env_path)
+        if env.get("CC_AUTO_CONTINUE") not in ("1", "true", "yes"):
+            continue
+
+        last_alive = state.get("last_claude_alive", 0)
+        if time.time() - last_alive > 600:
+            continue  # wasn't alive recently
+
+        last_restart = state.get("last_auto_restart", 0)
+        if time.time() - last_restart < 90:
+            continue  # rate limited
+
+        auto_restart(session.name, state)</code></pre>
+
+<p>30 seconds × N sessions. Each check is a <code>tmux capture-pane</code> (sub-millisecond) plus some regex matching. The overhead is negligible.</p>
+
+<p>The result: overnight batch runs that used to stall when one agent hit context limits now self-heal. The dashboard shows an alert ("auto-restarted"), and the agent keeps working. Crude, simple, effective.</p>
+
+<div class="cta-box"><h3>Get started with amux</h3><p>Run an AI engineering team of Claude Code, Codex and Gemini CLI agents from one dashboard or your phone. One Rust binary, MIT + Commons Clause, free to self-host on macOS or Linux.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
+# then open https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=auto-restart-ai-agents">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=auto-restart-ai-agents#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers --></div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

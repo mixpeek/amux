@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>How to Run a Parallel Security Audit with Claude Code Agents (2026) — amux</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Run 10 Claude Code agents in parallel, each auditing a different module for security vulnerabilities. Step-by-step setup with amux, CLAUDE.md security prompts, triage workflow, and comparison with traditional scanners.">
+  <meta name="keywords" content="claude code security audit, claude code security review, ai security scanner, automated vulnerability scanning claude code, parallel agent security review, ai code security, claude code find vulnerabilities, ai penetration testing, claude code owasp, security review ai agent, parallel security audit, ai vulnerability scanner, claude code security prompt, codebase security scan ai">
+  <link rel="canonical" href="https://amux.io/guides/parallel-security-audit/">
+  <meta property="og:title" content="How to Run a Parallel Security Audit with Claude Code Agents — amux">
+  <meta property="og:description" content="One agent finds surface bugs. Ten agents running in parallel, each focused on a different module, find the vulnerabilities that matter. Here's how to set it up.">
+  <meta property="og:url" content="https://amux.io/guides/parallel-security-audit/">
+  <meta property="og:image" content="https://amux.io/og/guides-parallel-security-audit.jpg">
+  <meta property="og:image:alt" content="How to Run a Parallel Security Audit with Claude Code Agents">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Parallel Security Audit","item":"https://amux.io/guides/parallel-security-audit/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"How to Run a Parallel Security Audit with Claude Code Agents","description":"Run 10 Claude Code agents in parallel, each auditing a different module for security vulnerabilities. Step-by-step setup, CLAUDE.md security prompts, triage workflow, and comparison with traditional scanners.","url":"https://amux.io/guides/parallel-security-audit/","datePublished":"2026-04-18","dateModified":"2026-04-18","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can Claude Code find real security vulnerabilities?","acceptedAnswer":{"@type":"Answer","text":"Yes. In April 2026, Claude Code (Opus 4.6) discovered a 23-year-old exploitable vulnerability in the Linux kernel that had survived decades of manual code review and traditional static analysis. AI agents find bugs that pattern-matching scanners miss because they reason about code semantics — understanding what the code does, not just what it looks like."}},{"@type":"Question","name":"How is a parallel security audit different from running /security-review?","acceptedAnswer":{"@type":"Answer","text":"The /security-review command runs a single agent against your entire codebase in one pass. A parallel audit decomposes the codebase by module or service boundary and assigns a dedicated agent to each. Each agent gets full context window depth on its module rather than shallow coverage of everything. Cross-module findings are aggregated on a shared board. The result is deeper coverage with fewer false negatives."}},{"@type":"Question","name":"How many agents should I run for a security audit?","acceptedAnswer":{"@type":"Answer","text":"One agent per module or service boundary. For a typical web application: one for auth, one for API endpoints, one for database queries, one for file handling, one for third-party integrations, one for frontend/XSS, one for infrastructure/config. A microservices architecture might use one agent per service. More agents means deeper per-module analysis, but diminishing returns beyond 15-20 for most codebases."}},{"@type":"Question","name":"What types of vulnerabilities can AI agents find that traditional scanners miss?","acceptedAnswer":{"@type":"Answer","text":"AI agents excel at logic bugs, authorization bypasses, race conditions, business logic flaws, and subtle injection vectors that require understanding program semantics. Traditional scanners (Semgrep, CodeQL, Snyk) are better at known CVE patterns, dependency vulnerabilities, and SAST rules. The two approaches are complementary — use both."}},{"@type":"Question","name":"How much does a parallel security audit cost in tokens?","acceptedAnswer":{"@type":"Answer","text":"A typical 8-agent audit of a medium-sized codebase (50k-200k lines) costs $15-40 in API tokens and takes 30-60 minutes. On a Max subscription, it uses roughly a day's worth of quota. The cost scales linearly with agent count and codebase size. Use amux's per-session cost tracking to monitor spend in real time."}},{"@type":"Question","name":"Is this a replacement for professional penetration testing?","acceptedAnswer":{"@type":"Answer","text":"No. AI-powered security audits are a complement, not a replacement. They are excellent for continuous, automated scanning between formal pentests — catching regressions, reviewing new code, and maintaining security posture. Professional pentesting still provides adversarial creativity, physical and social engineering vectors, and compliance-grade reporting that AI audits do not."}},{"@type":"Question","name":"Can I schedule recurring security audits?","acceptedAnswer":{"@type":"Answer","text":"Yes. With amux's cron scheduler, you can run a full parallel security audit on any schedule — nightly, weekly, or on every merge to main. Each run produces findings on the board, so you get a continuous security dashboard that updates automatically."}},{"@type":"Question","name":"How do I reduce false positives?","acceptedAnswer":{"@type":"Answer","text":"Three techniques: (1) Include a CLAUDE.md section that describes your auth model, trust boundaries, and intentional design decisions so agents don't flag expected behavior. (2) Use severity-rated prompts that focus agents on high-impact findings rather than style issues. (3) Have a dedicated triage agent that reviews all findings from the audit agents and filters out false positives before they reach your board."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-parallel-security-audit.jpg">
+  <meta name="twitter:title" content="How to Run a Parallel Security Audit with Claude Code Agents — amux">
+  <meta name="twitter:description" content="One agent finds surface bugs. Ten agents running in parallel, each focused on a different module, find the vulnerabilities that matter. Here&#x27;s how to set it up.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/lanes-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Parallel Security Audit</span></div>
+    <h1>How to Run a Parallel Security Audit with Claude Code Agents</h1>
+    <p class="subtitle">One agent finds surface bugs. Ten agents running in parallel &mdash; each focused on a different module &mdash; find the vulnerabilities that actually matter. Here&rsquo;s the complete setup.</p>
+
+    <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Contents</strong>
+      <ol style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="#why-ai" style="color:var(--dim);text-decoration:none;">Why AI Security Audits Beat Traditional Scanners</a></li>
+        <li><a href="#single-agent" style="color:var(--dim);text-decoration:none;">The Single-Agent Approach (and Its Limits)</a></li>
+        <li><a href="#architecture" style="color:var(--dim);text-decoration:none;">Parallel Audit Architecture</a></li>
+        <li><a href="#setup" style="color:var(--dim);text-decoration:none;">Step-by-Step Setup with amux</a></li>
+        <li><a href="#prompts" style="color:var(--dim);text-decoration:none;">Security Prompts That Work</a></li>
+        <li><a href="#triage" style="color:var(--dim);text-decoration:none;">Triaging the Findings</a></li>
+        <li><a href="#comparison" style="color:var(--dim);text-decoration:none;">AI Audits vs Traditional Tools</a></li>
+        <li><a href="#scheduling" style="color:var(--dim);text-decoration:none;">Scheduling Recurring Audits</a></li>
+        <li><a href="#faq" style="color:var(--dim);text-decoration:none;">FAQ</a></li>
+      </ol>
+    </nav>
+
+    <!-- ───────────────────────────── WHY AI ───────────────────────────── -->
+    <figure class="vx" data-scene="lid" data-topic="security" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
+    <h2 id="why-ai">Why AI Security Audits Beat Traditional Scanners</h2>
+
+    <p>In April 2026, Claude Code discovered a 23-year-old exploitable vulnerability in the Linux kernel. The bug had survived decades of manual code review, thousands of contributor eyes, and every static analysis tool in the ecosystem. An AI agent found it in a single session.</p>
+
+    <p>This wasn&rsquo;t luck. It was a fundamental difference in approach:</p>
+
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table">
+        <thead><tr><th style="width:20%;">Dimension</th><th style="width:40%;">Traditional Scanners (Semgrep, CodeQL, Snyk)</th><th style="width:40%;">AI Agent Audits (Claude Code)</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Detection method</strong></td>
+            <td>Pattern matching against known vulnerability signatures</td>
+            <td>Semantic reasoning about what the code <em>does</em></td>
+          </tr>
+          <tr>
+            <td><strong>Strengths</strong></td>
+            <td>Known CVEs, dependency vulns, SAST rule violations</td>
+            <td>Logic bugs, auth bypasses, race conditions, business logic flaws</td>
+          </tr>
+          <tr>
+            <td><strong>False positive rate</strong></td>
+            <td>High &mdash; flags patterns regardless of context</td>
+            <td>Lower &mdash; understands surrounding code and intent</td>
+          </tr>
+          <tr>
+            <td><strong>Novel vulnerabilities</strong></td>
+            <td>Cannot find bugs without a matching rule</td>
+            <td>Can reason about previously unseen vulnerability classes</td>
+          </tr>
+          <tr>
+            <td><strong>Cross-function analysis</strong></td>
+            <td>Limited to call-graph heuristics</td>
+            <td>Follows data flow through complex control paths</td>
+          </tr>
+          <tr>
+            <td><strong>Speed</strong></td>
+            <td>Seconds to minutes</td>
+            <td>Minutes to hours (per module)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The key insight: <strong>traditional scanners and AI audits find different classes of bugs.</strong> Scanners are fast and comprehensive for known patterns. AI agents are slow but find the bugs that scanners structurally cannot &mdash; the ones that require understanding what the code is supposed to do, not just what it looks like.</p>
+
+    <p>The practical recommendation: run both. Use Semgrep or CodeQL in CI for fast, pattern-based coverage. Use AI agent audits periodically for deep semantic analysis. This guide covers the second half.</p>
+
+    <!-- ───────────────────────────── SINGLE AGENT ───────────────────────────── -->
+    <h2 id="single-agent">The Single-Agent Approach (and Its Limits)</h2>
+
+    <p>The simplest AI security audit is Claude Code&rsquo;s built-in <code>/security-review</code> command. One agent, one pass, entire codebase:</p>
+
+    <pre><code>$ claude
+<span class="dim">&gt;</span> /security-review</code></pre>
+
+    <p>This works. For small codebases (under 10k lines), it&rsquo;s often sufficient. The agent reads the relevant files, reasons about common vulnerability patterns, and produces a report.</p>
+
+    <p>It breaks down in three ways as the codebase grows:</p>
+
+    <ul>
+      <li><strong>Context window ceiling.</strong> A 200k-token context window holds roughly 50k&ndash;80k lines of code. A medium-sized application exceeds this. The agent can&rsquo;t read every file, so it samples &mdash; and sampling means missed surface area.</li>
+      <li><strong>Shallow coverage.</strong> When one agent reviews everything, each module gets cursory attention. An auth system that deserves 30 minutes of focused analysis gets 2 minutes in a sweep. Subtle vulnerabilities &mdash; timing attacks, TOCTOU races, logic flaws in edge cases &mdash; require depth, not breadth.</li>
+      <li><strong>No specialization.</strong> Different parts of a codebase have different threat models. The database layer needs SQL injection analysis. The API layer needs auth bypass analysis. The file upload handler needs path traversal analysis. A single agent applying a generic security lens misses domain-specific risks.</li>
+    </ul>
+
+    <p>The solution is the same pattern that works for every other large-scale agent task: <strong>decompose, parallelize, aggregate.</strong></p>
+
+    <!-- ───────────────────────────── ARCHITECTURE ───────────────────────────── -->
+    <h2 id="architecture">Parallel Audit Architecture</h2>
+
+    <p>A parallel security audit assigns one agent per module or security boundary. Each agent gets a focused scope, a specialized prompt, and full context window depth on its area. Findings are aggregated on a shared board.</p>
+
+    <p>The architecture has three layers:</p>
+
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table">
+        <thead><tr><th>Layer</th><th>What</th><th>How</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Decomposition</strong></td>
+            <td>Split the codebase into audit zones</td>
+            <td>One agent per module, service, or trust boundary</td>
+          </tr>
+          <tr>
+            <td><strong>Execution</strong></td>
+            <td>Run all agents in parallel with focused prompts</td>
+            <td>amux sessions or headless <code>claude --print</code></td>
+          </tr>
+          <tr>
+            <td><strong>Aggregation</strong></td>
+            <td>Collect, deduplicate, and prioritize findings</td>
+            <td>Shared board + optional triage agent</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin-top:1.5rem;">How to decompose</h3>
+
+    <p>The decomposition should follow security boundaries, not code organization. Good splits:</p>
+
+    <ul>
+      <li><strong>Auth &amp; session management</strong> &mdash; login, registration, password reset, session tokens, OAuth flows</li>
+      <li><strong>API endpoints</strong> &mdash; input validation, authorization checks, rate limiting</li>
+      <li><strong>Database layer</strong> &mdash; query construction, ORM usage, raw SQL, migration safety</li>
+      <li><strong>File handling</strong> &mdash; uploads, path construction, temporary files, permissions</li>
+      <li><strong>Third-party integrations</strong> &mdash; API keys in code, webhook validation, external data trust</li>
+      <li><strong>Frontend / client-side</strong> &mdash; XSS vectors, CSRF, CSP configuration, sensitive data in DOM</li>
+      <li><strong>Infrastructure &amp; config</strong> &mdash; env vars, secrets management, TLS, CORS, headers</li>
+      <li><strong>Cryptography</strong> &mdash; key management, hashing, token generation, randomness</li>
+    </ul>
+
+    <p>For a microservices architecture, you can also split by service: one agent per service, each with the full OWASP scope but limited to that service&rsquo;s code.</p>
+
+    <!-- ───────────────────────────── SETUP ───────────────────────────── -->
+    <h2 id="setup">Step-by-Step Setup with amux</h2>
+
+    <h3 style="margin-top:1.5rem;">Step 1: Register your project</h3>
+    <pre><code>$ amux register myapp --dir ~/Dev/myapp --yolo
+$ amux serve  <span class="comment"># → https://localhost:8824</span></code></pre>
+
+    <h3 style="margin-top:1.5rem;">Step 2: Create audit tasks on the board</h3>
+    <p>Post one task per audit zone. Each task includes the scope (which directories/files) and the specific threat model to investigate:</p>
+
+    <pre><code><span class="comment"># Auth audit</span>
+$ curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Security audit: auth & session management","status":"todo","desc":"Scope: src/auth/, src/middleware/session.*, templates/login*\nFocus: session fixation, credential storage, password reset flow, OAuth state validation, brute-force protection, token expiration"}' \
+  https://localhost:8824/api/board
+
+<span class="comment"># API endpoints audit</span>
+$ curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Security audit: API endpoints","status":"todo","desc":"Scope: src/api/, src/routes/\nFocus: input validation, authorization checks on every endpoint, IDOR, mass assignment, rate limiting, error message information leakage"}' \
+  https://localhost:8824/api/board
+
+<span class="comment"># Database layer audit</span>
+$ curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Security audit: database layer","status":"todo","desc":"Scope: src/models/, src/db/, migrations/\nFocus: SQL injection (raw queries, ORM bypasses), NoSQL injection, migration rollback safety, connection string handling, privilege escalation via DB"}' \
+  https://localhost:8824/api/board
+
+<span class="comment"># Repeat for each audit zone...</span></code></pre>
+
+    <h3 style="margin-top:1.5rem;">Step 3: Start the audit agents</h3>
+    <pre><code>$ amux start sec-auth sec-api sec-db sec-files sec-integrations sec-frontend sec-infra sec-crypto
+<span class="ok">  8 sessions started</span></code></pre>
+
+    <h3 style="margin-top:1.5rem;">Step 4: Send each agent its assignment</h3>
+    <p>Each agent claims a task from the board and begins its focused audit:</p>
+
+    <pre><code><span class="comment"># Send the same instruction to all audit agents</span>
+for session in sec-auth sec-api sec-db sec-files sec-integrations sec-frontend sec-infra sec-crypto; do
+  curl -sk -X POST -H 'Content-Type: application/json' \
+    -d '{"text":"Check the board for your security audit task. Claim one task, read the scope and focus areas, then perform a thorough security audit of those files. For each finding, report: severity (critical/high/medium/low), file and line number, vulnerability type (OWASP category), description, proof of concept or exploit scenario, and recommended fix. Post each finding as a separate board item with severity in the title."}' \
+    https://localhost:8824/api/sessions/$session/send
+done</code></pre>
+
+    <h3 style="margin-top:1.5rem;">Step 5: Monitor from the dashboard</h3>
+    <p>Open <code>https://localhost:8824</code> in your browser. The dashboard shows all 8 agents working in parallel, with live output streaming and per-session cost tracking. Findings appear on the kanban board as agents discover them.</p>
+
+    <p>A typical 8-agent audit of a medium codebase takes 30&ndash;60 minutes and costs $15&ndash;40 in API tokens.</p>
+
+    <!-- ───────────────────────────── PROMPTS ───────────────────────────── -->
+    <h2 id="prompts">Security Prompts That Work</h2>
+
+    <p>The quality of a security audit depends heavily on the prompt. Generic &ldquo;find vulnerabilities&rdquo; prompts produce generic findings. Specific, threat-model-aware prompts find real bugs.</p>
+
+    <h3 style="margin-top:1.5rem;">CLAUDE.md security section</h3>
+    <p>Add a security context section to your project&rsquo;s <code>CLAUDE.md</code> so every audit agent understands the application&rsquo;s trust model:</p>
+
+    <pre><code><span class="comment"># CLAUDE.md — Security context</span>
+
+## Security model
+
+- Auth: JWT tokens stored in HttpOnly cookies, refresh via /api/auth/refresh
+- All API endpoints require authentication except: /api/auth/login, /api/auth/register, /health
+- Database: PostgreSQL via SQLAlchemy ORM. Raw SQL is used in 2 places (see src/db/reports.py)
+- File uploads: stored in S3 via presigned URLs, never on local filesystem
+- Secrets: loaded from environment variables, never hardcoded
+- Trust boundary: all user input crosses a trust boundary at the API layer
+
+## Known accepted risks (do not flag these)
+
+- /health endpoint is unauthenticated (intentional, used by load balancer)
+- Admin users can access all tenant data (multi-tenant admin model)
+- Rate limiting is per-IP, not per-user (accepted trade-off)</code></pre>
+
+    <p>The &ldquo;known accepted risks&rdquo; section is critical. Without it, every audit agent will flag your health endpoint as unauthenticated and your admin access as an IDOR &mdash; wasting time on intentional design decisions.</p>
+
+    <h3 style="margin-top:1.5rem;">Effective per-agent prompts</h3>
+    <p>Each audit agent should receive a prompt that specifies:</p>
+    <ol>
+      <li><strong>Scope</strong> &mdash; exactly which files to read</li>
+      <li><strong>Threat model</strong> &mdash; which vulnerability classes to focus on</li>
+      <li><strong>Output format</strong> &mdash; how to report findings</li>
+      <li><strong>Severity criteria</strong> &mdash; what counts as critical vs low</li>
+    </ol>
+
+    <p>Example for the auth module agent:</p>
+
+    <pre><code>You are performing a focused security audit of the authentication and session
+management system. Read every file in src/auth/ and src/middleware/session.*.
+
+Check for:
+- Session fixation (can an attacker set or predict session tokens?)
+- Credential storage (are passwords hashed with bcrypt/argon2? salt per user?)
+- Password reset flow (is the token single-use? time-limited? tied to user?)
+- OAuth state parameter (is it validated on callback? tied to session?)
+- Brute-force protection (is there rate limiting on login? account lockout?)
+- Token expiration (do JWTs expire? are refresh tokens rotated?)
+- Logout (is the session actually invalidated server-side?)
+
+For each finding, report:
+- Severity: critical / high / medium / low
+- OWASP category (e.g. A01:2021 Broken Access Control)
+- File and line number
+- Description of the vulnerability
+- Proof of concept: how an attacker would exploit this
+- Recommended fix with code example
+
+Post each finding as a board item. Title format: "[CRITICAL] SQL injection in login query"
+Ignore anything listed under "Known accepted risks" in CLAUDE.md.</code></pre>
+
+    <!-- ───────────────────────────── TRIAGE ───────────────────────────── -->
+    <h2 id="triage">Triaging the Findings</h2>
+
+    <p>Eight agents auditing eight modules will produce findings. Some are real vulnerabilities. Some are false positives. Some are style suggestions masquerading as security issues. You need a triage process.</p>
+
+    <h3 style="margin-top:1.5rem;">Option 1: Human triage</h3>
+    <p>Open the amux board. All findings are there as board items with severity in the title. Sort by severity, review each one, move confirmed vulnerabilities to &ldquo;doing,&rdquo; dismiss false positives.</p>
+
+    <h3 style="margin-top:1.5rem;">Option 2: Triage agent</h3>
+    <p>Start a ninth agent dedicated to reviewing the findings from the other eight. This agent reads each finding on the board, cross-references the actual code, and filters out false positives:</p>
+
+    <pre><code>$ amux start sec-triage
+$ curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"text":"Review all security findings on the board. For each one: (1) read the referenced file and line number, (2) verify the vulnerability is real and exploitable, (3) check if it is covered by Known Accepted Risks in CLAUDE.md, (4) if it is a false positive, move it to done with a note explaining why. If it is real, add an exploitation difficulty rating (trivial/moderate/difficult) to the description. Prioritize critical and high findings first."}' \
+  https://localhost:8824/api/sessions/sec-triage/send</code></pre>
+
+    <p>The triage agent typically eliminates 30&ndash;50% of findings as false positives, saving significant human review time.</p>
+
+    <h3 style="margin-top:1.5rem;">Fix-in-session workflow</h3>
+    <p>For confirmed vulnerabilities, you can have an agent fix them immediately:</p>
+
+    <pre><code><span class="comment"># The same agent that found the bug can fix it</span>
+$ curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"text":"Fix the SQL injection vulnerability you found in src/db/reports.py:47. Use parameterized queries. Write a test that verifies the fix. Create the fix on a new git branch named fix/sql-injection-reports."}' \
+  https://localhost:8824/api/sessions/sec-db/send</code></pre>
+
+    <p>Each fix goes to its own branch, keeping the main branch clean until a human reviews and merges.</p>
+
+    <!-- ───────────────────────────── COMPARISON ───────────────────────────── -->
+    <h2 id="comparison">AI Audits vs Traditional Tools</h2>
+
+    <p>Neither approach is sufficient alone. Here&rsquo;s where each excels:</p>
+
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table">
+        <thead><tr><th style="width:25%;">Vulnerability Class</th><th style="width:25%;">Traditional Scanners</th><th style="width:25%;">AI Agent Audit</th><th style="width:25%;">Best Approach</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Known CVEs in dependencies</strong></td>
+            <td>Excellent &mdash; database-driven</td>
+            <td>Poor &mdash; doesn&rsquo;t track CVE databases</td>
+            <td>Snyk / Dependabot</td>
+          </tr>
+          <tr>
+            <td><strong>SQL injection (obvious)</strong></td>
+            <td>Good &mdash; pattern matching</td>
+            <td>Good &mdash; semantic understanding</td>
+            <td>Either</td>
+          </tr>
+          <tr>
+            <td><strong>SQL injection (ORM bypass)</strong></td>
+            <td>Poor &mdash; ORM usage looks safe</td>
+            <td>Good &mdash; understands ORM semantics</td>
+            <td>AI agent</td>
+          </tr>
+          <tr>
+            <td><strong>XSS (reflected)</strong></td>
+            <td>Good &mdash; taint analysis</td>
+            <td>Good &mdash; follows data flow</td>
+            <td>Either</td>
+          </tr>
+          <tr>
+            <td><strong>Authorization bypass / IDOR</strong></td>
+            <td>Poor &mdash; requires business logic understanding</td>
+            <td>Excellent &mdash; reasons about access control</td>
+            <td>AI agent</td>
+          </tr>
+          <tr>
+            <td><strong>Race conditions / TOCTOU</strong></td>
+            <td>Poor &mdash; requires runtime analysis</td>
+            <td>Good &mdash; reasons about concurrency</td>
+            <td>AI agent</td>
+          </tr>
+          <tr>
+            <td><strong>Business logic flaws</strong></td>
+            <td>Cannot detect</td>
+            <td>Good &mdash; understands intent</td>
+            <td>AI agent</td>
+          </tr>
+          <tr>
+            <td><strong>Secrets in code</strong></td>
+            <td>Excellent &mdash; regex patterns</td>
+            <td>Good &mdash; but slower</td>
+            <td>Scanner (TruffleHog, gitleaks)</td>
+          </tr>
+          <tr>
+            <td><strong>Misconfigurations (CORS, CSP, headers)</strong></td>
+            <td>Good &mdash; config rules</td>
+            <td>Good &mdash; contextual analysis</td>
+            <td>Either</td>
+          </tr>
+          <tr>
+            <td><strong>Cryptographic weaknesses</strong></td>
+            <td>Moderate &mdash; known-bad patterns</td>
+            <td>Good &mdash; understands crypto context</td>
+            <td>AI agent + manual review</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The recommended stack: <strong>Semgrep or CodeQL in CI</strong> (catches the fast, pattern-based stuff on every commit) + <strong>parallel AI audit weekly or on-demand</strong> (catches the deep, semantic stuff that scanners miss) + <strong>annual professional pentest</strong> (provides adversarial testing and compliance documentation).</p>
+
+    <!-- ───────────────────────────── SCHEDULING ───────────────────────────── -->
+    <h2 id="scheduling">Scheduling Recurring Audits</h2>
+
+    <p>A one-time audit is useful. A recurring audit is infrastructure. With amux&rsquo;s <a href="/guides/custom-automation-cron/">cron scheduler</a>, you can run a full parallel audit on a regular cadence:</p>
+
+    <pre><code><span class="comment"># Full audit every Sunday night at 10pm</span>
+$ amux cron add weekly-security-audit "0 22 * * 0" \
+    --session sec-coordinator \
+    --prompt "Run the full parallel security audit workflow: post audit tasks to the board for auth, API, database, files, integrations, frontend, infra, and crypto modules. Start 8 audit sessions. Wait for all to complete. Then run the triage agent. Post a summary to the security-audit note with date, finding count by severity, and links to board items."</code></pre>
+
+    <p>Over time, this builds a security audit history in your notes: weekly snapshots showing which modules have persistent issues, which categories of vulnerabilities recur, and whether your security posture is improving or degrading.</p>
+
+    <p>For teams with compliance requirements (SOC 2, ISO 27001), the audit history on the board serves as evidence of continuous security monitoring &mdash; a complement to, not a replacement for, formal compliance tooling.</p>
+
+    <!-- ───────────────────────────── FAQ ───────────────────────────── -->
+    <h2 id="faq">FAQ</h2>
+
+    <div class="faq-list" style="margin-top:1.5rem;">
+      <details class="faq-item" open>
+        <summary>Can Claude Code find real security vulnerabilities?</summary>
+        <p>Yes. In April 2026, Claude Code (Opus 4.6) discovered a 23-year-old exploitable vulnerability in the Linux kernel that survived decades of manual review and traditional static analysis. AI agents find bugs that pattern-matching scanners miss because they reason about code semantics.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How is a parallel audit different from /security-review?</summary>
+        <p><code>/security-review</code> runs a single agent against your entire codebase in one pass. A parallel audit decomposes by module, assigning a dedicated agent to each. Each agent gets full context window depth on its module. Findings are aggregated on a shared board. The result: deeper coverage with fewer false negatives.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How many agents should I run?</summary>
+        <p>One per module or security boundary. Typical web app: 6&ndash;8 agents (auth, API, database, files, integrations, frontend, infra, crypto). Microservices: one per service. Diminishing returns beyond 15&ndash;20 for most codebases.</p>
+      </details>
+      <details class="faq-item">
+        <summary>What vulnerabilities can AI agents find that scanners miss?</summary>
+        <p>Logic bugs, authorization bypasses, race conditions, TOCTOU, business logic flaws, and subtle injection vectors that require understanding program semantics. Use traditional scanners for known CVEs, dependency vulns, and SAST rules. Use both.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How much does it cost?</summary>
+        <p>An 8-agent audit of a medium codebase (50k&ndash;200k lines) costs $15&ndash;40 in API tokens and takes 30&ndash;60 minutes. On a Max subscription, roughly a day&rsquo;s quota. Use amux&rsquo;s per-session cost tracking to monitor in real time.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Does this replace penetration testing?</summary>
+        <p>No. AI audits complement pentesting. They&rsquo;re excellent for continuous scanning between formal pentests. Professional pentesting provides adversarial creativity, social engineering vectors, and compliance-grade reporting that AI audits do not.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How do I reduce false positives?</summary>
+        <p>Three techniques: (1) Add a CLAUDE.md security section with your trust model and known accepted risks. (2) Use severity-focused prompts that prioritize exploitability. (3) Run a dedicated triage agent to filter findings before they reach your board.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Can I schedule recurring audits?</summary>
+        <p>Yes. Use amux&rsquo;s cron scheduler for weekly or nightly audits. Each run produces findings on the board, giving you a continuous security dashboard.</p>
+      </details>
+    </div>
+
+    <div class="related-guides" style="margin-top:3rem;padding:1.5rem;background:var(--surface);border:1px solid var(--border);border-radius:8px;">
+      <strong style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Related Guides</strong>
+      <ul style="margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2;">
+        <li><a href="/guides/running-10-plus-agents/" style="color:var(--dim);">Running 10+ Agents in Parallel</a></li>
+        <li><a href="/guides/agent-control-plane/" style="color:var(--dim);">What Is an Agent Control Plane?</a></li>
+        <li><a href="/guides/kanban-board-for-agents/" style="color:var(--dim);">Kanban Board for AI Agents</a></li>
+        <li><a href="/guides/claude-code-headless/" style="color:var(--dim);">Claude Code Headless Mode</a></li>
+        <li><a href="/guides/custom-automation-cron/" style="color:var(--dim);">Custom Automation with Cron</a></li>
+        <li><a href="/guides/claude-md-templates/" style="color:var(--dim);">CLAUDE.md Templates</a></li>
+      </ul>
+    </div>
+
+  </main>
+
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+  
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

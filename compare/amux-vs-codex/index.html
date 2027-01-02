@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs OpenAI Codex (2026): Local Agent Fleet vs Cloud Coding Agent — amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs OpenAI Codex compared: local multi-runtime agent fleet (Claude Code, Codex CLI, Gemini CLI) with phone management vs Codex cloud agent running in isolated containers. Updated September 2026.">
+  <meta name="keywords" content="amux vs codex, openai codex alternative, claude code vs codex, ai coding agent comparison, codex cli vs amux, local vs cloud coding agent">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-codex/">
+  <meta property="og:title" content="amux vs OpenAI Codex (2026): Local Agent Fleet vs Cloud Coding Agent">
+  <meta property="og:description" content="amux runs your AI engineering team locally across Claude Code, Codex CLI, and Gemini CLI with usage-limit and reboot recovery and phone management. Codex runs tasks in isolated cloud containers. Here's how to choose.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-codex/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-codex.jpg">
+  <meta property="og:image:alt" content="amux vs OpenAI Codex (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"},
+      {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"},
+      {"@type": "ListItem", "position": 3, "name": "amux vs OpenAI Codex", "item": "https://amux.io/compare/amux-vs-codex/"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "amux vs OpenAI Codex (2026): Local Agent Fleet vs Cloud Coding Agent",
+    "description": "amux vs OpenAI Codex compared: local multi-runtime agent fleet with phone management vs Codex cloud agent running in isolated containers.",
+    "datePublished": "2026-07-10",
+    "dateModified": "2026-09-09",
+    "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"},
+    "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can amux run OpenAI Codex CLI sessions?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. amux is a multi-runtime orchestrator — it can manage Claude Code, OpenAI Codex CLI, and Gemini CLI sessions in parallel from the same dashboard. You don't have to choose between amux and Codex CLI; amux can orchestrate both simultaneously."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the main difference between amux and OpenAI Codex?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "amux is a self-hosted control plane that runs your AI engineering team locally on your own machine — you get full environment access, phone management, usage-limit and reboot recovery, and built-in tools (kanban, CRM, email, scheduler). OpenAI's Codex cloud agent runs tasks in isolated cloud containers managed by OpenAI, using GPT-4o or o3. amux works across Claude Code, Codex CLI, and Gemini CLI; Codex cloud uses only GPT models."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does amux support multiple LLMs like Codex?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "amux supports Claude Code (any Claude model), OpenAI Codex CLI (GPT-4o, o3), and Gemini CLI (Gemini models) — all from the same dashboard. You can run sessions of different runtimes in parallel. Codex cloud is locked to OpenAI's GPT models."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is amux open source?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "amux is source-available under MIT + Commons Clause, distributed as a single Rust binary with zero external dependencies. The Codex CLI is also open source (MIT), but the Codex cloud agent platform is proprietary."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which is better for overnight unattended coding — amux or Codex?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both support unattended operation. amux holds delivery through usage limits and resumes at the provider's reset, brings every worker back in its own conversation after a macOS reboot, and alerts you when a session stalls. Restarting a crashed agent process is not built into the amux server today; an optional macOS script (scripts/tmux-watchdog.sh, not installed by default) restarts crashed Claude Code workers. Codex cloud handles availability at the infrastructure level. amux additionally lets you monitor and steer agents from your phone at any hour. The real question is whether you need local machine access (amux) or clean cloud sandboxes (Codex)."
+        }
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-codex.jpg">
+  <meta name="twitter:title" content="amux vs OpenAI Codex (2026): Local Agent Fleet vs Cloud Coding Agent">
+  <meta name="twitter:description" content="amux runs your AI engineering team locally across Claude Code, Codex CLI, and Gemini CLI with usage-limit and reboot recovery and phone management. Codex runs tasks in isolated cloud containers. Here&#x27;s how to choose.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-4.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs OpenAI Codex</span></div>
+
+    <h1>amux vs OpenAI Codex (2026)</h1>
+    <p class="subtitle">Local agent fleet vs cloud coding agent. Different execution models, different strengths.</p>
+
+    <!-- EXP-084: amux-vs-codex top-of-page CTA -->
+
+    <p><strong>amux</strong> is a self-hosted control plane that runs your AI engineering team on your own machine — dozens of parallel Claude Code, Codex CLI, or Gemini CLI sessions, monitored from your phone, with usage-limit and reboot recovery and built-in tools (kanban, CRM, email, scheduler). <strong>OpenAI Codex</strong> refers to two related products: the open-source Codex CLI (a terminal coding agent using GPT-4o/o3) and the proprietary Codex cloud agent (async tasks in isolated containers). The most common comparison is between amux's local fleet and Codex's cloud agent — and the answer often isn't "choose one." Updated September 2026.</p>
+
+    <figure class="vx" data-scene="lid" data-topic="default" data-label="Tap the laptop or the phone. The server keeps working." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/lid-tall.svg?v=20261226"><img src="/ix/art/lid-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="An amux server running four workers, with a laptop and a phone connected. The laptop closes and the workers keep going."></picture></div><figcaption>Tap the laptop or the phone. The server keeps working.</figcaption></figure>
+    <h2>Quick comparison</h2>
+
+    <table>
+      <thead>
+        <tr><th>Feature</th><th>amux</th><th>Codex cloud agent</th><th>Codex CLI</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Execution environment</td><td>Your local machine</td><td>Isolated cloud container</td><td>Your local machine</td></tr>
+        <tr><td>LLMs supported</td><td>Claude Code, Codex CLI, Gemini CLI</td><td>GPT-4o, o3, o3-mini</td><td>GPT-4o, o3-mini</td></tr>
+        <tr><td>Parallel sessions</td><td>Unlimited (local tmux)</td><td>Async task queue</td><td>Manual (one per terminal)</td></tr>
+        <tr><td>Recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td><td>Cloud infra managed</td><td>None</td></tr>
+        <tr><td>Phone management</td><td>iOS app + PWA (monitor, approve, steer)</td><td>Browser-only</td><td>None</td></tr>
+        <tr><td>Open source</td><td>Source-available (MIT + Commons Clause)</td><td>No (proprietary)</td><td>Yes (MIT)</td></tr>
+        <tr><td>Local machine access</td><td>Full (your tools, configs, secrets)</td><td>Sandboxed container</td><td>Full</td></tr>
+        <tr><td>Built-in task coordination</td><td>Kanban board, CRM, email, scheduler</td><td>No</td><td>No</td></tr>
+        <tr><td>Dashboard</td><td>Web dashboard + iOS app</td><td>ChatGPT / OpenAI platform</td><td>Terminal only</td></tr>
+        <tr><td>Pricing</td><td>API tokens only (Anthropic/OpenAI/Google rates)</td><td>OpenAI API usage</td><td>OpenAI API usage</td></tr>
+        <tr><td>Self-hosted</td><td>Yes (single Rust binary, zero deps)</td><td>No</td><td>Yes</td></tr>
+        <tr><td>Share a local app by link</td><td>Yes (Apps tab, after the owner approves)</td><td>N/A (cloud-native)</td><td>No</td></tr>
+      </tbody>
+    </table>
+
+    <h2>The key insight: amux can orchestrate Codex CLI</h2>
+
+    <p>amux is a multi-runtime orchestrator. It can manage Claude Code, OpenAI Codex CLI, and Gemini CLI sessions simultaneously from the same dashboard. If you're already using Codex CLI and want to run multiple instances in parallel, monitor them from your phone, and have them resume after usage limits with stall alerts — amux adds that layer without replacing Codex.</p>
+
+    <pre><code># Register a Codex CLI session with amux
+amux register codex-agent-1 --dir ~/Dev/myproject
+amux register codex-agent-2 --dir ~/Dev/myproject
+amux start codex-agent-1
+amux start codex-agent-2
+amux serve  # → dashboard at https://localhost:8824</code></pre>
+
+    <p>Each session is then visible in the amux dashboard, gets usage-limit resume and stall detection, appears in the phone app, and participates in the shared kanban queue. You don't have to choose between amux and Codex CLI.</p>
+
+    <h2>When to use Codex cloud agent</h2>
+
+    <ul>
+      <li><strong>You're already in the OpenAI ecosystem</strong> and want async task execution with minimal local setup.</li>
+      <li><strong>Sandboxed execution is a requirement</strong> — tasks that must run in a clean, isolated environment not touching your local filesystem.</li>
+      <li><strong>Native GitHub integration matters</strong> — Codex cloud can create PRs and push branches directly with built-in GitHub auth.</li>
+      <li><strong>You want managed cloud availability</strong> — no local machine dependency, no context exhaustion on your hardware.</li>
+      <li><strong>GPT-4o or o3 is your preferred model</strong> — Codex cloud is optimized for OpenAI's models; amux can also orchestrate Codex CLI but its primary runtime is Claude Code.</li>
+    </ul>
+
+    <h2>When to use amux</h2>
+
+    <ul>
+      <li><strong>You need full machine access</strong> — agents that read from local databases, use your CLI tools, access secrets in ~/.config, or interact with local dev servers.</li>
+      <li><strong>You want to run multiple runtimes</strong> — mix Claude Code, Codex CLI, and Gemini CLI sessions in parallel on the same project.</li>
+      <li><strong>Phone monitoring is essential</strong> — amux's iOS app and PWA let you watch agents, approve PR diffs, steer sessions, and kick off new tasks from anywhere, including overnight from your bed.</li>
+      <li><strong>Recovery matters</strong> — amux holds work through usage limits and resumes at the provider's reset, brings workers back after a macOS reboot, and alerts you when a session stalls. Agents run overnight without you.</li>
+      <li><strong>Readable source and self-hosting are required</strong> — amux is a single Rust binary, MIT + Commons Clause. Deploy it on any Linux/macOS box.</li>
+      <li><strong>You want built-in ops tools</strong> — kanban board, CRM, Gmail integration, browser automation, and scheduler are included at no extra cost.</li>
+      <li><strong>You need team-level review and observability</strong> — the Trends view shows what your AI engineering team accomplished grouped by theme; the Review dashboard surfaces blockers-first synthesis; the Fleet org chart visualizes all sessions by department. None of this exists in Codex cloud.</li>
+      <li><strong>Auto-drain speeds up throughput:</strong> idle agents claim the next backlog card automatically (September 2026). Codex CLI sessions orchestrated by amux pick up new tasks without manual dispatch, keeping your full parallel fleet busy overnight.</li>
+    </ul>
+
+    <h2>What's new in amux (September 2026)</h2>
+    <p>Recent updates that change the amux vs Codex calculus:</p>
+    <ul>
+      <li><strong>Auto-drain:</strong> idle agents automatically claim the next task from the backlog. A mixed fleet of Codex CLI and Claude Code sessions stays busy without manual dispatch between tasks.</li>
+      <li><strong>Workspace team scoping:</strong> assign amux workspace members to named teams. Large orgs can partition fleet visibility without running separate amux instances.</li>
+      <li><strong>Composable message filters:</strong> filter agent output in the dashboard by runtime, session, or keyword. Useful when watching 10 mixed Codex/Claude sessions at once.</li>
+      <li><strong>Card fold declarations:</strong> a lane can now declare a card fold directly from the CLI, replacing hand-rolled audit entries and keeping the task board accurate across sessions.</li>
+    </ul>
+
+    <h2>Execution model comparison</h2>
+
+    <p>The deepest difference is execution environment. <strong>Codex cloud</strong> runs each task in an isolated sandbox — clean file system, no persistent state between tasks, managed by OpenAI's infrastructure. This is great for reproducibility but limits what agents can access.</p>
+
+    <p><strong>amux</strong> runs agents on your machine, inside your actual development environment. An agent can read your <code>~/.ssh/config</code>, run your local Docker Compose stack, query your local Postgres database, and use every tool in your PATH. This is what enables workflows like "have 8 agents work on different microservices simultaneously, each running the full test suite against the local database."</p>
+
+    <h2>Pricing model</h2>
+
+    <p><strong>amux</strong>: free to self-host (MIT + Commons Clause). You pay only for API tokens consumed by the agents — at Anthropic, OpenAI, or Google rates depending on which runtime you use. No subscription fee for the orchestrator itself. amux Cloud, your own always-on hosted server, is paid separately, starting at $5K implementation and $5K per month.</p>
+
+    <p><strong>Codex cloud</strong>: billed through OpenAI API usage. Pricing depends on model (GPT-4o vs o3) and token consumption. No separate orchestration cost, but all execution happens on OpenAI's infrastructure with their pricing.</p>
+
+    <h2>Architectural summary</h2>
+
+    <table>
+      <thead>
+        <tr><th>Dimension</th><th>amux</th><th>Codex cloud</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Where agents run</td><td>Your machine (tmux sessions)</td><td>OpenAI cloud containers</td></tr>
+        <tr><td>State persistence</td><td>Local filesystem, your database</td><td>Per-task sandbox (ephemeral)</td></tr>
+        <tr><td>Fault tolerance</td><td>Usage-limit resume, macOS reboot recovery, stall alerts</td><td>Cloud SLA, retry managed by OpenAI</td></tr>
+        <tr><td>Observability</td><td>Live streaming, Trends view, Review dashboard, Fleet org chart</td><td>Task logs in OpenAI platform</td></tr>
+        <tr><td>Output destination</td><td>Local files, your Git remote, your tools</td><td>Container output, GitHub PRs</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Frequently asked questions</h2>
+
+    <details open>
+      <summary>Can amux run OpenAI Codex CLI sessions?</summary>
+      <p>Yes. amux is a multi-runtime orchestrator — it can manage Claude Code, OpenAI Codex CLI, and Gemini CLI sessions in parallel from the same dashboard. You don't have to choose; amux can orchestrate both simultaneously.</p>
+    </details>
+
+    <details>
+      <summary>What is the main difference between amux and OpenAI Codex cloud?</summary>
+      <p>amux runs your AI engineering team locally on your own machine with full environment access, phone management, usage-limit and reboot recovery, and built-in tools. Codex cloud runs tasks in isolated containers on OpenAI's infrastructure using GPT models. The choice is: local + multi-runtime + self-hosted vs cloud + GPT-only + managed.</p>
+    </details>
+
+    <details>
+      <summary>Does amux support multiple LLMs like Codex does?</summary>
+      <p>Yes — and broader. amux supports Claude Code (any Claude model), OpenAI Codex CLI (GPT-4o, o3), and Gemini CLI (Gemini models) all from the same dashboard. You can run sessions of different runtimes in parallel. Codex cloud is locked to OpenAI's GPT model family.</p>
+    </details>
+
+    <details>
+      <summary>Which is better for overnight unattended coding?</summary>
+      <p>Both support unattended operation. amux holds delivery through usage limits and resumes at the provider's reset, brings every worker back in its own conversation after a macOS reboot, and alerts you when a session stalls. Restarting a crashed agent process is not built into the amux server today; an optional macOS script (scripts/tmux-watchdog.sh, not installed by default) restarts crashed Claude Code workers. Codex cloud handles availability at the infrastructure level. amux additionally lets you monitor and steer agents from your phone at any hour. The real question is whether you need local machine access (amux) or clean cloud sandboxes (Codex).</p>
+    </details>
+
+    <details>
+      <summary>Is amux open source?</summary>
+      <p>amux is source-available (MIT + Commons Clause), a single Rust binary, zero external dependencies. The Codex CLI is also open source (MIT). The Codex cloud agent platform is proprietary.</p>
+    </details>
+
+    <details>
+      <summary>How do I see what all my Codex and Claude Code sessions accomplished this week?</summary>
+      <p>The amux Trends view groups activity across all sessions — regardless of runtime — by theme. It answers what was done, by whom, what's still in progress, and what needs your attention, without reading individual terminal outputs. The Review dashboard adds blockers-first synthesis and per-epic progress. Codex cloud has task-level logs but no cross-task fleet review.</p>
+    </details>
+
+    <h2>See also</h2>
+    <ul>
+      <li><a href="/guides/multi-runtime-agent-setup/">Multi-runtime agent setup</a> — run Claude Code, Codex CLI, and Gemini CLI from one dashboard</li>
+      <li><a href="/guides/running-10-plus-agents/">Running 10+ agents in parallel</a></li>
+      <li><a href="/guides/detached-agent-sessions/">Run agent sessions in the background (amux start --detach)</a></li>
+      <li><a href="/compare/amux-vs-devin/">amux vs Devin</a></li>
+      <li><a href="/compare/amux-vs-cursor/">amux vs Cursor</a></li>
+      <li><a href="/compare/amux-vs-claude-managed-agents/">amux vs Claude Managed Agents</a></li>
+    </ul>
+
+    <div class="cta-box">
+      <h3>Run your AI engineering team from one dashboard</h3>
+      <p>amux orchestrates Claude Code, Codex CLI, and Gemini CLI sessions in parallel with usage-limit and reboot recovery, phone management, and built-in tools. Source-available under MIT + Commons Clause. Single Rust binary.</p>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject
+amux serve  # → https://localhost:8824</code></pre>
+      <a class="btn btn-primary" href="https://github.com/mixpeek/amux">⭐ Star on GitHub</a>
+    </div>
+      <!-- tiers --><p class="tiers"><b>Three ways to have amux:</b> <a href="https://github.com/mixpeek/amux#install">self-hosted</a>, free and limited, with no support. <a href="/start/?source=amux-vs-codex">amux Cloud</a>, starting at $5K implementation and $5K per month for a server of your own, kept up to date. Enterprise, where we do the work of moving yours to AI: <a href="/concierge/?source=amux-vs-codex#schedule">contact us</a>. <a href="/pricing/">Compare all three</a>.</p><!-- /tiers -->
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

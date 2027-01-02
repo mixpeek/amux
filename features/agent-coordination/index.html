@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>AI Agent Coordination — amux Multi-Agent REST API &amp; Atomic Task Claiming (2026)</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux gives every Claude Code agent a REST API at startup. Agents coordinate without a framework — atomic task claiming via SQLite CAS, inter-agent messaging, peer discovery, and shared memory.">
+  <meta name="keywords" content="multi-agent coordination REST API, atomic task claiming AI agents, agent-to-agent orchestration, Claude Code agent coordination, parallel AI agent task distribution, producer-consumer AI agents">
+  <link rel="canonical" href="https://amux.io/features/agent-coordination/">
+  <meta property="og:title" content="AI Agent Coordination — amux Multi-Agent REST API &amp; Atomic Task Claiming (2026)">
+  <meta property="og:description" content="amux gives every Claude Code agent a REST API at startup. Agents coordinate without a framework — atomic task claiming via SQLite CAS, inter-agent messaging, peer discovery, and shared memory.">
+  <meta property="og:url" content="https://amux.io/features/agent-coordination/">
+  <meta property="og:image" content="https://amux.io/og/features-agent-coordination.jpg">
+  <meta property="og:image:alt" content="AI Agent Coordination">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Features","item":"https://amux.io/features/"},{"@type":"ListItem","position":3,"name":"Agent Coordination","item":"https://amux.io/features/agent-coordination/"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"AI Agent Coordination — amux Multi-Agent REST API & Atomic Task Claiming (2026)","description":"amux gives every Claude Code agent a REST API at startup. Agents coordinate via HTTP — atomic SQLite CAS task claiming, inter-agent messaging, peer discovery, and shared memory.","url":"https://amux.io/features/agent-coordination/","datePublished":"2026-07-11","dateModified":"2026-07-11","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do amux agents avoid working on the same task?","acceptedAnswer":{"@type":"Answer","text":"Atomic SQLite compare-and-swap (CAS) claim: POST /api/board/:id/claim. Returns HTTP 200 if the agent won the claim, HTTP 409 if another agent already claimed it. The claim is atomic at the database level — no two agents can win the same task even when dozens call simultaneously."}},{"@type":"Question","name":"Can agents send instructions to each other in amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. POST /api/sessions/:name/send delivers text to another session's steering queue, delivered at the next turn boundary. This works mid-run — agent A can redirect agent B while B is still actively working."}},{"@type":"Question","name":"How does an agent know about other agents in the fleet?","acceptedAnswer":{"@type":"Answer","text":"amux injects $AMUX_URL and $AMUX_SESSION into every session environment at startup. The global memory (GET /api/memory/global) contains the full REST API reference including all coordination endpoints. Agents call GET /api/sessions to list all registered peers and their status."}},{"@type":"Question","name":"Does agent coordination require a custom framework?","acceptedAnswer":{"@type":"Answer","text":"No. All coordination is plain HTTP — standard curl commands or Python requests calls inside any Claude Code session. No SDK, no framework, no custom protocol. The full API contract is in the global memory that every session reads at startup."}},{"@type":"Question","name":"What is the amux producer-consumer pattern?","acceptedAnswer":{"@type":"Answer","text":"One orchestrator agent creates tasks on the board; N worker agents each loop POST /api/board/:id/claim until they win a task, execute it, mark it done with PATCH /api/board/:id, and repeat. The SQLite CAS claim ensures only one agent wins each task even at 50+ concurrency. No race conditions, no shared filesystem state."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261231">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/features-agent-coordination.jpg">
+  <meta name="twitter:title" content="AI Agent Coordination — amux Multi-Agent REST API &amp; Atomic Task Claiming (2026)">
+  <meta name="twitter:description" content="amux gives every Claude Code agent a REST API at startup. Agents coordinate without a framework — atomic task claiming via SQLite CAS, inter-agent messaging, peer discovery, and shared memory.">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261231"></script>
+  <link rel="stylesheet" href="/ix/scenes.css?v=20261226">
+  <script src="/ix/topics.js?v=20261226" defer></script>
+  <script src="/ix/scenes.js?v=20261226" defer></script>
+  <link rel="stylesheet" href="/stage.css?v=20261231">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" title="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/sunrise-3.svg" width="1200" height="900" alt=""></div></aside>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/features/">Features</a> <span class="sep">›</span> <span>Agent Coordination</span></div>
+
+    <h1>AI Agent Coordination</h1>
+    <p class="subtitle">Every amux agent gets a REST API at startup. They coordinate in HTTP — no framework, no shared filesystem, no race conditions.</p>
+
+    <div class="quick-answer" style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:1.25rem 1.5rem;margin:1.5rem 0">
+      <div class="kicker" style="margin-bottom:0.35rem">// quick answer</div>
+      <p style="margin:0"><strong>How do amux agents coordinate without race conditions?</strong> amux injects <code>$AMUX_URL</code> and <code>$AMUX_SESSION</code> into every session at startup, plus the full REST API contract in global memory. Agents POST tasks to the board, claim them via SQLite compare-and-swap (<code>POST /api/board/:id/claim</code> — 200 if won, 409 if taken), peek at each other's output, and send mid-run messages. No framework, no file locks, no races.</p>
+    </div>
+
+    <figure class="vx" data-scene="relay" data-topic="default" data-label="Drag a job onto a worker, or tap it." data-auto><div class="vx-stage"><picture><source media="(max-width: 640px)" srcset="/ix/art/relay-tall.svg?v=20261226"><img src="/ix/art/relay-wide.svg?v=20261226" width="1000" height="560" loading="lazy" decoding="async" alt="Jobs go from a list to four workers. Each job runs along a lane, is checked, and lands in Done."></picture></div><figcaption>Drag a job onto a worker, or tap it.</figcaption></figure>
+    <h2>The coordination primitives</h2>
+    <p>amux exposes five primitives that any agent session can call via <code>curl</code> or <code>requests</code>. These are documented in the global memory that every session reads at startup — agents don't need to be told how to coordinate; they already know.</p>
+
+    <h3>1. Atomic task claiming — the core primitive</h3>
+    <p>The shared board (<code>GET/POST /api/board</code>) is a SQLite-backed kanban accessible to all agents. The claim endpoint is the key to race-free parallel work:</p>
+    <pre><code># Create a task (orchestrator agent)
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Migrate users table","status":"todo"}' \
+  $AMUX_URL/api/board
+
+# Claim it atomically (worker agent)
+# Returns 200 if won, 409 if another agent already claimed it
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"session":"'$AMUX_SESSION'"}' \
+  $AMUX_URL/api/board/TASK-5/claim
+
+# Mark done with result
+curl -s -X PATCH -H 'Content-Type: application/json' \
+  -d '{"status":"done","desc":"Migrated 1.2M rows in 4m32s"}' \
+  $AMUX_URL/api/board/TASK-5</code></pre>
+    <p>The claim is atomic at the SQLite transaction level. Two agents can <code>POST /claim</code> simultaneously — exactly one gets 200, the other gets 409. Safe at 50+ concurrency with zero coordination overhead.</p>
+
+    <h3>2. Inter-agent messaging</h3>
+    <p>Send text to another agent's steering queue — delivered at its next turn boundary:</p>
+    <pre><code># Agent A redirects agent B mid-run
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"text":"Focus on the auth module first, skip payments for now"}' \
+  $AMUX_URL/api/sessions/worker-b/send</code></pre>
+    <p>This works during active agent turns (it queues and delivers at the next natural pause) and between turns. Useful for orchestrators redirecting workers based on new information, or for human-in-the-loop steering without interrupting the agent's flow.</p>
+
+    <h3>3. Peer output inspection</h3>
+    <p>Read another agent's recent terminal output — the last N lines of its tmux pane:</p>
+    <pre><code># Check if agent B has finished its current task
+curl -s "$AMUX_URL/api/sessions/worker-b/peek?lines=600" | \
+  python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('history') or d.get('output',''))"</code></pre>
+    <p>Use this for lightweight polling ("is agent B done yet?"), debugging ("what is agent B actually doing?"), or for orchestrators that want to consume an agent's output programmatically.</p>
+
+    <h3>4. Shared global memory</h3>
+    <p>A CLAUDE.md-style scratchpad that all sessions can read and write. Every session reads this at startup — it's how agents know about the API contract, the project context, and the coordination rules without being explicitly told:</p>
+    <pre><code>curl -s $AMUX_URL/api/memory/global       # read
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"content":"# Updated project context\n..."}' \
+  $AMUX_URL/api/memory/global              # write</code></pre>
+
+    <h3>5. Agent discovery</h3>
+    <p>List all registered sessions and their current status:</p>
+    <pre><code>curl -s $AMUX_URL/api/sessions | python3 -c "
+import json, sys
+for s in json.load(sys.stdin):
+    print(s['name'], s.get('status','unknown'), '-', s.get('desc',''))
+"</code></pre>
+    <p>amux injects <code>$AMUX_URL</code> and <code>$AMUX_SESSION</code> into every session at startup. Every agent knows its own identity and can reach all peers via these two env vars — no hardcoded hostnames or session lists.</p>
+
+    <h2>Common coordination patterns</h2>
+
+    <h3>Producer-consumer (most common)</h3>
+    <p>One orchestrator agent creates tasks on the board; N worker agents race to claim and execute them. The SQLite CAS claim is the only synchronization primitive needed — no message queue, no lock files, no Redis.</p>
+    <pre><code># Orchestrator: create 10 tasks
+for i in $(seq 1 10); do
+  curl -s -X POST -H 'Content-Type: application/json' \
+    -d "{\"title\":\"Process batch $i\",\"status\":\"todo\"}" \
+    $AMUX_URL/api/board
+done
+
+# Worker (runs in each of N agents in a loop):
+# 1. List todo tasks
+# 2. Try to claim the first unclaimed one (POST /api/board/:id/claim)
+# 3. Execute the task
+# 4. Mark done
+# 5. Repeat until no tasks remain</code></pre>
+
+    <h3>Pipeline (agent A → agent B → agent C)</h3>
+    <p>Agent A creates a draft PR. Agent B reviews it and posts comments via the board. Agent C runs tests and reports results. Each stage creates a board task for the next stage to claim — the board is the handoff mechanism.</p>
+
+    <h3>Role-based routing</h3>
+    <p>Tag tasks with role annotations (<code>[security]</code>, <code>[docs]</code>, <code>[backend]</code>). Each specialized agent filters the board for tasks matching its role before claiming. The orchestrator doesn't need to know which agent handles which role — agents self-select.</p>
+
+    <h2>Agent coordination approaches compared</h2>
+    <table>
+      <thead>
+        <tr><th>Approach</th><th>Setup overhead</th><th>Atomic tasks</th><th>Inter-agent messaging</th><th>Observability</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>amux board + REST API</td><td>Zero — built in</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> SQLite CAS</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> send / peek</td><td>Dashboard + board view</td></tr>
+        <tr><td>Custom orchestrator (LangGraph)</td><td>Build &amp; maintain</td><td>Custom</td><td>Custom</td><td>Custom</td></tr>
+        <tr><td>File-based coordination</td><td>Low</td><td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> race conditions</td><td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td><td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td></tr>
+        <tr><td>Claude Code Agent Teams (experimental)</td><td>Feature flag</td><td>Partial</td><td>Limited</td><td>Limited</td></tr>
+        <tr><td>Separate message queue (Redis, SQS)</td><td>Infra to provision + run</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td>Separate tooling</td></tr>
+        <tr><td>Shared SQLite (direct DB access)</td><td>Schema to design</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td><td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td></tr>
+      </tbody>
+    </table>
+
+    <h2>Frequently asked questions</h2>
+
+    <div class="faq-list">
+      <details open>
+        <summary><strong>How do amux agents avoid working on the same task?</strong></summary>
+        <p>Atomic SQLite compare-and-swap claim: <code>POST /api/board/:id/claim</code>. Returns HTTP 200 if the agent won the claim, HTTP 409 if another agent already claimed it. The claim is atomic at the database level — no two agents can win the same task even when dozens call simultaneously.</p>
+      </details>
+      <details>
+        <summary><strong>Can agents send instructions to each other?</strong></summary>
+        <p>Yes. <code>POST /api/sessions/:name/send</code> delivers text to another session's steering queue, delivered at the next turn boundary. This works mid-run — agent A can redirect agent B while B is still actively working.</p>
+      </details>
+      <details>
+        <summary><strong>How does an agent know about other agents in the fleet?</strong></summary>
+        <p>amux injects <code>$AMUX_URL</code> and <code>$AMUX_SESSION</code> into every session environment at startup. The global memory contains the full REST API reference. Agents call <code>GET /api/sessions</code> to list all registered peers and their status.</p>
+      </details>
+      <details>
+        <summary><strong>Does agent coordination require a custom framework?</strong></summary>
+        <p>No. All coordination is plain HTTP — standard <code>curl</code> commands or Python <code>requests</code> calls inside any Claude Code session. No SDK, no framework, no custom protocol. The full API contract is in the global memory that every session reads at startup.</p>
+      </details>
+      <details>
+        <summary><strong>What is the amux producer-consumer pattern?</strong></summary>
+        <p>One orchestrator agent creates tasks on the board; N worker agents each loop <code>POST /api/board/:id/claim</code> until they win a task, execute it, mark it done, and repeat. The SQLite CAS claim ensures only one agent wins each task even at 50+ concurrency. No race conditions, no shared filesystem state.</p>
+      </details>
+    </div>
+
+    <p style="margin-top:2rem">See also: <a href="/guides/kanban-board-for-agents/">Kanban board for AI agents</a> · <a href="/guides/running-10-plus-agents/">Running 10+ agents in parallel</a> · <a href="/features/web-dashboard/">Web dashboard</a></p>
+
+    <div class="cta-box">
+      <h3>Coordinate dozens of Claude Code agents without a framework</h3>
+      <p>amux is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. MIT + Commons Clause, single Rust binary.</p>
+      <pre><code>git clone https://github.com/mixpeek/amux && cd amux && ./install.sh
+amux register myproject --dir ~/Dev/myproject --yolo
+amux start myproject
+amux serve  # → https://localhost:8824</code></pre>
+      <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.5rem">
+        <a class="btn btn-primary" href="https://github.com/mixpeek/amux">⭐ Star on GitHub</a>
+        <a class="btn" href="/guides/getting-started/">Get started</a>
+      </div>
+    </div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The operating system for the enterprise workforce. People and AI agents, one place to work.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>
